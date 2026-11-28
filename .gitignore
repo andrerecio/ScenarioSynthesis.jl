@@ -1,0 +1,18 @@
+# Reference material: third-party papers and MATLAB replication files, local only
+docs/reference/
+
+# Julia
+Manifest*.toml
+LocalPreferences.toml
+docs/build/
+*.jl.cov
+*.jl.*.cov
+*.jl.mem
+
+# OS / editors
+.DS_Store
+.vscode/
+.idea/
+
+# Claude Code local settings
+.claude/settings.local.json

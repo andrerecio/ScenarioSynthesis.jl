@@ -1,0 +1,159 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## What this repository is
+
+`ScenarioSynthesis.jl` is a Julia library implementing the paper *Scenario Synthesis and Macroeconomic
+Risk* by Adrian, Giannone, Luciani and West (arXiv:2505.05193; FEDS 2025-036): given a reference
+predictive density, a baseline forecast and a set of alternative scenarios, find the mixture weights
+that make the scenario mixture best match the reference, with concordance measured by the expected
+misclassification rate (EMR).
+
+**Status: milestone M4 of nine — the method runs end to end in one dimension.** Implemented:
+
+- `SkewT` (`src/distributions/skewt.jl`; `test/test_skewt.jl`);
+- entropic tilting on percentiles, `tilt` → `PercentileTilt`, `tilting_ess`
+  (`src/distributions/tilted.jl`), `Scenario`, `scenario_density`, `backstop`
+  (`src/scenarios/scenario.jl`; `test/test_tilting.jl`);
+- the evaluation layer, `EvaluationDesign`, `discretize` with `Quadrature`, `emr`, `ess`
+  (`src/evaluation/`; `test/test_evaluation.jl`);
+- the weight optimiser, `synthesis_weights` → `SynthesisWeights`, `default_epsilon`
+  (`src/optimize/`; `test/test_weights.jl`);
+- the front end, `synthesize` → `SynthesisResult`, `summary_table`, `mixture` (`src/synthesis.jl`),
+  and the case-study inputs `ScenarioSynthesis.Tealbook` (`src/data/tealbook.jl`), with the
+  replication of the paper's Tables 4, 5 and 6 in `test/test_synthesis.jl`.
+
+Not yet: the quantile fit of the skew-t (M5), the Monte Carlo evaluator (M6), tilting on general
+scores and the redundancy diagnostic (M7), plots/docs/CI (M8), several variables (M9). The milestone
+table in `docs/method/implementation.md` is the source of truth for what is done.
+
+## Commands
+
+```bash
+julia --project=. -e 'using Pkg; Pkg.test()'                 # whole suite
+TI_TAGS=evaluation julia --project=. -e 'using Pkg; Pkg.test()'   # items with a tag (comma-separated list; tags so far: core, aqua, skewt, tilting, evaluation, weights, synthesis, replication)
+TI_NAME=Aqua julia --project=. -e 'using Pkg; Pkg.test()'    # items whose name contains the text
+```
+
+Tests are `@testitem`s (TestItems + TestItemRunner) in `test/test_*.jl`; `test/runtests.jl` applies the
+`TI_TAGS` / `TI_NAME` filters and restricts discovery to `test/`. There is no formatter config, no CI
+and no Documenter site yet.
+
+A Kaimon MCP session can be used for Julia work (`start_session` on this project, then `ex`). The
+shell command guard on this machine has blocked long inline `julia - <<EOF` and `python3 - <<EOF`
+scripts (short ones pass) and redirects to `$TMPDIR`; prefer Kaimon for exploratory
+numerics, the file-editing tools for edits, and literal scratch paths for temporary files. After a
+source edit Revise can lag one evaluation behind: if a Kaimon cell reports stale behaviour or a
+missing new name, run it again before debugging.
+
+## Where the specification lives
+
+- `docs/method/methodology.md` — **authoritative spec.** Formula-level description of the method, all
+  input numbers, the published tables to replicate, and the list of discrepancies between the paper
+  and the MATLAB code. Implement from this; if code and spec disagree, fix one of them deliberately.
+  Statements marked *(own derivation)* / *(own note)* / *(own check)* are not in the paper.
+- `docs/method/implementation.md` — component inventory, planned API, numerical methods, dependency
+  list, test strategy, milestones M1–M9 and open questions. Follow the milestone order; update the
+  document when a decision changes.
+
+## Reference material (local only)
+
+`docs/reference/` is gitignored, read-only and never committed.
+
+- `paper/arXiv-2505.05193v1/ScenarioSynthesis2025.tex` — **the paper** (LaTeX source).
+- `code/AGLW_ReplicationFiles/` — the authors' MATLAB replication files and the FEDS PDF of the same
+  paper.
+- `tealbook/` — the three Federal Reserve documents the inputs come from (Dec 2007 Greenbook Part 1,
+  Dec 2018 Tealbook A, Nov 2019 Tealbook A). The input numbers in the spec have been checked against
+  them. `pdftotext -layout -f N -l N file.pdf -` extracts a page as text (poppler is installed; PDF
+  page = printed page + 3 for the two Tealbooks).
+- `paper/feds2026033/` — Herbst, Konzem and Scofield (2026), *Alternative Scenarios at the Federal
+  Reserve from 1968 to 2020* (FEDS 2026-033). Background on the scenarios (history, models used, a
+  six-category taxonomy, scenario deviations from the baseline); it contains no method for this
+  package and the folder holds no dataset, only the PDF and its HTML version.
+- `paper/arXiv-2606.16708v1/` — a **different, later paper** by the same authors (*Risks and
+  Uncertainty in Monetary Policy*), placed there by mistake. It is not a source for this package: do
+  not take methods, defaults or tables from it.
+
+Implement from the paper's formulas as written in `methodology.md`. The MATLAB code is a source of
+input numbers (`auxfiles/AGLW_SelectRBS.m`) and a black box for comparing outputs — do not port it
+line by line. Its known quirks are listed in methodology §11.
+
+## Architecture of the method
+
+1. Densities: reference `p`, baseline `p_0`, alternative scenarios `p_j`, optional synthetic backstop;
+   mixture `f(y|α) = Σ α_j p_j`.
+2. Scenarios given only as a point forecast (taken as the median) or a few percentiles become
+   densities by **entropic tilting** of the baseline. For percentile regions the tilt has a closed
+   form: the baseline rescaled piecewise so that each region carries its target probability.
+3. The **backstop** is a tilt of the baseline to (median of the scenario P50s, min of their P15s, max
+   of their P85s).
+4. Concordance: `π(α) = ∫ f p / (f + p) ∈ (0, 0.5]` (EMR), plus importance-sampling ESS;
+   `100 − ESS` of the synthesis is the scenario-set incompleteness measure.
+5. Weights: maximise `log π(α) + ε Σ log α_j` on the simplex, with `α_0 ≥ α_j` in all published
+   results. `ε = 0` gives the maximum-likelihood weights (sparse), `ε = 0.005 / K` the posterior mode,
+   `K` = number of mixture components. The problem is strictly concave with analytic gradient and
+   Hessian.
+6. Everything depends on the densities only through component masses at a set of nodes, so one
+   internal "evaluation design" serves both evaluators: deterministic quadrature (1-D) and Monte Carlo
+   importance sampling from the reference (any dimension; the paper's method).
+
+Facts that are easy to get wrong:
+
+- The last two columns of the paper's result tables are the maximum-likelihood and posterior-mode
+  weights; the note under Table 4 ("with and without the backstop") is stale.
+- Dec 2007 scenario medians are unrounded half-year averages (0.95, −0.35, 1.55), not the one-decimal
+  values printed in the tables.
+- Skew-t parameter fits from percentiles are weakly identified in the degrees of freedom: never test
+  against published fitted parameters to several decimals.
+- Entropic tilting of an unbounded score (a mean) does not exist for a Student-t-type baseline.
+- Redundant scenarios are reported as a diagnostic, never dropped automatically.
+- `cdf(TDist(ν), x)` from Distributions/StatsFuns loses relative accuracy in far tails (about
+  eps·x²/ν). Do not use it as a reference in tail tests; `SkewT(0, 1, 0, ν)` is accurate there.
+- The spec already reproduces the Dec-2007 panel of the paper's Table 4 by quadrature (methodology
+  §10.5); that table is the first replication target for the code.
+- ESS is `(mass'α)² / (α' C α)` from the design's cross-moment matrix `C = ∫ p_j p_k / p`, not a sum
+  over nodes: the integrand of `C` can peak where the densities underflow, so it is accumulated in
+  logs over a wider range than the stored nodes. `C[j, j] = Inf` (ESS exactly 0) is a legitimate
+  result for a component heavier-tailed than the reference.
+- The IS% column of the paper's Table 5 (Tealbook reference) is not a target for quadrature: the
+  published Monte Carlo ESS is biased upwards there (baseline 77.7 published, 40.4 true for the
+  published parameters; methodology §10.5). EMR and weights of that table are targets.
+- The weight optimiser is an active-set Newton method, not the barrier method first planned. Three
+  of its rules exist because of failures found by testing (implementation §4.5): the relative step
+  tolerance, taking unmeasurably short steps on trust, and requiring a measurable gain before
+  releasing a weight from zero. Do not simplify them away; the adversarial cases are in
+  `test/test_weights.jl`.
+- The keyword is ASCII `epsilon`, on purpose: `\epsilon` in the Julia REPL gives `ϵ`, not `ε`.
+- `≈` on vectors compares the Euclidean norm of the difference, and on Julia 1.13 ignores the
+  `norm` keyword. Tests that mean "each element within tol" use an explicit helper (`within`).
+- The Dec-2007 baseline in the replication tests is `SkewT(1.3, 1.2 / quantile(TDist(50), 0.85), 0,
+  50)` (scale 1.146, closed form (5.7)), not the published one-decimal `SkewT(1.3, 1.1, 0, 50)` in
+  `Tealbook.dec2007.published`: the tables are only reproduced with the former. For Dec 2018 the
+  published skewed baseline does not reproduce its own percentiles, so percentiles and ET% of
+  those tables are not asserted until the fit of M5 exists.
+- A new distribution type with jumps or a nested baseline needs a `_mesh_points!` method in
+  `src/evaluation/quadrature.jl` (see the one for `PercentileTilt`), or quadrature will find the
+  jumps the slow way.
+- Exported names avoid `density` (Makie and StatsPlots export it): `scenario_density`. Inside
+  `synthesize` the keyword `backstop` hides the function `backstop`; the body calls
+  `_build_backstop`.
+- A compound `@test a ≈ b atol = t && c ≈ d atol = t` is not valid; one comparison per `@test`.
+- In the quadrature evaluator the rounding-noise floor applies to the `C` integrals only. Any
+  change to the refinement test must keep the captured masses at 1 to the tolerance for densities
+  of very different widths (`test/test_evaluation.jl`).
+
+## Conventions
+
+- **Dependencies**: a small core on Distributions.jl and packages already in its tree (StatsFuns,
+  SpecialFunctions, QuadGK, LogExpFunctions); optimisers and the quantile fit are written in-house;
+  plotting only as a Makie package extension. Add a dependency to `[deps]` in the change that first
+  uses it (Aqua fails on unused ones). Anything beyond this set needs the author's agreement.
+- **Tests**: `@testitem` with `tags`; `StableRNG` for anything random, never the default RNG;
+  replication tests compare against the published tables in methodology §10.4 with tolerances and
+  structural assertions (which weights are tied or zero), not exact digits.
+- Single module file with `include`s grouped by topic; `julia = "1.10"` compat; `Manifest.toml` is not
+  committed.
+- The author's `MicroMacroDynamics.jl` (sibling directory) is the model for conventions not restated
+  here.

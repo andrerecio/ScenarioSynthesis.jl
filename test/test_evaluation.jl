@@ -1,0 +1,334 @@
+#! format: off
+# Evaluation design, quadrature evaluator, EMR and ESS: docs/method/methodology.md §3 and §8.3.
+
+@testsnippet EvaluationSetup begin
+    using Distributions
+    using QuadGK
+
+    # EMR of two densities by direct integration, cut at the points given.
+    function emr_direct(p, f, cuts...)
+        g(y) = (a = pdf(p, y); b = pdf(f, y); a + b > 0 ? a * b / (a + b) : 0.0)
+        return quadgk(g, -Inf, cuts..., Inf; rtol = 1e-12)[1]
+    end
+
+    # ESS with p as proposal, 1 / ∫ f² / p, after y = sinh(u): tails that decay like a power of y
+    # decay exponentially in u.
+    function ess_direct(p, f; U = 300.0)
+        g(u) = exp(2logpdf(f, sinh(u)) - logpdf(p, sinh(u)) + abs(u) + log1p(exp(-2abs(u))) - log(2))
+        return 1 / quadgk(g, -U, 0, U; rtol = 1e-12)[1]
+    end
+
+    # ESS of N(0, σ²) under N(0, 1): finite only for σ² < 2.
+    gaussian_scale_ess(σ) = (c = 1 / σ^2 - 1 / 2; c > 0 ? σ^2 * sqrt(2c) : 0.0)
+end
+
+@testitem "Evaluation: identical densities and the Gaussian example" tags = [:evaluation] setup = [EvaluationSetup] begin
+    for d in (Normal(), TDist(3), SkewT(2.7, 2.2, -0.5, 3.4), Uniform(-1, 2), LogNormal(0.3, 0.8))
+        @test emr(d, d) ≈ 0.5 atol = 1e-9
+        @test ess(d, d) ≈ 1 atol = 1e-9
+    end
+
+    # N(0,1) against N(a,1): ESS = exp(-a²), KL = a²/2 (methodology §3.4).
+    p = Normal()
+    shifts = (0.25, 0.5, 1.0, 2.0, 3.0)
+    @test issorted([0.5; [emr(p, Normal(a, 1)) for a in shifts]]; rev = true, lt = <=)   # falls as they separate
+    for a in shifts
+        f = Normal(a, 1)
+        π = emr(p, f)
+        @test ess(p, f) ≈ exp(-a^2) rtol = 1e-9
+        @test ess(f, p) ≈ exp(-a^2) rtol = 1e-9
+        @test π ≈ emr_direct(p, f, 0.0, a) atol = 1e-10
+        @test π ≈ emr(f, p) atol = 1e-12                               # symmetry
+        # Bounds (3.4) through total variation, and the lower bound through KL (3.3).
+        TV = 2cdf(Normal(), a / 2) - 1
+        @test TV^2 / 2 <= 0.5 - π <= TV / 2
+        @test π >= 1 / (1 + exp(a^2 / 2))
+    end
+    @test emr(p, Normal(1, 1)) ≈ 0.398 atol = 5e-4
+    @test ess(p, Normal(1, 1)) ≈ 0.368 atol = 5e-4
+
+    # Densities far apart: no overlap to speak of, and nothing undefined.
+    @test 0 <= emr(p, Normal(40, 1)) < 1e-80
+    @test ess(p, Normal(40, 1)) == 0
+end
+
+@testitem "Evaluation: effective sample size when the tails decide" tags = [:evaluation] setup = [EvaluationSetup] begin
+    # Gaussian scale: f²/p is a Gaussian kernel far wider than either density as σ² approaches 2,
+    # and the integral diverges from there on. The last finite cases need the reference where its
+    # density underflows.
+    for σ in (1e-6, 0.5, 1.2, 1.4, 1.41, 1.414)
+        @test ess(Normal(), Normal(0, σ)) ≈ gaussian_scale_ess(σ) rtol = 1e-8
+    end
+    for σ in (sqrt(2), 1.5, 3.0)
+        @test ess(Normal(), Normal(0, σ)) == 0
+    end
+
+    # Student-t: zero exactly when ν_f ≤ ν_p / 2 (methodology §8.2).
+    for (νp, νf) in ((4, 50), (4, 6), (4, 2.5), (3.4, 50), (4, 2.1))
+        @test ess(TDist(νp), TDist(νf)) ≈ ess_direct(TDist(νp), TDist(νf)) rtol = 1e-8
+    end
+    for (νp, νf) in ((4, 2), (4, 1), (50, 3), (3.4, 1.7))
+        @test ess(TDist(νp), TDist(νf)) == 0
+    end
+    @test 0 < ess(TDist(4), TDist(2.02)) < ess(TDist(4), TDist(2.1)) < ess(TDist(4), TDist(2.5))
+    @test ess(Normal(), Cauchy()) == 0
+    @test ess(Laplace(0.2, 1.3), LogNormal(0, 0.5)) == 0
+
+    # Heavy-tailed reference, light-tailed density: the comfortable direction.
+    @test ess(Cauchy(), Normal()) ≈ 1 / quadgk(y -> pdf(Normal(), y)^2 / pdf(Cauchy(), y), -Inf, 0, Inf; rtol = 1e-12)[1] rtol = 1e-9
+    # (y = t⁵ removes the integrable singularity of the Gamma density at zero.)
+    ratio(y) = pdf(Gamma(0.7, 1.0), y)^2 / pdf(Laplace(0.2, 1.3), y)
+    @test ess(Laplace(0.2, 1.3), Gamma(0.7, 1.0)) ≈
+          1 / quadgk(t -> ratio(t^5) * 5t^4, 0, 0.2^0.2, 1, 200^0.2; rtol = 1e-12)[1] rtol = 1e-8
+
+    # The EMR is defined whatever the tails.
+    @test emr(Normal(), Cauchy()) ≈ emr_direct(Normal(), Cauchy(), 0.0) atol = 1e-9
+    @test emr(TDist(50), TDist(3)) ≈ emr_direct(TDist(50), TDist(3), 0.0) atol = 1e-9
+end
+
+@testitem "Evaluation: supports that differ" tags = [:evaluation] setup = [EvaluationSetup] begin
+    # U(0,1) against U(0,2): half the mass of the second lies where the first has none.
+    design = discretize(Uniform(0, 1), (Uniform(0, 2),))
+    @test emr(design, 1) ≈ 1 / 3 atol = 1e-12
+    @test ess(design, 1) == 0
+    @test captured_mass(design) ≈ [1.0] atol = 1e-12
+    @test design.refmass ≈ 1 atol = 1e-12
+
+    # The other way round the reference covers the density.
+    @test emr(Uniform(0, 2), Uniform(0, 1)) ≈ 1 / 3 atol = 1e-12
+    @test ess(Uniform(0, 2), Uniform(0, 1)) ≈ 1 / 2 atol = 1e-12
+
+    # A sample from U(0,1) sees only half of U(0,2). Self-normalised weights then report perfect
+    # concordance; unnormalised weights give the right EMR and show the missing mass
+    # (methodology §8.2).
+    n = 1000
+    nodes = range(0.0005, 0.9995; length = n)
+    normalised = EvaluationDesign(nodes, fill(1 / n, n), fill(1 / n, n, 1))
+    @test emr(normalised, 1) ≈ 0.5
+    @test ess(normalised, 1) ≈ 1
+    @test captured_mass(normalised) ≈ [1.0]
+    unnormalised = EvaluationDesign(nodes, fill(1 / n, n), fill(0.5 / n, n, 1))
+    @test emr(unnormalised, 1) ≈ 1 / 3
+    @test captured_mass(unnormalised) ≈ [0.5]
+
+    # Supports on a half line, with a density that is unbounded at the edge.
+    p, f = LogNormal(0, 0.6), Gamma(0.7, 1.5)
+    design = discretize(p, (f, Exponential(2.0)))
+    @test design.converged
+    @test captured_mass(design) ≈ [1.0, 1.0] atol = 1e-7
+    @test emr(design, 2) ≈ quadgk(y -> pdf(p, y) * pdf(Exponential(2.0), y) / (pdf(p, y) + pdf(Exponential(2.0), y)), 0, 1, Inf; rtol = 1e-12)[1] atol = 1e-9
+end
+
+@testitem "Evaluation: jumps and kinks" tags = [:evaluation] setup = [EvaluationSetup] begin
+    # A density with a jump that nothing declares: 1.5 on [0, 0.5), 0.5 on [0.5, 1].
+    struct Step <: ContinuousUnivariateDistribution end
+    Distributions.logpdf(::Step, y::Real) = 0 <= y < 0.5 ? log(1.5) : (0.5 <= y <= 1 ? log(0.5) : -Inf)
+    Distributions.quantile(::Step, u::Real) = u <= 0.75 ? u / 1.5 : 0.5 + (u - 0.75) / 0.5
+    Base.minimum(::Step) = 0.0
+    Base.maximum(::Step) = 1.0
+
+    p = Uniform(-0.2, 1.3)
+    found = discretize(p, (Step(),))
+    told = discretize(p, (Step(),), Quadrature(; breakpoints = [0.5]))
+    for design in (found, told)
+        @test design.converged
+        @test emr(design, 1) ≈ 34 / 91 atol = 1e-9
+        @test ess(design, 1) ≈ 8 / 15 atol = 1e-9
+        @test captured_mass(design) ≈ [1.0] atol = 1e-9
+    end
+    @test length(told.β) < length(found.β)       # a declared jump costs fewer nodes
+
+    # Jumps at the ends of a support are found from `minimum` and `maximum`; kinks by halving.
+    f = truncated(Normal(0.5, 2); lower = -1, upper = 3)
+    @test emr(Laplace(0.2, 1.3), f) ≈ emr_direct(Laplace(0.2, 1.3), f, -1.0, 0.2, 3.0) atol = 1e-9
+    @test emr(Normal(), Uniform(0.3, 1.7)) ≈ emr_direct(Normal(), Uniform(0.3, 1.7), 0.3, 1.7) atol = 1e-10
+end
+
+@testitem "Evaluation: mixtures of components" tags = [:evaluation] setup = [EvaluationSetup] begin
+    components = [Normal(-1, 1), Normal(2, 0.7), TDist(4)]
+    weights = [0.2, 0.5, 0.3]
+    reference = MixtureModel(components, weights)
+    design = discretize(reference, components)
+    @test design.converged
+
+    # A reference that is itself a mixture of the components is matched exactly by its weights,
+    # and by no other weights.
+    @test emr(design, weights) ≈ 0.5 atol = 1e-9
+    @test ess(design, weights) ≈ 1 atol = 1e-9
+    for α in ([1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.3, 0.4, 0.3], [0.2, 0.5 - 1e-3, 0.3 + 1e-3])
+        @test emr(design, α) < 0.5
+        @test ess(design, α) < 1
+    end
+
+    # The mixture evaluated from the design is the mixture evaluated as a density of its own.
+    α = [0.5, 0.1, 0.4]
+    f = MixtureModel(components, α)
+    @test emr(design, α) ≈ emr(reference, f) atol = 1e-9
+    @test ess(design, α) ≈ ess(reference, f) atol = 1e-9
+    @test emr(design, α) ≈ emr_direct(reference, f, -1.0, 2.0) atol = 1e-9
+    @test ess(design, α) ≈ 1 / quadgk(y -> pdf(f, y)^2 / pdf(reference, y), -Inf, -1, 2, Inf; rtol = 1e-12)[1] atol = 1e-9
+
+    # One component alone: by index, by unit weights, and all at once.
+    for j in 1:3
+        unit = [k == j ? 1.0 : 0.0 for k in 1:3]
+        @test emr(design, j) ≈ emr(design, unit) atol = 1e-15
+        @test ess(design, j) ≈ ess(design, unit) rtol = 1e-14
+        @test emr(design, j) ≈ emr(reference, components[j]) atol = 1e-9
+        @test ess(design, j) ≈ ess(reference, components[j]) atol = 1e-9
+    end
+    @test emr(design) == [emr(design, j) for j in 1:3]
+    @test ess(design) == [ess(design, j) for j in 1:3]
+
+    # The EMR is concave in the weights (methodology §4.4).
+    a, b = [0.7, 0.2, 0.1], [0.1, 0.3, 0.6]
+    @test emr(design, (a .+ b) ./ 2) >= (emr(design, a) + emr(design, b)) / 2
+
+    # A component with infinite variance of its weights spoils any mixture it enters, and only those.
+    heavy = discretize(TDist(4), [TDist(50), TDist(1)])
+    @test ess(heavy, 1) > 0.9
+    @test ess(heavy, 2) == 0
+    @test ess(heavy, [0.99, 0.01]) == 0
+    @test ess(heavy, [1.0, 0.0]) == ess(heavy, 1)
+    @test 0 < emr(heavy, [0.99, 0.01]) < 0.5
+end
+
+@testitem "Evaluation: the design" tags = [:evaluation] setup = [EvaluationSetup] begin
+    reference = SkewT(2.7, 2.2, -0.5, 3.4)
+    components = [SkewT(m, 1.1, 0.0, 50.0) for m in (1.3, -0.35, 1.9)]
+    design = discretize(reference, components)
+
+    @test design isa EvaluationDesign{Float64}
+    @test design.converged
+    @test size(design.M) == (length(design.nodes), 3) == (length(design.β), 3)
+    @test issorted(design.nodes) && allunique(design.nodes)
+    @test all(>=(0), design.β) && all(>=(0), design.M)
+    @test design.refmass ≈ 1 atol = 1e-9
+    @test sum(design.β) ≈ design.refmass atol = 1e-12
+    @test captured_mass(design) ≈ ones(3) atol = 1e-9
+    @test vec(sum(design.M; dims = 1)) ≈ captured_mass(design) atol = 1e-12
+    @test captured_mass(design) !== design.mass          # a copy, not the field
+
+    # Cross moments: symmetric, equal to M' diag(1/β) M when the far tails carry nothing, and
+    # consistent with the Cauchy–Schwarz inequality that keeps the ESS below one.
+    @test design.C == design.C'
+    @test design.C ≈ design.M' * (design.M ./ design.β) rtol = 1e-9
+    @test all(>=(1 - 1e-9), [design.C[j, j] for j in 1:3])
+    @test all(j -> 0 < ess(design, j) <= 1, 1:3)
+
+    # A tighter tolerance buys more nodes and the same answer; so does a higher order.
+    loose = discretize(reference, components, Quadrature(; rtol = 1e-6))
+    tight = discretize(reference, components, Quadrature(; rtol = 1e-12, order = 20))
+    @test length(loose.β) < length(design.β) < length(tight.β)
+    α = [0.5, 0.2, 0.3]
+    @test emr(loose, α) ≈ emr(tight, α) atol = 1e-6
+    @test emr(design, α) ≈ emr(tight, α) atol = 1e-10
+    @test ess(design, α) ≈ ess(tight, α) atol = 1e-10
+
+    # Components as a tuple or a vector, in the order given.
+    swapped = discretize(reference, (components[3], components[1]))
+    @test emr(swapped, 1) ≈ emr(design, 3) atol = 1e-10
+    @test emr(swapped, 2) ≈ emr(design, 1) atol = 1e-10
+
+    @test sprint(show, design) == "EvaluationDesign($(length(design.β)) nodes, 3 components)"
+    text = sprint(show, MIME"text/plain"(), design)
+    @test occursin("3 components", text) && occursin("reference mass captured", text)
+    @test !occursin("tolerance not reached", text)
+end
+
+@testitem "Evaluation: designs from masses computed elsewhere" tags = [:evaluation] setup = [EvaluationSetup] begin
+    using StableRNGs
+
+    # A reference sample with self-normalised importance weights (methodology §8.1–8.2):
+    # the design reproduces the sample formulas (8.1) and (8.2) exactly.
+    rng = StableRNG(2025)
+    n = 200_000
+    p, f1, f2 = Normal(), Normal(0.5, 1), Normal(-0.3, 0.8)
+    y = rand(rng, p, n)
+    W = hcat(pdf.(f1, y) ./ pdf.(p, y), pdf.(f2, y) ./ pdf.(p, y))
+    W ./= sum(W; dims = 1)
+    design = EvaluationDesign(y, fill(1 / n, n), W)
+    @test design.converged
+    @test captured_mass(design) ≈ [1.0, 1.0]
+
+    α = [0.4, 0.6]
+    w = W * α
+    @test emr(design, α) ≈ sum(w ./ (w .+ 1 / n)) / n rtol = 1e-12
+    @test ess(design, α) ≈ 1 / (n * sum(abs2, w)) rtol = 1e-12
+    @test ess(design, 1) ≈ 1 / (n * sum(abs2, W[:, 1])) rtol = 1e-12
+
+    # ... and agrees with quadrature within sampling error.
+    exact = discretize(p, (f1, f2))
+    @test emr(design, α) ≈ emr(exact, α) atol = 3e-3
+    @test ess(design, α) ≈ ess(exact, α) atol = 1e-2
+    @test ess(design, 1) ≈ exp(-0.25) atol = 1e-2
+
+    # Mass where the reference has none: no contribution to the EMR, infinite cross moment.
+    gap = EvaluationDesign([1, 2, 3], [0.5, 0.5, 0.0], [0.25 0.5; 0.25 0.5; 0.5 0.0])
+    @test gap.C[1, 1] == Inf && isfinite(gap.C[2, 2]) && isfinite(gap.C[1, 2])
+    @test ess(gap, 1) == 0
+    @test ess(gap, 2) ≈ 1
+    @test emr(gap, 1) ≈ 2 * (0.5 * 0.25 / 0.75)
+
+    # Integer and mixed element types are promoted.
+    @test EvaluationDesign(1:2, [1, 1] .// 2, [1 0; 0 1]) isa EvaluationDesign{Float64}
+
+    @test_throws DimensionMismatch EvaluationDesign(1:3, [0.5, 0.5], [0.5 0.5; 0.5 0.5])
+    @test_throws DimensionMismatch EvaluationDesign(1:2, [0.5, 0.5, 0.0], [0.5 0.5; 0.5 0.5])
+    @test_throws ArgumentError EvaluationDesign(1:2, [0.5, -0.5], [0.5 0.5; 0.5 0.5])
+    @test_throws ArgumentError EvaluationDesign(1:2, [0.5, 0.5], [0.5 NaN; 0.5 0.5])
+    @test_throws ArgumentError EvaluationDesign(1:2, [0.5, 0.5], zeros(2, 0))
+end
+
+@testitem "Evaluation: densities of the paper" tags = [:evaluation, :replication] setup = [EvaluationSetup] begin
+    # Baseline against reference, from the published skew-t parameters (methodology §10.3). The
+    # published values are Monte Carlo estimates from fitted, unrounded parameters.
+
+    # December 2007, NY Fed reference. Baseline scale from (5.7).
+    reference = SkewT(2.7, 2.2, -0.5, 3.4)
+    baseline = SkewT(1.3, 1.2 / quantile(TDist(50), 0.85), 0.0, 50.0)
+    @test ess(reference, baseline) ≈ 0.626 atol = 0.015        # Table 4: 62.6
+    @test emr(reference, baseline) ≈ 0.41 atol = 0.006         # Table 4: 0.41
+    @test ess(reference, baseline) ≈ 0.615 atol = 1e-3         # methodology §10.5
+    @test emr(reference, baseline) ≈ emr_direct(reference, baseline, 1.3, 2.7) atol = 1e-10
+    @test ess(reference, baseline) ≈ ess_direct(reference, baseline) rtol = 1e-9
+
+    # December 2018, NY Fed reference, skewed baseline.
+    reference = SkewT(2.5, 1.3, -0.3, 3.0)
+    baseline = SkewT(1.2, 1.9, 2.1, 50.0)
+    @test ess(reference, baseline) ≈ 0.885 atol = 0.015        # Table 4: 88.5
+    @test emr(reference, baseline) ≈ 0.47 atol = 0.006         # Table 4: 0.47
+    @test ess(reference, baseline) ≈ ess_direct(reference, baseline) rtol = 1e-9
+
+    # December 2018, Tealbook reference: lighter-tailed than the baseline on the right. The EMR
+    # agrees with Table 5 (0.49). The ESS does not (77.7 published): a third of ∫ f²/p lies beyond
+    # the reference's one-in-a-million quantile, out of reach of a sample of 10⁶ (methodology §10.6).
+    reference = SkewT(2.1, 1.1, 0.5, 50.0)
+    @test emr(reference, baseline) ≈ 0.49 atol = 0.006
+    @test ess(reference, baseline) ≈ ess_direct(reference, baseline) rtol = 1e-9
+    @test 0.35 < ess(reference, baseline) < 0.45
+end
+
+@testitem "Evaluation: arguments" tags = [:evaluation] setup = [EvaluationSetup] begin
+    design = discretize(Normal(), [Normal(1, 1), Normal(-1, 2)])
+
+    @test_throws DimensionMismatch emr(design, [1.0])
+    @test_throws DimensionMismatch ess(design, [0.2, 0.3, 0.5])
+    @test_throws ArgumentError emr(design, [0.5, 0.6])           # do not sum to one
+    @test_throws ArgumentError ess(design, [1.5, -0.5])          # negative
+    @test_throws ArgumentError emr(design, [NaN, 1.0])
+    @test_throws BoundsError emr(design, 0)
+    @test_throws BoundsError ess(design, 3)
+    @test emr(design, [1, 0]) == emr(design, 1)                  # integer weights are fine
+
+    @test_throws ArgumentError discretize(Normal(), Normal[])
+    @test_throws ArgumentError discretize(Normal(), (Normal(), Poisson(2.0)))
+    @test_throws ArgumentError Quadrature(; rtol = 0.5)
+    @test_throws ArgumentError Quadrature(; rtol = 1e-15)
+    @test_throws ArgumentError Quadrature(; order = 1)
+    @test_throws ArgumentError Quadrature(; breakpoints = [0.0, Inf])
+    @test Quadrature() isa EvaluationMethod
+    @test Quadrature(; breakpoints = (2, 1)).breakpoints == [1.0, 2.0]
+
+    # The default method is quadrature.
+    @test emr(discretize(Normal(), (Normal(1, 1),)), 1) == emr(Normal(), Normal(1, 1); method = Quadrature())
+end

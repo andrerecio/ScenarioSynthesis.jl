@@ -1,0 +1,173 @@
+# Entropic tilting of a baseline on percentiles: docs/method/methodology.md §6.2, (6.6)–(6.7).
+
+"""
+    PercentileTilt
+
+The distribution closest to a baseline, in Kullback–Leibler divergence, among those with given
+percentiles: the entropic tilt of the baseline on percentile scores. Built by [`tilt`](@ref).
+
+Its density is the baseline's, rescaled on each interval between the target percentiles so that
+the interval carries its target probability. It therefore has jumps at the targets. Density,
+distribution function, quantiles and sampling are exact given the baseline's.
+
+# Fields
+
+- `baseline`: the distribution that was tilted.
+- `probs`, `values`: the targets — `values[k]` is the `probs[k]` quantile of the tilt.
+- `scale`: the factor applied to the baseline density on each of the `length(probs) + 1`
+  intervals, from the lowest.
+"""
+struct PercentileTilt{D<:ContinuousUnivariateDistribution} <: ContinuousUnivariateDistribution
+    baseline::D
+    probs::Vector{Float64}
+    values::Vector{Float64}
+    scale::Vector{Float64}
+    mass::Vector{Float64}       # baseline probability of each interval
+    target::Vector{Float64}     # target probability of each interval
+end
+
+# Probability that `d` gives to (a, b], from whichever tail loses less to cancellation.
+function _mass_between(d, a::Real, b::Real)
+    a == -Inf && return cdf(d, b)
+    b == Inf && return ccdf(d, a)
+    return cdf(d, a) > 0.5 ? ccdf(d, a) - ccdf(d, b) : cdf(d, b) - cdf(d, a)
+end
+
+"""
+    tilt(baseline, prob => value)
+    tilt(baseline, probs => values)
+
+Entropic tilt of `baseline` to the given percentiles: the distribution closest to `baseline` in
+Kullback–Leibler divergence whose `probs[k]` quantile is `values[k]`. Returns a
+[`PercentileTilt`](@ref).
+
+This is how a scenario that comes only as a point forecast becomes a density: the point forecast
+is taken as its median, `tilt(baseline, 0.5 => forecast)`; with more information,
+`tilt(baseline, [0.15, 0.5, 0.85] => [low, forecast, high])`.
+
+[`tilting_ess`](@ref) measures how far the tilt had to move the baseline.
+
+# Examples
+
+```julia
+baseline = SkewT(1.3, 1.1, 0.0, 50.0)
+scenario = tilt(baseline, 0.5 => -0.35)
+median(scenario)              # -0.35
+quantile(scenario, 0.85)      # 2.0: the upper half keeps the shape of the baseline
+tilting_ess(scenario)         # 0.25: a scenario far from the baseline
+```
+"""
+tilt(baseline::ContinuousUnivariateDistribution, target::Pair{<:Real,<:Real}) =
+    tilt(baseline, [first(target)] => [last(target)])
+
+function tilt(baseline::ContinuousUnivariateDistribution, targets::Pair)
+    probs = collect(Float64, first(targets))
+    values = collect(Float64, last(targets))
+    m = length(probs)
+    m >= 1 || throw(ArgumentError("at least one percentile is needed"))
+    length(values) == m ||
+        throw(DimensionMismatch("$m probabilities but $(length(values)) values"))
+    all(p -> 0 < p < 1, probs) ||
+        throw(ArgumentError("probabilities must be strictly between 0 and 1; got $probs"))
+    all(isfinite, values) || throw(ArgumentError("percentile values must be finite; got $values"))
+    (issorted(probs; lt = <=) && issorted(values; lt = <=)) ||
+        throw(ArgumentError("probabilities and values must both be strictly increasing; got $probs => $values"))
+
+    edges = [-Inf; values; Inf]
+    mass = [_mass_between(baseline, edges[k], edges[k + 1]) for k in 1:(m + 1)]
+    target = diff([0.0; probs; 1.0])
+    all(>(0), mass) ||
+        throw(ArgumentError("the baseline gives no probability to one of the intervals cut by $values: no tilt has these percentiles"))
+    return PercentileTilt(baseline, probs, values, target ./ mass, mass, target)
+end
+
+"""
+    tilting_ess(d::PercentileTilt)
+
+Effective sample size of the tilt relative to its baseline, as a fraction in `(0, 1]`: 1 when the
+baseline already has the target percentiles, small when the targets are far from what the baseline
+supports. It equals `ess(d.baseline, d)`, in closed form. A very low value marks a scenario so
+discordant with the baseline that it may deserve a density of its own.
+"""
+tilting_ess(d::PercentileTilt) = inv(sum(d.target .^ 2 ./ d.mass))
+
+# Interval of the tilt that holds y: (values[k-1], values[k]].
+_interval(d::PercentileTilt, y::Real) = searchsortedfirst(d.values, y)
+
+Base.minimum(d::PercentileTilt) = minimum(d.baseline)
+Base.maximum(d::PercentileTilt) = maximum(d.baseline)
+insupport(d::PercentileTilt, y::Real) = insupport(d.baseline, y)
+partype(d::PercentileTilt) = Float64
+
+function logpdf(d::PercentileTilt, y::Real)
+    isnan(y) && return oftype(float(y), NaN)
+    return logpdf(d.baseline, y) + log(d.scale[_interval(d, y)])
+end
+
+pdf(d::PercentileTilt, y::Real) = exp(logpdf(d, y))
+
+function cdf(d::PercentileTilt, y::Real)
+    isnan(y) && return oftype(float(y), NaN)
+    k = _interval(d, y)
+    k == 1 && return d.scale[1] * cdf(d.baseline, y)
+    k > length(d.probs) && return 1 - d.scale[k] * ccdf(d.baseline, y)
+    return d.probs[k - 1] + d.scale[k] * _mass_between(d.baseline, d.values[k - 1], y)
+end
+
+function ccdf(d::PercentileTilt, y::Real)
+    isnan(y) && return oftype(float(y), NaN)
+    k = _interval(d, y)
+    k == 1 && return 1 - d.scale[1] * cdf(d.baseline, y)
+    k > length(d.probs) && return d.scale[k] * ccdf(d.baseline, y)
+    return (1 - d.probs[k]) + d.scale[k] * _mass_between(d.baseline, y, d.values[k])
+end
+
+logcdf(d::PercentileTilt, y::Real) = log(cdf(d, y))
+logccdf(d::PercentileTilt, y::Real) = log(ccdf(d, y))
+
+function quantile(d::PercentileTilt, u::Real)
+    0 <= u <= 1 || throw(DomainError(u, "a probability must be between 0 and 1"))
+    m = length(d.probs)
+    k = searchsortedfirst(d.probs, u)          # interval whose target probability holds u
+    k <= m && u == d.probs[k] && return d.values[k]
+    k == 1 && return quantile(d.baseline, u / d.scale[1])
+    k > m && return cquantile(d.baseline, (1 - u) / d.scale[k])
+    # Inside an inner interval: baseline probability counted from its lower edge.
+    step = (u - d.probs[k - 1]) / d.scale[k]
+    lower = cdf(d.baseline, d.values[k - 1])
+    return lower > 0.5 ? cquantile(d.baseline, ccdf(d.baseline, d.values[k - 1]) - step) :
+           quantile(d.baseline, lower + step)
+end
+
+function cquantile(d::PercentileTilt, u::Real)
+    0 <= u <= 1 || throw(DomainError(u, "a probability must be between 0 and 1"))
+    # In the upper tail, straight from the baseline's upper tail.
+    u < 1 - d.probs[end] && return cquantile(d.baseline, u / d.scale[end])
+    return quantile(d, 1 - u)
+end
+
+# An interval is drawn with its target probability, then a point in it from the baseline
+# restricted to it: by rejection when the baseline visits the interval often enough, otherwise by
+# inverting the distribution function.
+function Base.rand(rng::AbstractRNG, d::PercentileTilt)
+    u = rand(rng)
+    k = searchsortedfirst(d.probs, u)
+    d.mass[k] >= 0.05 || return quantile(d, u)
+    lo = k == 1 ? -Inf : d.values[k - 1]
+    hi = k > length(d.values) ? Inf : d.values[k]
+    while true
+        y = rand(rng, d.baseline)
+        lo < y <= hi && return y
+    end
+end
+
+# "P15" for 0.15, "P2.5" for 0.025.
+function _percent_label(p::Real)
+    percent = round(100p; digits = 6)
+    return "P" * (isinteger(percent) ? string(Int(percent)) : string(percent))
+end
+
+function Base.show(io::IO, d::PercentileTilt)
+    targets = join(("$(_percent_label(p)) = $v" for (p, v) in zip(d.probs, d.values)), ", ")
+    return print(io, "PercentileTilt(", d.baseline, "; ", targets, ")")
+end

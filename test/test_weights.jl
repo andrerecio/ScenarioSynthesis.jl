@@ -1,0 +1,278 @@
+#! format: off
+# Optimal synthesis weights: docs/method/methodology.md §4.
+
+@testsnippet WeightsSetup begin
+    using Distributions
+    using LinearAlgebra
+    using StableRNGs
+
+    # A design with n nodes and K components of varied shape, some with no mass on part of the
+    # nodes. The reference has mass everywhere.
+    function random_design(rng, n, K)
+        β = rand(rng, n) .^ rand(rng, 1:3)
+        β ./= sum(β)
+        columns = map(1:K) do _
+            c = rand(rng, n) .^ rand(rng, 1:6) .* (rand(rng, n) .< rand(rng, [1.0, 0.7, 0.3]))
+            c ./ sum(c)
+        end
+        return EvaluationDesign(1:n, β, reduce(hcat, columns))
+    end
+
+    # Vectors compared element by element. (`isapprox` takes the Euclidean norm of the
+    # difference, and on Julia 1.13 ignores its `norm` keyword for it.)
+    within(a, b, tol) = size(a) == size(b) && all(abs.(a .- b) .<= tol)
+
+    # Objective (4.2) from the public functions.
+    objective(design, α, ε) = log(emr(design, α)) + (ε > 0 ? ε * sum(log, α) : 0.0)
+
+    # First-order conditions of (4.2)–(4.3), computed independently of the solver (methodology
+    # §4.5): the gradient equals the multiplier ν for a free weight, is below it for a weight at
+    # zero and above it for a weight held at the baseline's; the excess of the latter is what the
+    # baseline's own gradient falls short by. `worst` is the largest violation, `identity` the
+    # error in ν = Σ α_j g_j + K ε.
+    function first_order(design, r)
+        β, M, α = design.β, design.M, r.weights
+        F = M * α
+        gπ = M' * ((β ./ (β .+ F)) .^ 2) ./ sum(β .* F ./ (β .+ F))
+        g = r.epsilon > 0 ? gπ .+ r.epsilon ./ α : gπ
+        ν, b, K = r.multiplier, r.baseline, length(α)
+        worst = excess = 0.0
+        for j in 1:K
+            if r.modal_baseline && j == b
+                continue
+            elseif α[j] == 0
+                worst = max(worst, g[j] - ν)
+            elseif r.modal_baseline && α[j] == α[b]
+                worst = max(worst, ν - g[j])
+                excess += g[j] - ν
+            else
+                worst = max(worst, abs(g[j] - ν))
+            end
+        end
+        r.modal_baseline && (worst = max(worst, abs(g[b] - ν + excess)))
+        return (; worst, identity = abs(ν - (dot(α, gπ) + K * r.epsilon)))
+    end
+end
+
+@testitem "Weights: a reference that is a mixture of the components" tags = [:weights] setup = [WeightsSetup] begin
+    components = [Normal(-1, 1), Normal(2, 0.7), TDist(4), Normal(0.5, 2)]
+    truth = [0.2, 0.5, 0.3, 0.0]
+    reference = MixtureModel(components[1:3], truth[1:3])
+    design = discretize(reference, components)
+
+    # Maximum likelihood recovers the mixing weights, with an exact zero on the component that
+    # is not in the reference.
+    mle = synthesis_weights(design; epsilon = 0, modal_baseline = false)
+    @test mle isa SynthesisWeights{Float64}
+    @test mle.converged && mle.unique
+    @test within(mle.weights, truth, 1e-9)
+    @test mle.weights[4] == 0 && mle.zero == [false, false, false, true]
+    @test sum(mle.weights) ≈ 1 atol = 1e-14
+    @test mle.emr ≈ 0.5 atol = 1e-9
+    @test mle.ess ≈ 1 atol = 1e-9
+    @test mle.emr == emr(design, mle.weights) && mle.ess == ess(design, mle.weights)
+    @test mle.epsilon == 0 && !mle.modal_baseline && !any(mle.tied)
+
+    # The constraint is slack when the baseline is the component with the largest weight.
+    slack = synthesis_weights(design; epsilon = 0, baseline = 2)
+    @test within(slack.weights, truth, 1e-9)
+    @test !any(slack.tied) && slack.baseline == 2 && slack.modal_baseline
+
+    # It binds when the baseline is another one: exact ties, and a worse fit.
+    bound = synthesis_weights(design; epsilon = 0)
+    @test bound.converged
+    @test bound.tied == [false, true, false, false]
+    @test bound.weights[2] == bound.weights[1]
+    @test all(bound.weights .<= bound.weights[1])
+    @test bound.emr < mle.emr
+
+    # The prior keeps every weight off zero and moves the others little ...
+    mode = synthesis_weights(design; modal_baseline = false)
+    @test mode.epsilon == default_epsilon(4) == 0.005 / 4
+    @test all(>(0), mode.weights) && !any(mode.zero)
+    @test within(mode.weights, truth, 0.07)
+    @test mode.emr < mle.emr
+    # ... the more so the weaker it is, and a strong one gives equal weights.
+    weak = synthesis_weights(design; epsilon = 1e-8, modal_baseline = false)
+    @test weak.converged
+    # (The component left out has a zero multiplier here, so its weight shrinks like the square
+    # root of epsilon rather than like epsilon.)
+    @test within(weak.weights, truth, 1e-3)
+    @test 0 < weak.weights[4] < 1e-3
+    strong = synthesis_weights(design; epsilon = 1e4, modal_baseline = false)
+    @test within(strong.weights, fill(0.25, 4), 1e-4)
+end
+
+@testitem "Weights: first-order conditions on random designs" tags = [:weights] setup = [WeightsSetup] begin
+    rng = StableRNG(20250505)
+    for trial in 1:150
+        K = rand(rng, 1:12)
+        design = random_design(rng, 300, K)
+        for ε in (0.0, default_epsilon(K), 1e-9, 0.1), modal in (true, false)
+            r = synthesis_weights(design; epsilon = ε, modal_baseline = modal, baseline = rand(rng, 1:K))
+            α, b = r.weights, r.baseline
+            check = first_order(design, r)
+            @test r.converged && r.iterations <= 100
+            @test sum(α) ≈ 1 atol = 1e-12
+            @test all(>=(0), α)
+            @test !modal || all(α .<= α[b])
+            @test check.worst < 1e-7
+            @test check.identity < 1e-7
+            @test r.residual < 1e-8
+            # Flags agree with the weights: ties and zeros are exact.
+            @test r.zero == (α .== 0)
+            @test all(j -> α[j] == α[b], findall(r.tied))
+            # The floor (4.8) on posterior-mode weights.
+            @test ε == 0 || minimum(α) >= ε / (1 + K * ε) * (1 - 1e-9)
+        end
+    end
+end
+
+@testitem "Weights: brute force on small problems" tags = [:weights] setup = [WeightsSetup] begin
+    rng = StableRNG(7)
+    step = 0.0025
+    for trial in 1:6
+        # Two components: a line search.
+        two = random_design(rng, 200, 2)
+        # Three components: a grid on the simplex.
+        three = random_design(rng, 200, 3)
+        for ε in (0.0, default_epsilon(3), 0.05), modal in (true, false)
+            for (design, grid) in ((two, [[a, 1 - a] for a in 0:(step / 10):1]),
+                                   (three, [[a, c, 1 - a - c] for a in 0:step:1 for c in 0:step:(1 - a)]))
+                feasible = filter(α -> (ε == 0 || all(>(0), α)) && (!modal || all(α .<= α[1])), grid)
+                r = synthesis_weights(design; epsilon = ε, modal_baseline = modal)
+                best = argmax(α -> objective(design, α, ε), feasible)
+                @test objective(design, r.weights, ε) >= objective(design, best, ε) - 1e-12
+                @test within(r.weights, best, (ε == 0.05 ? 2 : 6) * step)
+            end
+        end
+    end
+end
+
+@testitem "Weights: derivatives of the objective" tags = [:weights] setup = [WeightsSetup] begin
+    S = ScenarioSynthesis
+    rng = StableRNG(11)
+    design = random_design(rng, 400, 5)
+    β, M = design.β, design.M
+    α = rand(rng, 5) .+ 0.1
+    α ./= sum(α)
+
+    g, H = zeros(5), zeros(5, 5)
+    π = S._emr_derivatives!(g, H, β, M, α)
+    @test π ≈ emr(design, α) rtol = 1e-14
+    @test H == H'
+    @test maximum(eigvals(Symmetric(H))) < 0                    # the EMR is strictly concave
+    h = 1e-6
+    unit(j) = [k == j ? 1.0 : 0.0 for k in 1:5]
+    value(a) = S._emr(β, M, a)
+    function gradient(a)
+        out, scratch = zeros(5), zeros(5, 5)
+        S._emr_derivatives!(out, scratch, β, M, a)
+        return out
+    end
+    for j in 1:5
+        @test g[j] ≈ (value(α .+ h .* unit(j)) - value(α .- h .* unit(j))) / 2h rtol = 1e-8
+        @test H[:, j] ≈ (gradient(α .+ h .* unit(j)) .- gradient(α .- h .* unit(j))) ./ 2h rtol = 1e-7
+    end
+
+    # The objective (4.2) and its derivatives (4.7).
+    ε = 0.01
+    gλ, Hλ = copy(g), copy(H)
+    S._objective_derivatives!(gλ, Hλ, π, α, ε)
+    λ(a) = S._objective(β, M, a, ε)
+    @test λ(α) ≈ objective(design, α, ε) rtol = 1e-14
+    for j in 1:5
+        @test gλ[j] ≈ (λ(α .+ h .* unit(j)) - λ(α .- h .* unit(j))) / 2h rtol = 1e-7
+    end
+    @test Hλ ≈ H ./ π .- (g ./ π) * (g ./ π)' .- ε .* Diagonal(α .^ -2) rtol = 1e-13
+    @test maximum(eigvals(Symmetric(Hλ))) < 0
+
+    # Nodes without reference mass contribute nothing.
+    gap = EvaluationDesign(1:3, [0.5, 0.5, 0.0], [0.25 0.5; 0.25 0.5; 0.5 0.0])
+    g2, H2 = zeros(2), zeros(2, 2)
+    @test S._emr_derivatives!(g2, H2, gap.β, gap.M, [0.5, 0.5]) ≈ emr(gap, [0.5, 0.5])
+    @test all(isfinite, g2) && all(isfinite, H2)
+end
+
+@testitem "Weights: duplicated and useless components" tags = [:weights] setup = [WeightsSetup] begin
+    using Logging
+
+    components = [Normal(-1, 1), Normal(2, 0.7), TDist(4), Normal(2, 0.7)]     # 2 and 4 are the same
+    reference = MixtureModel(components[1:3], [0.2, 0.5, 0.3])
+    design = discretize(reference, components)
+
+    # Maximum likelihood: only the sum of the two weights is determined, and the result says so.
+    mle = @test_logs (:warn, r"linearly dependent") synthesis_weights(design; epsilon = 0, modal_baseline = false)
+    @test mle.converged && !mle.unique
+    @test mle.weights[2] + mle.weights[4] ≈ 0.5 atol = 1e-9
+    @test within(mle.weights[[1, 3]], [0.2, 0.3], 1e-9)
+    @test mle.emr ≈ 0.5 atol = 1e-9
+    @test occursin("not unique", sprint(show, MIME"text/plain"(), mle))
+
+    # With the prior the two get the same weight, and the solution is unique.
+    mode = synthesis_weights(design; modal_baseline = false)
+    @test mode.converged && mode.unique
+    @test mode.weights[2] ≈ mode.weights[4] rtol = 1e-9
+
+    # A component that puts no mass on the nodes is given none, and adds nothing.
+    rng = StableRNG(3)
+    full = random_design(rng, 100, 3)
+    padded = EvaluationDesign(1:100, full.β, hcat(full.M, zeros(100)))
+    with_logger(NullLogger()) do
+        a = synthesis_weights(full; epsilon = 0, modal_baseline = false)
+        b = synthesis_weights(padded; epsilon = 0, modal_baseline = false)
+        @test b.converged
+        @test b.weights[4] == 0 && b.zero[4]
+        @test within(b.weights[1:3], a.weights, 1e-9)
+    end
+
+    # One component: nothing to choose.
+    single = synthesis_weights(discretize(Normal(), (Normal(1, 1),)))
+    @test single.weights == [1.0] && single.converged
+    @test single.emr ≈ emr(Normal(), Normal(1, 1)) atol = 1e-12
+
+    # Where the reference has almost no mass, the EMR bends so sharply at zero that the best
+    # weight is positive but far below anything measurable. The search must settle on zero rather
+    # than chase it: the first-order condition at zero is violated by 0.3 here.
+    δ = 1e-15
+    bend = EvaluationDesign(1:3, [0.5 - δ / 2, 0.5 - δ / 2, δ], [0.5 0.4; 0.5 0.4; 0.0 0.2])
+    sharp = synthesis_weights(bend; epsilon = 0, modal_baseline = false)
+    @test sharp.converged && sharp.iterations < 50
+    @test within(sharp.weights, [1.0, 0.0], 1e-9)
+    @test all(a -> emr(bend, [1 - a, a]) <= sharp.emr + 1e-15, 10.0 .^ (-16:-1))
+end
+
+@testitem "Weights: arguments and display" tags = [:weights] setup = [WeightsSetup] begin
+    design = random_design(StableRNG(5), 100, 4)
+
+    @test default_epsilon(8) == 0.005 / 8
+    @test default_epsilon(design) == 0.005 / 4
+    @test_throws ArgumentError default_epsilon(0)
+    @test_throws ArgumentError synthesis_weights(design; epsilon = -0.1)
+    @test_throws ArgumentError synthesis_weights(design; epsilon = NaN)
+    @test_throws ArgumentError synthesis_weights(design; epsilon = Inf)
+    @test_throws ArgumentError synthesis_weights(design; baseline = 0)
+    @test_throws ArgumentError synthesis_weights(design; baseline = 5)
+    @test_throws ArgumentError synthesis_weights(design; maxiter = 0)
+
+    # No overlap with the reference at all.
+    @test_throws ArgumentError synthesis_weights(EvaluationDesign(1:2, [1.0, 0.0], reshape([0.0, 1.0], 2, 1)))
+
+    # Too few iterations: a warning, and the result says so.
+    short = @test_logs (:warn, r"did not converge") synthesis_weights(design; maxiter = 1)
+    @test !short.converged && short.iterations == 1
+    @test sum(short.weights) ≈ 1
+    @test occursin("NOT converged", sprint(show, MIME"text/plain"(), short))
+
+    r = synthesis_weights(design; baseline = 2)
+    @test occursin("SynthesisWeights(", sprint(show, r))
+    text = sprint(show, MIME"text/plain"(), r)
+    @test occursin("4 components", text) && occursin("posterior mode", text)
+    @test occursin("baseline: component 2", text) && occursin("converged in", text)
+    @test occursin("maximum likelihood", sprint(show, MIME"text/plain"(), synthesis_weights(design; epsilon = 0)))
+
+    # Integer epsilon, and the baseline in any position.
+    @test synthesis_weights(design; epsilon = 0).weights == synthesis_weights(design; epsilon = 0.0).weights
+    last = synthesis_weights(design; baseline = 4)
+    @test all(last.weights .<= last.weights[4])
+end

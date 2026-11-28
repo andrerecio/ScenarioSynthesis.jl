@@ -1,0 +1,137 @@
+# Evaluation design: docs/method/methodology.md §8.3.
+
+"""
+    EvaluationMethod
+
+Supertype of the ways to build an [`EvaluationDesign`](@ref) with [`discretize`](@ref).
+[`Quadrature`](@ref) is the one available so far.
+"""
+abstract type EvaluationMethod end
+
+"""
+    EvaluationDesign(nodes, β, M)
+
+Discrete representation of a reference density `p` and of `K` component densities `p_1, …, p_K` on
+a common set of `n` nodes — everything the concordance measures and the weight optimiser need.
+
+# Fields
+
+- `nodes`: the `n` evaluation points.
+- `β`: base probabilities, the mass of the reference at each node.
+- `M`: `n × K` matrix of component masses, `M[i, j]` being the mass of component `j` at node `i`.
+- `mass`: mass of each component captured by the design (about 1 for a density that the design
+  covers; see [`captured_mass`](@ref)).
+- `refmass`: mass of the reference captured by the design.
+- `C`: `K × K` matrix of cross moments `∫ p_j p_k / p`, from which the effective sample size of any
+  mixture follows. An entry is `Inf` when the integral diverges.
+- `converged`: `false` when the method that built the design could not reach its tolerance.
+
+With weights `α` and `F = M α`, the expected misclassification rate of the mixture is
+`Σ_i β_i F_i / (β_i + F_i)` and its effective sample size is `(mass'α)² / (α' C α)`; see
+[`emr`](@ref) and [`ess`](@ref).
+
+Designs are normally built by [`discretize`](@ref). The three-argument constructor takes masses
+computed elsewhere — a reference sample with importance weights, say, with `β = fill(1/n, n)` and
+the weights of component `j` in column `j` of `M` — and derives `mass`, `refmass` and `C` from
+them.
+"""
+struct EvaluationDesign{T<:AbstractFloat,N<:AbstractVector}
+    nodes::N
+    β::Vector{T}
+    M::Matrix{T}
+    mass::Vector{T}
+    refmass::T
+    C::Matrix{T}
+    converged::Bool
+
+    function EvaluationDesign(nodes::N, β::Vector{T}, M::Matrix{T}, mass::Vector{T}, refmass::T,
+                              C::Matrix{T}, converged::Bool) where {T<:AbstractFloat,N<:AbstractVector}
+        n, K = size(M)
+        K >= 1 || throw(ArgumentError("an evaluation design needs at least one component"))
+        length(nodes) == n ||
+            throw(DimensionMismatch("$(length(nodes)) nodes but $n rows of component masses"))
+        length(β) == n ||
+            throw(DimensionMismatch("$(length(β)) base probabilities but $n rows of component masses"))
+        length(mass) == K && size(C) == (K, K) ||
+            throw(DimensionMismatch("captured masses and cross moments must match the $K components"))
+        all(x -> isfinite(x) && x >= 0, β) ||
+            throw(ArgumentError("base probabilities must be finite and non-negative"))
+        all(x -> isfinite(x) && x >= 0, M) ||
+            throw(ArgumentError("component masses must be finite and non-negative"))
+        return new{T,N}(nodes, β, M, mass, refmass, C, converged)
+    end
+end
+
+function EvaluationDesign(nodes::AbstractVector, β::AbstractVector{<:Real}, M::AbstractMatrix{<:Real})
+    T = float(promote_type(eltype(β), eltype(M)))
+    βv = Vector{T}(β)
+    Mm = Matrix{T}(M)
+    length(βv) == size(Mm, 1) ||
+        throw(DimensionMismatch("$(length(βv)) base probabilities but $(size(Mm, 1)) rows of component masses"))
+    mass = vec(sum(Mm; dims = 1))
+    return EvaluationDesign(nodes, βv, Mm, mass, sum(βv), _cross_moments(βv, Mm), true)
+end
+
+# C[j, k] = Σ_i M[i, j] M[i, k] / β[i]. Mass placed by two components where the reference has
+# none makes the moment infinite.
+function _cross_moments(β::Vector{T}, M::Matrix{T}) where {T}
+    n, K = size(M)
+    C = zeros(T, K, K)
+    @inbounds for k in 1:K, j in 1:k
+        s = zero(T)
+        for i in 1:n
+            num = M[i, j] * M[i, k]
+            num > 0 && (s += num / β[i])
+        end
+        C[j, k] = C[k, j] = s
+    end
+    return C
+end
+
+_ncomponents(design::EvaluationDesign) = size(design.M, 2)
+
+"""
+    captured_mass(design)
+
+Mass of each component that falls on the nodes of `design`.
+
+For a design built by quadrature this is the integral of each component density, so it is 1 up to
+the tolerance for a proper density; a different value means the density is not normalised or was
+not resolved. For a design built from importance weights it is the mass the component places where
+the reference has draws, which self-normalised weights hide (methodology §8.2).
+"""
+captured_mass(design::EvaluationDesign) = copy(design.mass)
+
+function Base.show(io::IO, design::EvaluationDesign)
+    return print(io, "EvaluationDesign(", length(design.β), " nodes, ", _ncomponents(design),
+                 " components)")
+end
+
+function Base.show(io::IO, ::MIME"text/plain", design::EvaluationDesign)
+    K = _ncomponents(design)
+    println(io, "EvaluationDesign with ", length(design.β), " nodes and ", K,
+            K == 1 ? " component" : " components")
+    println(io, "  reference mass captured: ", round(design.refmass; sigdigits = 10))
+    print(io, "  component mass captured: ", round.(design.mass; sigdigits = 10))
+    design.converged || print(io, "\n  tolerance not reached")
+    return nothing
+end
+
+"""
+    discretize(reference, components, method = Quadrature())
+
+Build the [`EvaluationDesign`](@ref) of `reference` and of the densities in `components` (a vector
+or tuple, in the order in which weights will be given) with `method`.
+
+The design depends on the densities only, not on any weights, so one design serves every
+evaluation of [`emr`](@ref) and [`ess`](@ref) and the whole search for optimal weights.
+
+# Examples
+
+```julia
+reference = SkewT(2.7, 2.2, -0.5, 3.4)
+design = discretize(reference, [SkewT(1.3, 1.1, 0.0, 50.0), SkewT(1.9, 1.1, 0.0, 50.0)])
+emr(design, [0.6, 0.4])
+```
+"""
+function discretize end

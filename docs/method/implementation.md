@@ -1,0 +1,500 @@
+# Implementation requirements and build plan
+
+What is needed to write the complete `ScenarioSynthesis.jl`, and in which order. The method itself is
+specified in [`methodology.md`](methodology.md); section and equation numbers below (§, (x.y)) refer to
+it, and [P], [M] are the sources defined in its §1: the paper *Scenario Synthesis and Macroeconomic
+Risk* (arXiv:2505.05193 / FEDS 2025-036) and the authors' MATLAB replication files.
+
+**Status: milestones M1 (the skew-$t$ distribution), M2 (evaluation design, quadrature evaluator,
+EMR and ESS), M3 (the weight optimiser) and M4 (entropic tilting on percentiles, backstop, scenario
+interface, one-call synthesis and result table, case-study inputs) are implemented and tested; the
+method of [P] runs end to end in one dimension. M5–M9 are not started.** API names for the
+remaining milestones are *planned* and may change.
+
+This plan merges two independent designs: the one drafted while writing the methodology, and a separate
+design review. Where they disagreed, the choice and the reason are in
+[§9](#9-design-choices-and-alternatives-considered).
+
+## Contents
+
+1. [Scope](#1-scope)
+2. [Components](#2-components)
+3. [Planned public API](#3-planned-public-api)
+4. [Numerical methods](#4-numerical-methods)
+5. [Dependencies](#5-dependencies)
+6. [Layout](#6-layout)
+7. [Data](#7-data)
+8. [Tests and replication targets](#8-tests-and-replication-targets)
+9. [Design choices and alternatives considered](#9-design-choices-and-alternatives-considered)
+10. [Milestones](#10-milestones)
+11. [Open questions](#11-open-questions)
+
+---
+
+## 1. Scope
+
+A general-purpose library for the method of [P], not a port of the MATLAB script:
+
+- **Any** reference, baseline and scenario densities supplied by the user.
+- Scenario densities from partial information by entropic tilting of the baseline (medians, sets of
+  percentiles, general scores); fully specified scenario densities used as they are.
+- Backstop scenario.
+- Concordance (EMR, ESS), optimal weights (maximum likelihood and posterior mode, with or without the
+  modal-baseline constraint), incompleteness diagnostics.
+- Replication of the case study of [P]: Tables 1–6 and Figures 1–5.
+
+The paper's application is univariate. The core (evaluation design, concordance, optimiser, Monte
+Carlo evaluator) is written so that it does not assume a scalar outcome; multivariate tilting on
+per-dimension percentiles (methodology §9) comes last and has no published target.
+
+## 2. Components
+
+| # | Component | Purpose | Spec |
+|---|---|---|---|
+| C1 | Skew-$t$ distribution | density, c.d.f., quantile, sampling, moments; $\nu=\infty$ skew-normal | §5.1 |
+| C2 | Quantile-matching fit | skew-$t$ from a few published percentiles, with fixable parameters | §5.2 |
+| C3 | Entropic tilting | closed form for percentile regions; Newton for general scores; tilted density with c.d.f. and quantiles | §6.2–6.3 |
+| C4 | Backstop and redundancy | backstop from scenario percentiles; redundancy diagnostic | §6.4, §7 |
+| C5 | Evaluation design | nodes, base probabilities, component masses — by quadrature (1-D) or Monte Carlo (any dimension) | §8 |
+| C6 | Concordance | EMR, ESS, captured mass, per-component values | §3 |
+| C7 | Weight optimiser | objective (4.2)–(4.3), derivatives (4.5)–(4.7), any $\epsilon\ge 0$, optional modal constraint | §4 |
+| C8 | Front end and results | scenario description, one-call `synthesize`, result object, paper-style table | §8, §10.4 |
+| C9 | Data | Tealbook inputs and published parameters | §10.1–10.3 |
+| C10 | Plots | density / c.d.f. comparisons as in [P, Fig. 1–4] (Makie extension) | — |
+| C11 | Replication | scripts and tests for [P] Tables 3–6 | §10.4 |
+| C12 | Multivariate tilting | per-dimension percentile scores by Newton | §9 |
+
+## 3. Planned public API
+
+Signatures only; names provisional.
+
+```julia
+# C1–C2  distributions
+SkewT(ξ, ω, α, ν)                                   # <: ContinuousUnivariateDistribution
+fit_skewt(probs, quantiles; fixed = (;), lower, upper)   # -> fit with parameters, residuals, identification diagnostics
+
+# C3–C4  scenarios                                  (built, M4)
+Scenario(name, dist)                                # fully specified density (a continuous univariate distribution)
+Scenario(name; median = m)                          # point forecast as median  -> entropic tilt of the baseline
+Scenario(name; median = m, band = (0.15, 0.85))     # median with the baseline's band around it, (6.5)
+Scenario(name; percentiles = probs => values)       # several percentiles       -> entropic tilt of the baseline
+scenario_density(baseline, scenario)                # the density of a scenario given the baseline
+tilt(baseline, probs => values)                     # -> PercentileTilt: pdf, cdf, quantile, rand
+tilting_ess(tilted)                                 # (6.7)
+backstop(baseline, scenarios; probs = (0.15, 0.5, 0.85))
+
+# C3–C4  still planned (M7)
+Scenario(name; score, target)                       # general scores            -> entropic tilt by Newton
+redundant(baseline, scenarios; atol)                # diagnostic: reports pairs, never drops
+
+# C5–C6  evaluation, concordance                    (built, M2)
+Quadrature(; rtol = 1e-10, order = 12, breakpoints = [])   # 1-D, deterministic
+design = discretize(reference, components, method)  # nodes, base probabilities β, mass matrix M, cross moments C
+EvaluationDesign(nodes, β, M)                       # a design from masses computed elsewhere
+emr(design, α);  ess(design, α)                     # a mixture with weights α
+emr(design, j);  ess(design, j)                     # component j alone;  emr(design), ess(design): all of them
+emr(p, f);       ess(p, f)                          # two densities
+captured_mass(design)
+
+# C7  weights                                       (built, M3)
+synthesis_weights(design; epsilon = default_epsilon(design), modal_baseline = true, baseline = 1)
+                                                    # -> SynthesisWeights: weights, emr, ess, tied, zero,
+                                                    #    multiplier, residual, iterations, converged, unique
+default_epsilon(K)                                  # 0.005 / K
+
+# C5  still planned
+MonteCarlo(n; rng, normalize = true)                # the paper's method
+
+# C8  front end                                     (built, M4)
+result = synthesize(reference, baseline, scenarios;
+                    backstop = true, method = Quadrature(), epsilon = default_epsilon(K),
+                    modal_baseline = true, probs = (0.15, 0.5, 0.85), baseline_name = "Baseline")
+summary_table(result)                               # NamedTuple of columns, layout of [P, Table 4]
+mixture(result; weights = :mode)                    # the synthesis as a MixtureModel
+
+# C9  data                                          (built, M4)
+ScenarioSynthesis.Tealbook.dec2007, .dec2018, .dec2019
+```
+
+`SynthesisResult` carries: component names and densities; the reference; the design; the two
+`SynthesisWeights` `mode` ($\alpha^*$) and `mle` ($\hat\alpha$), each with the EMR and ESS of its
+synthesis (hence the incompleteness measure $100-\mathrm{ESS}$), which modal constraints bind, the
+first-order residual and a convergence flag; the tilting ESS of each component. `mixture(result)`
+returns the synthesis as a mixture, so its quantiles come from the mixture c.d.f., not from
+resampling. `summary_table(result)` returns a `NamedTuple` of columns — usable directly as a table
+by DataFrames/PrettyTables without depending on Tables.jl — and `show` prints the table in the
+layout of [P, Table 4].
+
+`discretize` is separate from the optimiser so that $\epsilon$-paths, ML versus posterior mode, and the
+constraint on/off cost nothing once the masses exist.
+
+## 4. Numerical methods
+
+### 4.1 Skew-t (C1)
+
+- **Density** in logs: `log 2 − log ω + log t_ν(z) + log T_{ν+1}(·)`.
+- **C.d.f.** by the one-dimensional integral (5.4): finite range, positive bounded integrand, valid
+  for any real $\nu>0$, no cancellation in either tail, and the skew-normal limit shares the code.
+  Verified numerically (methodology §5.1). Not the bivariate-$t$ route of [M], and not integration of
+  the density from $-\infty$. Watch convergence near $\theta=\pi/2$, where the integrand behaves like
+  $\cos^\nu\theta$, for small non-integer $\nu$.
+- **Quantile** by safeguarded Newton inside the exact bracket
+  $[T_\nu^{-1}(u/2),\,T_\nu^{-1}((1+u)/2)]$ (the two half-$t$ limits), solved on the smaller tail, with
+  an iteration cap and a tight tolerance. [M] uses $10^{-6}$ and no cap.
+- **Sampling** by the stochastic representation (5.2): exact and fast.
+- **Moments** from (5.5), returning `NaN`/error when $\nu$ is too small for the moment to exist.
+
+**As built (M1, `src/distributions/skewt.jl`).**
+
+- The c.d.f. integral (5.4) is evaluated after the substitution $\varphi=\pi/2-\theta$ and with the
+  factor $(1+z^2/\nu)^{-\nu/2}$ taken out and kept in logs:
+  $P(Z\le z)=(1+z^2/\nu)^{-\nu/2}\,\pi^{-1}\int_0^{\bar\varphi}(1+c\cot^2\varphi)^{-\nu/2}d\varphi$ with
+  $c=z^2/(\nu+z^2)$, $\bar\varphi=\pi/2-\arctan\alpha$. The integrand lies in $[0,1]$; `logcdf` and
+  `logccdf` stay finite hundreds of log-units into the tails. The upper tail uses the reflection.
+- The quantile is Newton on $\log F(x)-\log p$ (not on $F$: far better conditioned in the tails),
+  with bisection as safeguard, solved on the smaller tail. If the half-$t$ bracket turns out not to
+  contain the root it is widened and the solve repeated.
+- Accuracy, as tested: the c.d.f. agrees to $10^{-14}$ with three closed forms (Student-$t$,
+  $\Phi(z)^2$ for the skew-normal with $\alpha=1$, and the skew-Cauchy for $\nu=1$) and with
+  quadrature of the density in both tails; quantile round trips hold to $10^{-11}$ relative to the
+  smaller tail probability down to $p=10^{-12}$; moments match the four cumulant rows quoted in [M]
+  and numerical integration.
+- **Library caveat found.** The Student-$t$ c.d.f. of StatsFuns (2.3) loses relative accuracy in the
+  far tail, about $\epsilon_{\text{mach}}\,s^2/\nu$ at argument $s$ ($2\times10^{-5}$ at $s=-10^6$,
+  $\nu=3$). It is used only inside the density, where $|s|\le|\alpha|\sqrt{\nu+1}$, so the density is
+  accurate to about $\epsilon_{\text{mach}}\alpha^2$ ($10^{-13}$ for $|\alpha|\le30$). Do not use it as
+  a reference for tail tests; the tests use closed forms instead.
+- Timings (Apple silicon, one thread): density 0.3 µs, c.d.f. about 20 µs, quantile about 135 µs,
+  $10^6$ draws in 0.02 s. The c.d.f. costs 200–600 integrand evaluations at relative tolerance
+  $10^{-13}$ and allocates; two reformulations were tried and did not help uniformly. It is not on
+  the critical path — the evaluators need densities, and the tilt needs a handful of c.d.f. values —
+  but the quantile fit (M5) will call it a few thousand times, which is where to revisit it.
+- Not handled: quantiles so extreme that $z^2$ overflows ($|z|>10^{154}$, e.g. $p=10^{-300}$ with
+  $\nu=1$).
+
+### 4.2 Quantile-matching fit (C2)
+
+- $Q_{ST}(\tau;\theta)=\xi+\omega\,Q_0(\tau;\alpha,\nu)$ is **linear in $(\xi,\omega)$**: solve those by
+  linear least squares and search only over $(\alpha,\nu)$, on a grid in $1/\nu$ with both signs of
+  $\alpha$ as starts. Bounds of [M] as defaults (§5.2).
+- `fixed = (ν = 50,)` gives the baseline fit of [P], which is exactly identified (three parameters,
+  three percentiles) and has the closed form (5.7) for a symmetric interval.
+- The reference fit is **weakly identified in $\nu$** (methodology §5.2). Return the profile over
+  $\nu$, the active bounds and a flag when the profile is flat. Never assert published parameters in
+  tests; assert that our objective value is no worse than that of the published parameters.
+
+### 4.3 Entropic tilting (C3)
+
+- **Percentile regions** (the two cases of [P]): closed form (6.6)–(6.7) through the baseline c.d.f.
+  No iteration, no baseline sample. The tilted density is piecewise the baseline, so its c.d.f. and
+  quantile function are also closed-form; it is discontinuous at the targets, and quadrature must
+  place breakpoints there.
+- **General scores**: minimise $\log E_0\exp\{\tau'(s-m)\}$ by damped Newton with backtracking and
+  log-sum-exp, stopping on the constraint residual. Guards: diverging $\tau$ (infeasible target) throws;
+  collinear scores are detected; **unbounded scores on a heavy-tailed baseline are refused** unless
+  forced, because the tilt does not exist (methodology §6.3) even though a sample-based solve returns
+  a number.
+- An opt-in "sample" mode reproduces [M]'s procedure ($\tau$ from a baseline sample, applied on the
+  reference sample; percentiles by resampling) for like-for-like comparison with the published digits.
+
+**As built (M4): percentile regions only; general scores are M7.**
+
+- `PercentileTilt` (`src/distributions/tilted.jl`) is a Distributions.jl distribution holding the
+  baseline, the targets and the scale factor of each interval, (6.6). Density, c.d.f., survival
+  function and quantile function are the baseline's, piecewise; each is computed from whichever
+  tail of the baseline loses less to cancellation, so a target deep in a tail (the Dec-2018
+  "Financial-based recession", ET-ESS 0.6%) is as exact as any other. `tilting_ess` is (6.7).
+- The baseline can be any continuous univariate distribution with a c.d.f. and quantiles,
+  including a mixture or another tilt. A target interval to which the baseline gives no
+  probability is an error.
+- Sampling: the interval is drawn with its target probability, then a point from the baseline
+  restricted to it — by rejection when the baseline gives the interval at least 5%, otherwise by
+  inverting the c.d.f. (slow with a skew-$t$ baseline: about 0.1 ms a draw).
+- The quadrature mesh takes a tilt's targets as cut points (and its baseline's mesh), so the jumps
+  cost nothing.
+- `Scenario` holds a name and either a distribution or percentile targets; targets are turned
+  into a density only when the baseline is known (`scenario_density`). `band = (0.15, 0.85)` is
+  the construction (6.5) of [P, §6.5].
+- `backstop` is (7.1), over the alternative scenarios only, generalised to any percentiles:
+  minimum below one half, maximum above, median at one half.
+- `synthesize` builds the densities, the design, both sets of weights, and the tilting ESS of
+  each component (closed form for a tilt of the baseline, `ess(baseline, density)` otherwise).
+  `backstop` may also be `false` or a distribution of the user's.
+- Cost: 40 ms for the eight components of Dec 2007, almost all of it skew-$t$ quantiles for the
+  mesh.
+- **Replication** (tests, `test/test_synthesis.jl`), from the published reference parameters and
+  the baseline implied by its percentiles through (5.7): every column of [P, Table 4] (Dec 2007)
+  and of Table 6 within the tolerances of §8 — percentiles to the printed decimal, ET% within
+  0.5, IS% about one point low, EMR within 0.011, $\hat\alpha$ equal to the published two
+  decimals, $\alpha^*$ within 0.011. For Dec 2018 (both references) weights and EMR agree; the
+  percentiles and ET% do not yet, because the published one-decimal parameters of the skewed
+  baseline give percentiles (1.24, 2.46, 3.98) instead of (1.2, 2.4, 3.9) — M5.
+- Names chosen to avoid clashes: `scenario_density` rather than `density` (exported by Makie and
+  StatsPlots). Inside `synthesize` the keyword `backstop` hides the function of the same name.
+
+### 4.4 Evaluation design (C5)
+
+One internal representation for both evaluators (methodology §8.3): nodes, base probabilities
+$\beta_i$, mass matrix $M$; $\pi_{pf}(\alpha)=\sum_i\beta_iF_i/(\beta_i+F_i)$ with $F=M\alpha$.
+
+- **Quadrature** (default in one dimension): composite Gauss–Legendre on panels whose breakpoints are
+  the union of tail-refined quantiles of the reference and of every component, plus tilting targets;
+  refine until masses and per-component EMR stop changing. Report column sums of $M$ (captured mass).
+  No seeds, tight tolerances, and it is the oracle for the Monte Carlo evaluator.
+- **Monte Carlo** (any dimension; the paper's method): $y^i\sim p$, $\beta_i=1/n$, $M_{ij}=w_j^i$.
+  Self-normalised weights by default (as in [P], and required for unnormalised kernels), with an
+  unnormalised option and the captured mass always reported, because self-normalisation hides mass
+  outside the reference's support (methodology §8.2).
+- ESS is exactly zero when a component is sufficiently heavier-tailed than the reference; quadrature
+  should detect and flag this rather than return a finite number.
+
+**As built (M2, `src/evaluation/`).**
+
+- `EvaluationDesign` holds the nodes, $\beta$, $M$, the captured masses, and the $K\times K$ matrix
+  of cross moments $C_{jk}=\int p_jp_k/p$ of (8.5). EMR is a sum over the nodes; ESS is
+  $(m'\alpha)^2/\alpha'C\alpha$, with no pass over the nodes. `EvaluationDesign(nodes, β, M)` builds
+  a design from masses computed elsewhere (this is what the Monte Carlo evaluator will call).
+- **Mesh.** The line is cut at quantiles of the reference and of every component, at levels 0.5,
+  0.15, 0.02, $10^{-3},10^{-5},\dots$ down to a tenth of the tolerance in both tails, plus finite
+  support ends, plus user breakpoints; the parts of a `MixtureModel` are cut one by one. Cutting at
+  each density's own quantiles is what keeps a narrow density from falling between the nodes of a
+  wide piece.
+- **Refinement.** Gauss–Legendre of fixed order on each piece (12 nodes by default), compared with
+  the same rule on the two halves; a piece is halved until the masses, the per-component EMR, the
+  EMR of the equal-weight mixture and the diagonal of $C$ agree to `rtol` relative to their totals.
+  Undeclared jumps are found by the halving, with no loss of accuracy, at the cost of more nodes
+  (about 700 instead of 400 in the test case).
+- **Tails.** Beyond the outermost cut, pieces of doubling width are added until two in a row are
+  negligible and shrinking. A power-law tail then gives a geometric sequence of contributions; when
+  it has not died out after 120 doublings, the rest is summed as a geometric series if its ratio is
+  below one and set to infinity otherwise. This is what returns ESS $=0$ for a divergent $\int
+  p_j^2/p$ and the right value just short of divergence.
+- **Logs.** $C$ is accumulated as $\Delta\exp(\log p_j+\log p_k-\log p)$, on pieces whose nodes are
+  not kept when they carry no mass: its integrand can peak where the densities underflow. The
+  rounding error of that expression ($\epsilon_{\text{mach}}$ times the size of the logs) is used as
+  a floor on the tolerance for $C$ only — applying it to the masses lost tail mass, a bug caught by
+  the captured-mass check during development.
+- Accuracy, as asserted in the tests: closed forms to $10^{-8}$ or better — $N(0,1)$ against $N(a,1)$
+  ($\mathrm{ESS}=e^{-a^2}$), Gaussian scale up to $\sigma_j=1.414\,\sigma$, $U(0,1)$ against $U(0,2)$
+  (EMR $1/3$, ESS $0$), Student-$t$ pairs on both sides of $\nu_j=\nu/2$, a reference that is a
+  mixture of the components (EMR $0.5$, ESS $1$ at its weights) — and direct numerical integration
+  elsewhere.
+- Cost: 8 skew-$t$ components against a skew-$t$ reference give about 1,700 nodes in 19 ms, almost
+  all of it the quantiles for the mesh; EMR of a mixture then takes 3 µs and ESS 40 ns, without
+  allocation.
+- `converged = false` (with a warning) when a piece is still not resolved after 40 halvings or
+  the tail masses have not died out.
+- Not covered: densities without `quantile` (planned for general scenario objects in M4/M7:
+  breakpoints from the reference and the user only); element types other than `Float64`.
+
+### 4.5 Weight optimiser (C7)
+
+The problem is small ($K\lesssim20$), smooth and strictly concave with analytic derivatives (4.5)–(4.7).
+In-house **barrier Newton** method:
+
+1. Newton steps with the sum-to-one equality eliminated or carried as a multiplier.
+2. Log barrier with parameter $\mu$ on $\alpha_0-\alpha_j$ when the modal constraint is on, and on
+   $\alpha_j$ itself (needed for $\epsilon=0$; harmless otherwise).
+3. Backtracking / fraction-to-boundary line search; $\mu$ decreased geometrically with warm starts.
+4. **Active-set polish**: identify binding constraints from slack and multiplier, re-solve on that
+   face, verify multiplier signs. This gives *exact* ties ($\alpha_j=\alpha_0$) and, for
+   $\epsilon=0$, exact zeros — the published $\hat\alpha$ columns are sparse and tied.
+
+Cost: one Hessian is $O(nK^2)$ — tens of milliseconds at $n=10^6$; warm-start from a subsample.
+Free checks: the identity $\lambda_0=\sum_j\alpha_jg_j+K\epsilon$ and the floor (4.8).
+
+Evidence from the prototype used for methodology §10.5: steps 1–3 alone, with $\mu$ down to $10^{-10}$,
+reproduced both weight columns of [P, Table 4] (Dec 2007) to two decimals. An earlier variant *without*
+the positivity barrier left the simplex at $\epsilon=0$: step 2 is required. Duplicate components make
+the $\epsilon=0$ solution non-unique: detect collinear columns and warn.
+
+**As built (M3, `src/optimize/`) — an active-set Newton method instead of the barrier plan above.**
+The constraints are few and linear and the objective is concave, so the faces of the feasible set
+can be searched directly; this gives exact ties and exact zeros without a barrier parameter or a
+separate polish.
+
+- **Working set.** Components tied to the baseline share one variable with it; components at zero
+  (possible only for $\epsilon=0$) are removed; the rest are free. On that face a Newton step is
+  taken subject to the weights summing to one (Cholesky of the reduced Hessian, scaled to a unit
+  diagonal). The multiplier of the sum is $\lambda_0$ of methodology §4.5.
+- **Steps.** A step stops at the first constraint it meets, which joins the working set. With
+  $\epsilon>0$ the prior keeps the weights positive, and a step covers at most 99% of the distance
+  to zero. Backtracking line search on the objective.
+- **Releasing.** When a face is solved, the multipliers of §4.5 are checked and the constraint with
+  the most negative one is released; with none, the point is the optimum. A component released
+  from zero is first moved off it by a small amount that measurably raises the objective, because
+  the Hessian can be unbounded at zero (a component with mass where the reference has almost none).
+- **Start.** Strictly inside: baseline $2/(K+1)$, the others $1/(K+1)$.
+- **Stopping.** Near the optimum the objective is too flat to rank two points — the "flat
+  objective" behind the two-decimal reproducibility of the published weights — so the last Newton
+  steps are taken without a line search, until each is below $10^{-10}$ of its weight. The
+  tolerance is relative so that weights of order $\epsilon$ are solved as accurately as large ones.
+- **Linear dependence.** If the reduced Hessian is singular (duplicated scenarios with
+  $\epsilon=0$) a ridge is added, the result carries `unique = false`, and a warning is issued. With
+  $\epsilon>0$ duplicates get equal weights and the solution is unique.
+- **Three things found by testing**, each now covered by a test:
+  1. with a very small $\epsilon$ ($10^{-9}$) an absolute step tolerance stopped while the small
+     weights were still far from their optimum;
+  2. a step too short for its gain to be measured failed the line search, and the search cycled
+     between two working sets (duplicated baseline);
+  3. where the reference has almost no mass the EMR bends so sharply at zero that the best weight
+     is positive but of order $10^{-18}$; the search chased it for a thousand iterations. A release
+     from zero now requires a measurable gain, so such a weight stays at zero even though the
+     first-order condition at zero says otherwise.
+- **Verification.** On 150 random designs in the test suite (and 9,000 more, including duplicated
+  and nearly duplicated components, during development) the result satisfies the first-order
+  conditions computed independently of the solver, the identity $\lambda_0=\sum_j\alpha_jg_j+
+  K\epsilon$ and the floor (4.8); it matches a brute-force grid for two and three components; a
+  reference that is a mixture of the components returns its weights to $10^{-9}$ with an exact
+  zero on a component that is not in it.
+- **Replication.** From the published parameters, with the tilted densities and the backstop
+  built by hand in the test (closed form (6.6)): both panels of [P, Table 4] and Table 5 —
+  $\hat\alpha$ equal to the published two decimals for Dec 2007 and for Table 5, within 0.012 for
+  Dec 2018; $\alpha^*$ within 0.005, 0.009 and 0.021 respectively; ties and zeros as published
+  (methodology §10.5).
+- Cost: 0.15 ms for the eight components of Dec 2007 (11–14 iterations on 500 nodes); typically
+  5–20 iterations, at most 32 on the random designs.
+- A finding for §4.5: when a component's multiplier is zero — a reference that is exactly a
+  mixture of the *other* components — its posterior-mode weight shrinks like $\sqrt\epsilon$, not
+  like $\epsilon$ ($1.8\times10^{-4}$ at $\epsilon=10^{-8}$ in the test case). The floor (4.8)
+  still holds.
+
+## 5. Dependencies
+
+Policy agreed with the author: a small core built on Distributions.jl, optimisers in-house, plotting
+as an extension.
+
+| Kind | Package | Use |
+|---|---|---|
+| deps | Distributions | interface (`ContinuousUnivariateDistribution`, `logpdf`, `cdf`, `quantile`, `rand`), `MixtureModel`, existing families as inputs |
+| deps | StatsFuns | Student-$t$ and normal pdf/cdf/quantile functions in log form |
+| deps | SpecialFunctions | gamma functions for moments |
+| deps | QuadGK | c.d.f. integral (5.4), Gauss nodes |
+| deps | LogExpFunctions | log-sum-exp |
+| deps | LinearAlgebra, Random, Statistics | stdlib |
+| weakdeps | Makie | plotting extension, documented stubs in `src/` |
+| test | Test, TestItems, TestItemRunner, StableRNGs, Aqua | already set up |
+
+StatsFuns, SpecialFunctions, QuadGK and LogExpFunctions are already in Distributions' dependency tree,
+so they add nothing to the install. Each is added to `[deps]` in the milestone that first uses it
+(Aqua flags unused dependencies). In `[deps]` so far: Distributions, StatsFuns, SpecialFunctions,
+QuadGK, Random, LinearAlgebra, Printf (M2 added none: it uses the Gauss nodes of QuadGK; M3 added
+LinearAlgebra for the Cholesky factorisation; M4 added Printf, a standard library, for the result
+table). The Student-$t$ functions of StatsFuns work for non-integer and infinite $\nu$; see
+§4.1 for their far-tail accuracy.
+
+Not used: Optim/JuMP/Ipopt (in-house optimiser), Roots, LsqFit, Tables.jl.
+
+`julia = "1.10"`.
+
+## 6. Layout
+
+Single module file with `include`s by topic, as in the author's other packages.
+
+```
+src/ScenarioSynthesis.jl
+src/distributions/   skewt.jl  quantile_fit.jl  tilted.jl
+src/scenarios/       scenario.jl  tilting.jl  backstop.jl  redundancy.jl
+src/evaluation/      design.jl  quadrature.jl  montecarlo.jl  concordance.jl
+src/optimize/        objective.jl  barrier.jl
+src/synthesis.jl     results.jl  show.jl  plots.jl (stubs)
+src/data/tealbook.jl
+ext/ScenarioSynthesisMakieExt.jl
+test/                test_*.jl (TestItems, tagged)   fixtures/published_tables.toml
+scripts/             replicate_paper.jl
+docs/method/         methodology.md  implementation.md
+```
+
+## 7. Data
+
+- **Shipped as Julia constants** (`ScenarioSynthesis.Tealbook`): baselines, scenario names and point
+  forecasts (unrounded) for Dec 2007 and Dec 2018, OaR and TVMR percentiles, and the published skew-$t$
+  parameters — methodology §10.1–10.3. These are numbers from public documents and have been checked
+  against the Federal Reserve originals in `docs/reference/tealbook/`.
+- **Dec 2019** (Tealbook A of 26 Nov 2019) is in [M] but not in [P]. Its inputs are verified against
+  the Tealbook and ship as an extra example dataset, labelled as having no published results to
+  compare against.
+- **Test fixtures**: the published result tables of methodology §10.4.
+
+As built (M4, `src/data/tealbook.jl`): three `NamedTuple`s, `Tealbook.dec2007`, `.dec2018` and
+`.dec2019`, with the baseline percentiles, the scenarios as `Scenario`s (median = point forecast),
+the excluded scenarios, the Outlook-at-Risk and Tealbook-risk percentiles, and the published
+skew-$t$ distributions of [P, Table 3] as `SkewT`s with their one-decimal parameters. The published
+Dec-2007 baseline scale, 1.1, is the rounding of 1.146; the replication tests use the latter. The
+published tables are matrices in the test file rather than a TOML fixture.
+
+## 8. Tests and replication targets
+
+TestItems with tags; `StableRNG` wherever random numbers are drawn.
+
+**Analytic unit tests**
+
+| Area | Tests |
+|---|---|
+| Skew-$t$ | c.d.f. (5.4) vs integral of the density for $\nu\in\{1,1.5,3,3.4,50,\infty\}$, $\vert\alpha\vert\le30$; $\alpha=0$ equals `TDist`; $\nu=\infty,\alpha=1$ gives $\Phi(z)^2$; reflection $F(z;\alpha)=1-F(-z;-\alpha)$; $F(\xi)=\tfrac12-\arctan(\alpha)/\pi$; quantile/c.d.f. round trip (the [M] docstring case: shape 3, df 5, levels 0.25/0.5/0.75); the four cumulant rows of §5.1; `rand` vs c.d.f. |
+| Fit | exact recovery of quantiles generated from a known skew-$t$; closed form (5.7): 1.146 for Dec 2007; objective no worse than at the published parameters |
+| Tilting | closed form vs Newton; tilted quantiles hit targets; ESS formula (6.7); mean score on a Gaussian baseline equals a location shift; mean score on a $t$ baseline is refused |
+| EMR / ESS | identical densities → 0.5 and 100%; $N(0,1)$ vs $N(a,1)$: ESS $=e^{-a^2}$, KL $=a^2/2$, bounds (3.4), $\pi_{pf}(a=1)=0.398$; $U(0,1)$ vs $U(0,2)$: $1/3$ by quadrature, $0.5$ with self-normalised weights (documents the pitfall) |
+| Optimiser | reference built as a known mixture returns the mixing probabilities with $\pi_{pf}=0.5$; brute-force grid for $K\le3$; KKT residuals and multiplier signs; identity $\lambda_0=\sum\alpha_jg_j+K\epsilon$; floor (4.8); exact ties under the modal constraint; duplicate columns |
+| Evaluators | Monte Carlo within a few standard errors of quadrature |
+
+**Replication of [P]**
+
+| Target | Inputs | Criterion |
+|---|---|---|
+| Table 3 (skew-$t$ parameters) | percentiles in §10.1–10.2 | fitted quantiles match the inputs; parameters compared loosely (one decimal, and only where identified) |
+| Table 4, Dec 2007 and Dec 2018 (medians, NY Fed reference, backstop) | fitted densities | percentiles and ET% within the last published digit; IS% within about one point; $\pi_j^*$ within 0.01; $\hat\alpha$ and $\alpha^*$ within 0.02; structure asserted (which weights are tied at $\alpha_0$, which are zero in $\hat\alpha$) |
+| Table 5, Dec 2018 (Tealbook reference) | fitted densities | same, **except IS%**: the published values are Monte Carlo estimates biased upwards (baseline: 77.7 published, 40.4 by quadrature; methodology §10.5); $\hat\alpha=(1,0,\dots,0)$ |
+| Table 6, Dec 2007 (P15/P50/P85) | fitted densities, tails from (6.5) | same |
+| Figures 1–5 | — | visual, in `scripts/`, once the Makie extension exists |
+
+Already established without any package code (methodology §10.5): from published one-decimal
+parameters, quadrature and the closed-form tilt reproduce the Dec-2007 panel of Table 4 — $\hat\alpha$
+exactly, $\alpha^*$ within 0.01, IS% about one point low. The ET% columns of Tables 4 and 6 are
+reproduced to 0.1 by (6.7).
+
+Tolerances reflect the limits listed in methodology §10.6 (Monte Carlo noise, no seed, default
+optimiser tolerances in [M]). A paper-faithful Monte Carlo run with $n=10^6$ lives in `scripts/`, not
+in the default test run. Once validated, our own quadrature values are pinned as golden values at
+tight tolerance to catch regressions.
+
+## 9. Design choices and alternatives considered
+
+| Topic | Choice | Alternative and why not |
+|---|---|---|
+| Skew-$t$ c.d.f. | one-dimensional integral (5.4) | bivariate-$t$ c.d.f. as in [M] (needs a bivariate $t$ c.d.f. routine); integrating the density (cancellation in the upper tail) |
+| Default evaluator, 1-D | quadrature | Monte Carlo only, as in [P]: noise of about $5\times10^{-4}$ in EMR at $n=10^6$ and more in the weights, because the objective is flat |
+| Internal representation | masses $(\beta, M)$ | ratios $p_j/p$: overflow where the reference underflows |
+| Tilting on percentiles | closed form | Newton on a baseline sample as in [M]: two extra sources of noise; kept as an opt-in mode |
+| Scenario percentiles in tables | exact quantiles of the tilted density | resampling as in [M]: noisy at low ESS |
+| Optimiser | in-house active-set Newton (§4.5, as built) | Optim.jl / JuMP+Ipopt: heavy for a 5–20 variable concave problem with analytic derivatives. Barrier Newton with an active-set polish (the original plan): two stages and a barrier parameter to reach the same exact ties and zeros |
+| Keyword for $\epsilon$ | ASCII `epsilon` | `ε`: in the Julia REPL `\epsilon` completes to the lunate `ϵ`, a different character, so a Greek keyword would fail for most users who type it |
+| Redundant scenarios | reported, never dropped automatically | [M] drops by a floating-point threshold. Replication scripts list exclusions explicitly |
+| Result table | `NamedTuple` of columns | Tables.jl dependency: outside the agreed dependency set, and not needed |
+| Input data | Julia constants | TOML files under `data/`: file I/O at load time for a few dozen numbers |
+| Sample-only inputs (no density) | not supported directly — fit a density first | kernel density extension: possible later, not core |
+| Monte Carlo standard errors | later, optional | — |
+
+## 10. Milestones
+
+Each is independently testable. Risk: L / M / H.
+
+| # | Milestone | Done when | Risk |
+|---|---|---|---|
+| M1 | `SkewT`: pdf, c.d.f., quantile, `rand`, moments | skew-$t$ unit tests pass — **done** | M |
+| M2 | Evaluation design, quadrature evaluator, EMR/ESS | analytic EMR/ESS tests pass — **done** | L |
+| M3 | Weight optimiser on synthetic mass matrices | optimiser tests pass, including $\epsilon=0$ and ties — **done** | M–H |
+| M4 | Entropic tilting (closed form), backstop, scenario API, results and table; [P] Table 4 (Dec 2007) and Table 6 from published parameters | replication within tolerance — **done** | L (already prototyped) |
+| M5 | Quantile fit; [P] Table 3, then Tables 4–6 from raw percentiles, including the skewed Dec-2018 baseline | fitted quantiles match; tables within tolerance | H (weak identification) |
+| M6 | Monte Carlo evaluator; [M]-style sample mode; agreement with quadrature | evaluator tests pass; $n=10^6$ script reproduces the tables | L |
+| M7 | Newton tilting for general scores; redundancy diagnostic | tilting tests pass | M |
+| M8 | Makie extension, figures of [P], Documenter site, CI, README examples | docs build; CI green on 1.10 and current | L |
+| M9 | Multivariate tilting on per-dimension percentiles | tests on synthetic joint densities | M (no published target) |
+
+## 11. Open questions
+
+1. **Documentation site and CI**: at M8 as planned, or earlier?
+2. **Multivariate use** (M9): [P] describes it but gives no application and no way to build joint
+   densities. Worth doing, or stop at the univariate case study?
+3. **Outlook-at-Risk percentiles** are taken from [M] and have not been checked against the NY Fed
+   website (the data are behind an interactive page).

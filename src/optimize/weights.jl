@@ -1,0 +1,326 @@
+# Optimal synthesis weights: docs/method/methodology.md §4.
+
+"""
+    SynthesisWeights
+
+Result of [`synthesis_weights`](@ref).
+
+# Fields
+
+- `weights`: the optimal weights, in the order of the components of the design.
+- `emr`, `ess`: expected misclassification rate and effective sample size of the mixture with
+  these weights against the reference. `1 - ess` measures how incomplete the scenario set is.
+- `epsilon`: strength of the prior; `0` for maximum likelihood.
+- `modal_baseline`, `baseline`: whether no component may outweigh the baseline, and which
+  component the baseline is.
+- `tied`: components held at the weight of the baseline by that constraint (they would have a
+  larger weight without it).
+- `zero`: components with a weight of exactly zero (possible only when `epsilon == 0`).
+- `multiplier`: multiplier of the constraint that the weights sum to one.
+- `residual`: largest violation of the first-order conditions among the unconstrained weights.
+- `iterations`, `converged`.
+- `unique`: `false` when the components are linearly dependent on the design — duplicated
+  scenarios, for instance — so that with `epsilon == 0` only sums of their weights are determined.
+"""
+struct SynthesisWeights{T<:AbstractFloat}
+    weights::Vector{T}
+    emr::T
+    ess::T
+    epsilon::T
+    modal_baseline::Bool
+    baseline::Int
+    tied::BitVector
+    zero::BitVector
+    multiplier::T
+    residual::T
+    iterations::Int
+    converged::Bool
+    unique::Bool
+end
+
+function Base.show(io::IO, w::SynthesisWeights)
+    return print(io, "SynthesisWeights(", round.(w.weights; digits = 4), ", emr = ",
+                 round(w.emr; digits = 4), ", ess = ", round(w.ess; digits = 4), ")")
+end
+
+function Base.show(io::IO, ::MIME"text/plain", w::SynthesisWeights)
+    K = length(w.weights)
+    kind = w.epsilon == 0 ? "maximum likelihood" : "posterior mode, epsilon = $(round(w.epsilon; sigdigits = 4))"
+    println(io, "SynthesisWeights for ", K, K == 1 ? " component (" : " components (", kind, ")")
+    println(io, "  weights: ", round.(w.weights; digits = 4))
+    println(io, "  EMR ", round(w.emr; digits = 4), ", ESS ", round(w.ess; digits = 4))
+    if w.modal_baseline
+        tied = findall(w.tied)
+        println(io, "  baseline: component ", w.baseline, ", not outweighed by any other",
+                isempty(tied) ? "" : "; tied with it: $tied")
+    end
+    any(w.zero) && println(io, "  at zero: ", findall(w.zero))
+    w.unique || println(io, "  components are linearly dependent: the weights are not unique")
+    print(io, "  ", w.converged ? "converged" : "NOT converged", " in ", w.iterations, " iterations")
+    return nothing
+end
+
+# Tolerances of the active-set Newton method.
+const _STEP_RTOL = 1.0e-10       # a face is solved when every Newton step is below this share of
+                                 #   its weight: small weights are held to the same standard
+const _BLIND_DECREMENT = 1.0e-12 # predicted gain below which the objective cannot rank two points
+const _RESIDUAL_FLOOR = 1.0e-13  # first-order conditions met to rounding error
+const _MAX_BLIND_STEPS = 60      # Newton steps on one face without help from the objective
+const _MULTIPLIER_TOL = 1.0e-9   # a constraint is released when its multiplier is below minus this
+const _ARMIJO = 1.0e-4
+const _PIVOT_TOL = 1.0e-11       # smallest pivot of the scaled Hessian before it counts as singular
+const _BOUNDARY_SHARE = 0.99     # of the way to zero, when the prior keeps the weights positive
+const _SNAP_TO_ZERO = 1.0e-13    # maximum-likelihood weights below this are zero
+
+# Components that share one value: the baseline with those tied to it, then every other
+# component that is not at zero.
+function _blocks(K::Int, b::Int, modal::Bool, tied::BitVector, atzero::BitVector)
+    blocks = Vector{Vector{Int}}()
+    modal && push!(blocks, [b; findall(tied)])
+    for j in 1:K
+        (atzero[j] || (modal && (j == b || tied[j]))) && continue
+        push!(blocks, [j])
+    end
+    return blocks
+end
+
+# Newton direction of the objective restricted to the blocks, subject to the weights summing to
+# one: maximise g'd - d'Ad/2 with c'd = 0, where A is minus the Hessian. Returns the direction,
+# the multiplier of the sum, and whether A was singular.
+function _newton_direction(g::Vector{T}, H::Matrix{T}, blocks::Vector{Vector{Int}}) where {T}
+    m = length(blocks)
+    gr = [sum(j -> g[j], block) for block in blocks]
+    c = T[length(block) for block in blocks]
+    m == 1 && return zeros(T, 1), gr[1] / c[1], false, gr
+    A = Matrix{T}(undef, m, m)
+    for l in 1:m, i in 1:m
+        A[i, l] = -sum(H[j, k] for j in blocks[i], k in blocks[l])
+    end
+    # Scale to a unit diagonal, so that singularity can be read off the pivots.
+    s = [A[i, i] > 0 ? inv(sqrt(A[i, i])) : one(T) for i in 1:m]
+    As = Symmetric(s .* A .* s')
+    F = cholesky(As; check = false)
+    singular = !issuccess(F) || minimum(abs2, diag(F.U)) < _PIVOT_TOL
+    ridge = T(1.0e-8)
+    while singular
+        F = cholesky(Symmetric(As + ridge * I); check = false)
+        issuccess(F) && break
+        ridge *= 100
+    end
+    x = s .* (F \ (s .* gr))
+    z = s .* (F \ (s .* c))
+    ν = dot(c, x) / dot(c, z)
+    return x .- ν .* z, ν, singular, gr
+end
+
+# The active constraint with the most negative multiplier, or 0 if all have the right sign.
+function _violated(g::Vector{T}, ν::T, tied::BitVector, atzero::BitVector, barred::BitVector) where {T}
+    worst, which = -T(_MULTIPLIER_TOL), 0
+    for j in eachindex(g)
+        barred[j] && continue
+        multiplier = tied[j] ? g[j] - ν : atzero[j] ? ν - g[j] : continue
+        multiplier < worst && ((worst, which) = (multiplier, j))
+    end
+    return which
+end
+
+# Move a component off zero by a small amount that raises the objective. The Hessian can be
+# unbounded at zero (a component with heavier tails than the reference), so the Newton step from
+# there is not usable.
+function _nudge!(α::Vector{T}, trial::Vector{T}, β::Vector{T}, M::Matrix{T}, ε::T, j::Int, b::Int,
+                 modal::Bool) where {T}
+    # The gain must be measurable: where the objective bends sharply at zero, its optimum can be
+    # a weight of 1e-18, which a gain within rounding error would chase for ever.
+    current = _objective(β, M, α, ε)
+    threshold = current + T(1.0e-13) * (1 + abs(current))
+    δ = T(1.0e-3)
+    while δ >= 1.0e-14
+        trial .= (1 - δ) .* α
+        trial[j] = δ
+        if (!modal || trial[j] <= trial[b]) && _objective(β, M, trial, ε) > threshold
+            α .= trial
+            return true
+        end
+        δ /= 10
+    end
+    return false
+end
+
+# Active-set Newton method for (4.2)–(4.3). The objective is concave and the constraints are
+# linear, so the faces of the feasible set are searched one at a time: Newton steps on the
+# current face until it is solved, with a constraint added when a step runs into it, then the
+# constraint with the wrong multiplier sign, if any, released.
+function _solve_weights(β::Vector{T}, M::Matrix{T}, ε::T, modal::Bool, b::Int, maxiter::Int) where {T}
+    K = size(M, 2)
+    modal = modal && K > 1
+    α = fill(one(T) / K, K)
+    if modal            # strictly inside: the baseline ahead of the others
+        fill!(α, one(T) / (K + 1))
+        α[b] = 2 * one(T) / (K + 1)
+    end
+    tied, atzero, barred = falses(K), falses(K), falses(K)
+    g, H = zeros(T, K), zeros(T, K, K)
+    dα, trial = zeros(T, K), zeros(T, K)
+    ν, residual = T(NaN), T(Inf)
+    singular = solved = false
+    blindsteps = 0
+    iterations = 0
+
+    while iterations < maxiter
+        iterations += 1
+        π = _emr_derivatives!(g, H, β, M, α)
+        π > 0 || throw(ArgumentError("no component overlaps with the reference: the EMR is zero"))
+        _objective_derivatives!(g, H, π, α, ε)
+        blocks = _blocks(K, b, modal, tied, atzero)
+        d, ν, singular, gr = _newton_direction(g, H, blocks)
+        fill!(dα, zero(T))
+        for (i, block) in enumerate(blocks), j in block
+            dα[j] = d[i]
+        end
+        residual = maximum(i -> abs(gr[i] / length(blocks[i]) - ν), eachindex(blocks))
+        decrement = dot(gr, d)
+        # Close to the optimum the objective is too flat to rank two points, so Newton steps are
+        # taken without a line search until they are negligible. With a very small epsilon the
+        # weights it keeps off zero are still far from their optimum at that stage; the cap is
+        # for a Hessian so ill-conditioned that the steps never settle.
+        smallstep = all(j -> abs(dα[j]) <= _STEP_RTOL * α[j], 1:K)
+        blind = decrement <= _BLIND_DECREMENT
+        blindsteps = blind ? blindsteps + 1 : 0
+        facesolved = smallstep ||
+                     (blind && (residual <= _RESIDUAL_FLOOR || blindsteps > _MAX_BLIND_STEPS))
+
+        if !facesolved
+            # Longest step before a weight reaches zero or the weight of the baseline.
+            tmax, tpositive, blocking, kind = one(T), T(Inf), 0, :none
+            for j in 1:K
+                atzero[j] && continue
+                ingroup = modal && (j == b || tied[j])
+                if dα[j] < 0
+                    t = -α[j] / dα[j]
+                    if ε > 0
+                        tpositive = min(tpositive, t)
+                    elseif !ingroup && t < tmax
+                        tmax, blocking, kind = t, j, :zero
+                    end
+                end
+                if modal && !ingroup && dα[j] > dα[b]
+                    t = (α[b] - α[j]) / (dα[j] - dα[b])
+                    t < tmax && ((tmax, blocking, kind) = (t, j, :tie))
+                end
+            end
+            if _BOUNDARY_SHARE * tpositive < tmax
+                tmax, blocking, kind = _BOUNDARY_SHARE * tpositive, 0, :none
+            end
+
+            current = blind ? zero(T) : _objective(β, M, α, ε)
+            t, accepted = tmax, false
+            for _ in 1:60
+                trial .= α .+ t .* dα
+                if t == tmax && blocking != 0
+                    trial[blocking] = kind === :zero ? zero(T) : trial[b]
+                end
+                ε > 0 || (trial .= max.(trial, zero(T)))
+                # A step too short for its gain to be measured is taken on trust: it is along an
+                # ascent direction, and is usually the last stretch to a constraint.
+                if blind || t * decrement <= _BLIND_DECREMENT ||
+                   _objective(β, M, trial, ε) >= current + _ARMIJO * t * decrement
+                    accepted = true
+                    break
+                end
+                t /= 2
+            end
+
+            if accepted
+                α .= trial ./ sum(trial)
+                if t == tmax && blocking != 0
+                    kind === :zero ? (atzero[blocking] = true) : (tied[blocking] = true)
+                    blindsteps = 0
+                    # A constraint met without moving was released in vain: leave it in place.
+                    t == 0 && (barred[blocking] = true)
+                end
+                t > 0 && fill!(barred, false)
+                continue
+            end
+        end
+
+        # The face is solved (or no step improves on it): check the multipliers.
+        release = _violated(g, ν, tied, atzero, barred)
+        if release == 0
+            solved = true
+            break
+        end
+        blindsteps = 0
+        if tied[release]
+            tied[release] = false
+        elseif _nudge!(α, trial, β, M, ε, release, b, modal)
+            atzero[release] = false
+        else
+            barred[release] = true
+        end
+    end
+
+    # A weight whose optimum is zero with a zero multiplier is approached from inside and never
+    # reached: finish the job, so that zeros are exact.
+    if ε == 0 && any(j -> !atzero[j] && α[j] <= _SNAP_TO_ZERO, 1:K)
+        for j in 1:K
+            α[j] <= _SNAP_TO_ZERO && ((α[j], atzero[j]) = (zero(T), true))
+        end
+        α ./= sum(α)
+    end
+
+    return (; α, tied, atzero, ν, residual, iterations, solved, singular)
+end
+
+"""
+    synthesis_weights(design; epsilon = default_epsilon(design), modal_baseline = true,
+                      baseline = 1, maxiter = 1000)
+
+Weights `α` on the components of `design` that make their mixture as concordant as possible with
+the reference: the maximiser of
+
+    log π(α) + epsilon * Σ_j log α_j      subject to   α_j ≥ 0,   Σ_j α_j = 1,
+
+where `π(α)` is the expected misclassification rate of the mixture ([`emr`](@ref)). Returns a
+[`SynthesisWeights`](@ref).
+
+# Keywords
+
+- `epsilon`: strength of the Dirichlet prior that keeps every weight positive. The default,
+  `0.005 / K` for `K` components, gives the posterior mode of the paper. `epsilon = 0` gives the
+  maximum-likelihood weights, which are typically zero for several components.
+- `modal_baseline`: require that no component outweighs the baseline, `α_baseline ≥ α_j`.
+- `baseline`: index of the baseline among the components.
+- `maxiter`: limit on the number of Newton steps.
+
+The problem is concave, so the solution is the global optimum; it is unique unless the result has
+`unique == false`. The weights measure how concordant each component is with the reference
+relative to the others; they are not probabilities of the scenarios.
+
+# Examples
+
+```julia
+design = discretize(reference, [baseline, scenario1, scenario2])
+mode = synthesis_weights(design)                    # posterior mode
+mle  = synthesis_weights(design; epsilon = 0)       # maximum likelihood
+mode.weights, mode.emr, 1 - mode.ess
+```
+"""
+function synthesis_weights(design::EvaluationDesign{T}; epsilon::Real = default_epsilon(design),
+                           modal_baseline::Bool = true, baseline::Integer = 1,
+                           maxiter::Integer = 1000) where {T}
+    K = _ncomponents(design)
+    (isfinite(epsilon) && epsilon >= 0) ||
+        throw(ArgumentError("epsilon must be finite and non-negative; got $epsilon"))
+    1 <= baseline <= K || throw(ArgumentError("baseline must be between 1 and $K; got $baseline"))
+    maxiter >= 1 || throw(ArgumentError("maxiter must be positive; got $maxiter"))
+
+    s = _solve_weights(design.β, design.M, T(epsilon), modal_baseline, Int(baseline), Int(maxiter))
+    converged = s.solved && s.residual <= 1.0e-8 * max(1, abs(s.ν))
+    converged ||
+        @warn "The weight search did not converge." iterations = s.iterations residual = s.residual
+    s.singular &&
+        @warn "The components are linearly dependent on this design (duplicated scenarios?): the weights are not unique."
+    return SynthesisWeights(s.α, _emr(design.β, design.M, s.α), _ess(design.mass, design.C, s.α),
+                            T(epsilon), modal_baseline, Int(baseline), s.tied, s.atzero, s.ν,
+                            s.residual, s.iterations, converged, !s.singular)
+end
