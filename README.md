@@ -5,65 +5,69 @@ A Julia library implementing the **Scenario Synthesis** of Adrian, Giannone, Luc
 use to describe macroeconomic risk — narrative *scenarios*, which come without probabilities, and
 statistical *predictive distributions*, which come without narratives.
 
-> **Status: work in progress.** The method of the paper works end to end for one outcome variable:
-> scenario densities from point forecasts, the backstop scenario, the concordance measures, the
-> optimal weights and the result table, all by deterministic quadrature. Not implemented yet:
-> fitting the skew-$t$ densities to published percentiles (they are entered with their parameters
-> for now), the Monte Carlo evaluator, plots, and several variables at once. The methodology is
-> fully specified in [`docs/method/methodology.md`](docs/method/methodology.md) and the build plan,
-> with what is done and what is not, is in
+> **Status: work in progress.** The method of the paper works end to end for one outcome variable,
+> from published percentiles to the result table: skew-$t$ densities fitted to percentiles, scenario
+> densities from point forecasts, the backstop scenario, the concordance measures and the optimal
+> weights, all by deterministic quadrature. The tables of the paper are reproduced from its raw
+> inputs. Not implemented yet: the Monte Carlo evaluator, plots, and several variables at once. The
+> methodology is fully specified in [`docs/method/methodology.md`](docs/method/methodology.md) and
+> the build plan, with what is done and what is not, is in
 > [`docs/method/implementation.md`](docs/method/implementation.md).
 
 ## Quick start
 
-The December 2007 Tealbook: a baseline forecast of GDP growth in 2008, six alternative scenarios
-known only by their point forecasts, and the New York Fed's predictive distribution as reference.
+The December 2007 Tealbook: a baseline forecast of GDP growth in 2008 with its 70% interval, six
+alternative scenarios known only by their point forecasts, and five percentiles of the New York
+Fed's predictive distribution as reference.
 
 ```julia
 using ScenarioSynthesis, Distributions
 
 tb = ScenarioSynthesis.Tealbook.dec2007      # inputs of the paper's case study, shipped with the package
-reference = tb.published.reference           # SkewT(2.7, 2.2, -0.5, 3.4)
-baseline  = tb.published.baseline            # SkewT(1.3, 1.1, 0.0, 50.0)
+tb.outlook_at_risk                           # [0.1, 0.25, 0.5, 0.75, 0.9] => [-1.69, 0.23, 1.84, 3.31, 4.8]
+tb.baseline                                  # [0.15, 0.5, 0.85] => [0.1, 1.3, 2.5]
 tb.scenarios                                 # Scenario("Credit crunch"; median = -0.35), ...
+
+# Densities from the published percentiles.
+reference = fit_skewt(tb.outlook_at_risk).distribution               # SkewT(2.68, 2.17, -0.51, 3.39)
+baseline  = fit_skewt(tb.baseline; fixed = (dof = 50,)).distribution # SkewT(1.3, 1.146, 0.0, 50.0)
 
 result = synthesize(reference, baseline, tb.scenarios)
 ```
 
 ```
-Scenario synthesis: 8 components against the reference SkewT(2.7, 2.2, -0.5, 3.4)
+Scenario synthesis: 8 components against the reference SkewT(2.683366464509734, 2.165890535013677, -0.5147642753066809, 3.3927067319280786)
                                         P15     P50     P85     ET%     IS%     EMR     MLE    Mode
- 0  Baseline                           0.15    1.30    2.45   100.0    59.5   0.398   0.305   0.271
- 1  Greater housing correction        -0.05    0.95    2.29    93.8    54.6   0.390   0.000   0.015
- 2  Credit crunch                     -1.00   -0.35    1.95    26.0    29.3   0.356   0.086   0.092
- 3  Stronger domestic demand           0.34    1.70    2.68    92.0    62.1   0.406   0.000   0.040
- 4  With better export performance     0.41    1.90    2.81    83.0    62.0   0.409   0.305   0.271
- 5  Greater cost pressure              0.09    1.20    2.40    99.5    58.3   0.396   0.000   0.016
- 6  Market-based federal funds rate    0.27    1.55    2.59    96.8    61.6   0.404   0.000   0.024
- 7  Backstop                          -1.00    1.38    2.81    53.0    64.6   0.424   0.305   0.271
+ 0  Baseline                           0.10    1.30    2.50   100.0    62.6   0.409   0.308   0.272
+ 1  Greater housing correction        -0.10    0.95    2.33    94.3    57.4   0.399   0.000   0.015
+ 2  Credit crunch                     -1.04   -0.35    1.98    28.8    30.9   0.363   0.076   0.083
+ 3  Stronger domestic demand           0.29    1.70    2.73    92.6    65.3   0.416   0.000   0.043
+ 4  With better export performance     0.37    1.90    2.85    84.2    65.2   0.419   0.308   0.272
+ 5  Greater cost pressure              0.05    1.20    2.45    99.5    61.3   0.406   0.000   0.017
+ 6  Market-based federal funds rate    0.22    1.55    2.64    97.0    64.7   0.414   0.000   0.026
+ 7  Backstop                          -1.04    1.38    2.85    56.4    67.1   0.432   0.308   0.272
 
-    Synthesis (maximum likelihood)    -0.20    1.41    2.65            68.8   0.423
-    Synthesis (posterior mode)        -0.20    1.40    2.64            68.5   0.422
+    Synthesis (maximum likelihood)    -0.23    1.41    2.70            71.5   0.431
+    Synthesis (posterior mode)        -0.22    1.40    2.69            71.2   0.430
 
 ET%: effective sample size relative to the baseline; IS%: relative to the reference;
 EMR: expected misclassification rate; MLE, Mode: maximum-likelihood and posterior-mode weights.
-Scenario-set incompleteness (100 − IS% of the synthesis, posterior mode): 31.5%
+Scenario-set incompleteness (100 − IS% of the synthesis, posterior mode): 28.8%
 Held at the weight of the baseline: With better export performance, Backstop
 ```
 
-This is Table 4 of the paper, up to the rounding of the published parameters (the tests reproduce
-the table itself, with the baseline scale that the published percentiles imply). The `Mode` column
-is the answer: the weights that make the mixture of baseline and scenarios closest to the
-reference. The large weight on the backstop — a synthetic, over-dispersed scenario — and the
-31.5% say that the scenarios of December 2007 left a third of the risks in the reference uncovered.
+This is Table 4 of the paper, to the last digit it prints. The `Mode` column is the answer: the
+weights that make the mixture of baseline and scenarios closest to the reference. The large weight
+on the backstop — a synthetic, over-dispersed scenario — and the 28.8% say that the scenarios of
+December 2007 left almost 30% of the risks in the reference uncovered.
 
 ```julia
 result.mode.weights                    # posterior-mode weights, in the order of the table
-1 - result.mode.ess                    # scenario-set incompleteness: 0.315
+1 - result.mode.ess                    # scenario-set incompleteness: 0.288
 summary_table(result)                  # the table as columns, ready for DataFrame(...)
 
 f = mixture(result)                    # the synthesis as a distribution
-cdf(f, 0.0)                            # probability of negative growth: 0.18 (reference 0.22, baseline 0.12)
+cdf(f, 0.0)                            # probability of negative growth: 0.18 (reference 0.22, baseline 0.13)
 ```
 
 Options: `backstop = false`, `modal_baseline = false` (let scenarios outweigh the baseline),
@@ -86,8 +90,8 @@ Scenario("Model B", Normal(1.2, 1.5))                             # a full predi
 ```julia
 crunch = tilt(baseline, 0.5 => -0.35)    # a distribution: pdf, cdf, quantile, rand
 median(crunch)                           # -0.35
-quantile(crunch, 0.85)                   # 1.95
-tilting_ess(crunch)                      # 0.26: far from the baseline (1 would be no tilt at all)
+quantile(crunch, 0.85)                   # 1.98
+tilting_ess(crunch)                      # 0.29: far from the baseline (1 would be no tilt at all)
 backstop(baseline, tb.scenarios)         # the backstop: lowest P15, median P50, highest P85 of the scenarios
 ```
 
@@ -102,13 +106,26 @@ rand(reference, 5)
 baseline + 0.5                           # location shift: still a SkewT
 ```
 
+**Fitting to percentiles.** `fit_skewt` finds the skew-$t$ whose quantiles are closest to a few
+published percentiles, and reports how well they determine it.
+
+```julia
+fit = fit_skewt([0.10, 0.25, 0.50, 0.75, 0.90] => [-1.69, 0.23, 1.84, 3.31, 4.80])
+fit.distribution                         # SkewT(2.68, 2.17, -0.51, 3.39)
+fit.rmse                                 # 0.0009: the five percentiles are reproduced to the third decimal
+fit.dof_interval                         # degrees of freedom that fit within the tolerance: tails identified?
+
+fit_skewt([0.15, 0.5, 0.85] => [1.2, 2.4, 3.9]; fixed = (dof = 50,))    # near-normal tails, skewed if the interval is
+fit_skewt(probs => values; fixed = (shape = 0, dof = Inf))              # a normal distribution
+```
+
 **Concordance.** `emr` and `ess` measure how close a density is to the reference: the expected
 misclassification rate (0.5 when the two coincide) and the importance-sampling effective sample size
 (1 when they coincide). They are computed by deterministic quadrature, with no simulation noise.
 
 ```julia
-emr(reference, baseline)                 # 0.398
-ess(reference, baseline)                 # 0.595
+emr(reference, baseline)                 # 0.409
+ess(reference, baseline)                 # 0.626
 
 # Several densities against one reference: discretise once, then evaluate any mixture.
 design = discretize(reference, [baseline, crunch])
@@ -161,16 +178,16 @@ and the effective sample size of the synthesis measures how incomplete the set i
 
 ## Roadmap
 
-Done: the skew-$t$ distribution; EMR and effective sample size by deterministic quadrature; optimal
-weights (maximum likelihood and posterior mode, with or without the constraint that no scenario
-outweighs the baseline); scenario densities from medians or sets of percentiles by entropic tilting;
-the backstop; the one-call synthesis and its table; the inputs of the paper's case study; and the
-replication of the paper's Tables 4 and 6 from the published parameters.
+Done: the skew-$t$ distribution and its fit to published percentiles; EMR and effective sample size
+by deterministic quadrature; optimal weights (maximum likelihood and posterior mode, with or without
+the constraint that no scenario outweighs the baseline); scenario densities from medians or sets of
+percentiles by entropic tilting; the backstop; the one-call synthesis and its table; the inputs of
+the paper's case study; and the replication of the paper's Tables 3 to 6 from those inputs. One
+column is deliberately not matched: the effective sample sizes of Table 5, which the paper's Monte
+Carlo estimate overstates (by ten points for the baseline; see the methodology, §10.5).
 
 Still to come:
 
-- Fit of the skew-$t$ to a handful of published percentiles, and with it the replication of the
-  paper's tables from the raw percentiles.
 - Monte Carlo importance sampling, the paper's own evaluator (any dimension).
 - Entropic tilting on general scores, and a diagnostic for redundant scenarios.
 - Plots as a Makie extension; documentation site.

@@ -35,7 +35,9 @@ Three datasets, each a `NamedTuple`:
 
 ```julia
 tb = ScenarioSynthesis.Tealbook.dec2007
-result = synthesize(tb.published.reference, tb.published.baseline, tb.scenarios)
+reference = fit_skewt(tb.outlook_at_risk).distribution
+baseline = fit_skewt(tb.baseline; fixed = (dof = 50,)).distribution
+result = synthesize(reference, baseline, tb.scenarios)          # Table 4 of the paper
 ```
 """
 module Tealbook

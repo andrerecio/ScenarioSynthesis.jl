@@ -7,9 +7,10 @@ Risk* (arXiv:2505.05193 / FEDS 2025-036) and the authors' MATLAB replication fil
 
 **Status: milestones M1 (the skew-$t$ distribution), M2 (evaluation design, quadrature evaluator,
 EMR and ESS), M3 (the weight optimiser) and M4 (entropic tilting on percentiles, backstop, scenario
-interface, one-call synthesis and result table, case-study inputs) are implemented and tested; the
-method of [P] runs end to end in one dimension. M5–M9 are not started.** API names for the
-remaining milestones are *planned* and may change.
+interface, one-call synthesis and result table, case-study inputs) and M5 (skew-$t$ fit to
+percentiles; [P] Tables 3–6 from the raw inputs) are implemented and tested; the method of [P] runs
+end to end in one dimension, from published percentiles to the result table. M6–M9 are not
+started.** API names for the remaining milestones are *planned* and may change.
 
 This plan merges two independent designs: the one drafted while writing the methodology, and a separate
 design review. Where they disagreed, the choice and the reason are in
@@ -69,9 +70,12 @@ per-dimension percentiles (methodology §9) comes last and has no published targ
 Signatures only; names provisional.
 
 ```julia
-# C1–C2  distributions
+# C1–C2  distributions                              (built, M1 and M5)
 SkewT(ξ, ω, α, ν)                                   # <: ContinuousUnivariateDistribution
-fit_skewt(probs, quantiles; fixed = (;), lower, upper)   # -> fit with parameters, residuals, identification diagnostics
+fit_skewt(probs => quantiles; fixed = (;), lower = (;), upper = (;), tolerance = 0.005)
+                                                    # -> SkewTFit: distribution, fitted, residuals, rmse, fixed,
+                                                    #    at_bound, profile, dof_interval, converged
+                                                    # parameter names: location, scale, shape, dof
 
 # C3–C4  scenarios                                  (built, M4)
 Scenario(name, dist)                                # fully specified density (a continuous univariate distribution)
@@ -182,6 +186,44 @@ constraint on/off cost nothing once the masses exist.
 - The reference fit is **weakly identified in $\nu$** (methodology §5.2). Return the profile over
   $\nu$, the active bounds and a flag when the profile is flat. Never assert published parameters in
   tests; assert that our objective value is no worse than that of the published parameters.
+
+**As built (M5, `src/distributions/quantile_fit.jl`).**
+
+- **Inner step.** For given $(\alpha,\nu)$ the location and scale are the least-squares solution,
+  within their bounds, of $q_k=\xi+\omega z_k$ with $z_k$ the standardised quantiles.
+- **Outer step.** Levenberg–Marquardt on the residuals as a function of $(\alpha,1/\nu)$, with the
+  Jacobian by central differences and the bounds enforced by projection. $1/\nu$ rather than
+  $\nu$: the quantiles are smooth in it down to the skew-normal at zero.
+- **Starts.** First a profile over $\nu$ on a grid (1, 1.5, 2, 3, 4, 6, 8, 12, 20, 30, 50, within
+  the bounds), each point solved for $\alpha$ from both signs; then the joint search from the best
+  point. With $\nu$ fixed, the search over $\alpha$ from both signs.
+- **Parameters by name**, in ASCII: `location`, `scale`, `shape`, `dof`, for `fixed`, `lower`,
+  `upper`. Default bounds: `shape` in $[-30,30]$ and `dof` in $[1,50]$ as in [M]; location and
+  scale are left unrestricted (the bounds of [M], $[-20,20]$ and $[0.01,50]$, are specific to
+  growth rates in percent and never bind in the case study).
+- **Symmetry.** Near $\alpha=0$ the shape acts like a shift of location (the asymmetry of the
+  quantiles grows with $\alpha^3$), so symmetric percentiles are fitted to $10^{-14}$ by any
+  $|\alpha|\lesssim10^{-5}$. When $\alpha=0$ fits as well, it is returned: the Dec-2007 baseline
+  is exactly $\mathrm{ST}(1.3,\,1.1458,\,0,\,50)$, the closed form (5.7).
+- **Diagnostics.** `at_bound`; the profile (`dof`, `shape`, `rmse`); `dof_interval`, the range of
+  profile values of $\nu$ whose root-mean-square residual is within `tolerance`. `show` says so
+  when that range spans a factor of two or more.
+- **What the profile shows for the case study** — a correction to the expectation above. The
+  three Outlook-at-Risk references (two-decimal percentiles) are *well* identified: the residual
+  is 0.001 at $\hat\nu\approx3.0$–$3.4$ against 0.014–0.019 one grid step away ($\nu=3$ or $4$)
+  and about 0.04 at $\nu=2$ or $6$. The Tealbook reference (one-decimal percentiles) is the weakly identified
+  one: it ends at the bound $\nu=50$ and any $\nu\ge8$ fits within 0.05.
+- **Table 3.** All five published rows are reproduced to their one decimal (every fitted
+  parameter within 0.05 of the printed one), and the fit reproduces the percentiles better than
+  the printed parameters do (0.001 against 0.05–0.08).
+- **Tables 4–6 from the raw percentiles.** With fitted densities every column of Table 4 (both
+  dates) and Table 6 agrees to the printed digit: IS% within 0.2 (it was a point low with the
+  one-decimal parameters), EMR within 0.006, weights within 0.006–0.008, synthesis ESS 71.5 /
+  71.2 and 91.4 / 90.9 exactly as published. Exceptions, both understood: the Dec-2018 backstop
+  IS% (39.8 against 37.9; in [M] its targets are sample percentiles of a tilt with ET-ESS 0.6%)
+  and the IS% column of Table 5 (methodology §10.5).
+- Cost: 0.33 s for a reference (a few thousand skew-$t$ quantiles), 0.07 s for a baseline. This is
+  where the slow skew-$t$ c.d.f. noted in §4.1 is felt; it has not been optimised.
 
 ### 4.3 Entropic tilting (C3)
 
@@ -444,7 +486,7 @@ TestItems with tags; `StableRNG` wherever random numbers are drawn.
 |---|---|---|
 | Table 3 (skew-$t$ parameters) | percentiles in §10.1–10.2 | fitted quantiles match the inputs; parameters compared loosely (one decimal, and only where identified) |
 | Table 4, Dec 2007 and Dec 2018 (medians, NY Fed reference, backstop) | fitted densities | percentiles and ET% within the last published digit; IS% within about one point; $\pi_j^*$ within 0.01; $\hat\alpha$ and $\alpha^*$ within 0.02; structure asserted (which weights are tied at $\alpha_0$, which are zero in $\hat\alpha$) |
-| Table 5, Dec 2018 (Tealbook reference) | fitted densities | same, **except IS%**: the published values are Monte Carlo estimates biased upwards (baseline: 77.7 published, 40.4 by quadrature; methodology §10.5); $\hat\alpha=(1,0,\dots,0)$ |
+| Table 5, Dec 2018 (Tealbook reference) | fitted densities | same, **except IS%**: the published values are Monte Carlo estimates biased upwards (baseline: 77.7 published, 67.8 by quadrature with the fitted densities, 74–80 by the paper's estimator; methodology §10.5); $\hat\alpha=(1,0,\dots,0)$ |
 | Table 6, Dec 2007 (P15/P50/P85) | fitted densities, tails from (6.5) | same |
 | Figures 1–5 | — | visual, in `scripts/`, once the Makie extension exists |
 
@@ -485,7 +527,7 @@ Each is independently testable. Risk: L / M / H.
 | M2 | Evaluation design, quadrature evaluator, EMR/ESS | analytic EMR/ESS tests pass — **done** | L |
 | M3 | Weight optimiser on synthetic mass matrices | optimiser tests pass, including $\epsilon=0$ and ties — **done** | M–H |
 | M4 | Entropic tilting (closed form), backstop, scenario API, results and table; [P] Table 4 (Dec 2007) and Table 6 from published parameters | replication within tolerance — **done** | L (already prototyped) |
-| M5 | Quantile fit; [P] Table 3, then Tables 4–6 from raw percentiles, including the skewed Dec-2018 baseline | fitted quantiles match; tables within tolerance | H (weak identification) |
+| M5 | Quantile fit; [P] Table 3, then Tables 4–6 from raw percentiles, including the skewed Dec-2018 baseline | fitted quantiles match; tables within tolerance — **done** | H (weak identification) |
 | M6 | Monte Carlo evaluator; [M]-style sample mode; agreement with quadrature | evaluator tests pass; $n=10^6$ script reproduces the tables | L |
 | M7 | Newton tilting for general scores; redundancy diagnostic | tilting tests pass | M |
 | M8 | Makie extension, figures of [P], Documenter site, CI, README examples | docs build; CI green on 1.10 and current | L |
