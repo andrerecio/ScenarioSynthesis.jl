@@ -1,0 +1,282 @@
+# Skew-t from a few percentiles: docs/method/methodology.md §5.2.
+
+const _FIT_NAMES = (:location, :scale, :shape, :dof)
+const _FIT_LOWER = (location = -Inf, scale = 0.0, shape = -30.0, dof = 1.0)
+const _FIT_UPPER = (location = Inf, scale = Inf, shape = 30.0, dof = 50.0)
+
+"""
+    SkewTFit
+
+Result of [`fit_skewt`](@ref).
+
+# Fields
+
+- `distribution`: the fitted [`SkewT`](@ref).
+- `probs`, `targets`: the percentiles that were given.
+- `fitted`: the same percentiles of the fitted distribution; `residuals = targets - fitted`.
+- `rmse`: root-mean-square residual.
+- `fixed`: names of the parameters that were held fixed.
+- `at_bound`: names of the free parameters that ended on a bound.
+- `profile`: best fit for each of a range of degrees of freedom, as the columns `dof`, `shape`
+  and `rmse` (empty when the degrees of freedom were fixed).
+- `dof_interval`: lowest and highest degrees of freedom of the profile that fit the percentiles
+  within the tolerance. A wide interval means the percentiles do not determine the tails: the
+  fitted degrees of freedom are then one of many equally good values.
+- `converged`.
+"""
+struct SkewTFit
+    distribution::SkewT{Float64}
+    probs::Vector{Float64}
+    targets::Vector{Float64}
+    fitted::Vector{Float64}
+    residuals::Vector{Float64}
+    rmse::Float64
+    fixed::Vector{Symbol}
+    at_bound::Vector{Symbol}
+    profile::@NamedTuple{dof::Vector{Float64}, shape::Vector{Float64}, rmse::Vector{Float64}}
+    dof_interval::Tuple{Float64,Float64}
+    converged::Bool
+end
+
+function Base.show(io::IO, fit::SkewTFit)
+    return print(io, "SkewTFit(", fit.distribution, ", rmse = ", round(fit.rmse; sigdigits = 3), ")")
+end
+
+function Base.show(io::IO, ::MIME"text/plain", fit::SkewTFit)
+    println(io, "SkewTFit: ", fit.distribution)
+    println(io, "  percentiles: ", join((_percent_label(p) for p in fit.probs), ", "))
+    println(io, "  targets:     ", fit.targets)
+    println(io, "  fitted:      ", round.(fit.fitted; digits = 4))
+    print(io, "  root-mean-square residual: ", round(fit.rmse; sigdigits = 3))
+    isempty(fit.fixed) || print(io, "\n  held fixed: ", join(fit.fixed, ", "))
+    isempty(fit.at_bound) || print(io, "\n  at a bound: ", join(fit.at_bound, ", "))
+    lo, hi = fit.dof_interval
+    if !isempty(fit.profile.dof) && hi >= 2lo
+        print(io, "\n  degrees of freedom weakly identified: any value from ", lo, " to ", hi,
+              " fits within the tolerance")
+    end
+    fit.converged || print(io, "\n  NOT converged")
+    return nothing
+end
+
+# Location and scale that minimise Σ (q - ξ - ω z)² within their bounds, for given standardised
+# quantiles z: the fitted quantiles are linear in them. `fixed` values take the place of NaN.
+function _location_scale(q::Vector{Float64}, z::Vector{Float64}, ξfixed::Float64, ωfixed::Float64,
+                         ξbounds::NTuple{2,Float64}, ωbounds::NTuple{2,Float64})
+    m = length(q)
+    best_scale(ξ) = clamp(sum(z[k] * (q[k] - ξ) for k in 1:m) / sum(abs2, z), ωbounds...)
+    best_location(ω) = clamp(sum(q[k] - ω * z[k] for k in 1:m) / m, ξbounds...)
+    isnan(ξfixed) || return ξfixed, (isnan(ωfixed) ? best_scale(ξfixed) : ωfixed)
+    isnan(ωfixed) || return best_location(ωfixed), ωfixed
+    # Both free: the unconstrained solution if it is inside the box, otherwise the best edge.
+    zbar, qbar = sum(z) / m, sum(q) / m
+    ω = sum((z[k] - zbar) * (q[k] - qbar) for k in 1:m) / sum(k -> (z[k] - zbar)^2, 1:m)
+    ξ = qbar - ω * zbar
+    (ξbounds[1] <= ξ <= ξbounds[2] && ωbounds[1] <= ω <= ωbounds[2]) && return ξ, ω
+    ssr(ξ, ω) = sum(k -> (q[k] - ξ - ω * z[k])^2, 1:m)
+    candidates = Tuple{Float64,Float64}[]
+    for b in ωbounds
+        isfinite(b) && push!(candidates, (best_location(b), b))
+    end
+    for b in ξbounds
+        isfinite(b) && push!(candidates, (b, best_scale(b)))
+    end
+    return argmin(c -> ssr(c...), candidates)
+end
+
+# Levenberg–Marquardt for a small residual vector within box constraints, with the Jacobian by
+# central differences. Returns the minimiser and whether it stopped for a good reason.
+function _levenberg_marquardt(residual, x0::Vector{Float64}, lo::Vector{Float64}, hi::Vector{Float64};
+                              maxiter::Int = 100)
+    n = length(x0)
+    x = clamp.(x0, lo, hi)
+    r = residual(x)
+    f = sum(abs2, r)
+    n == 0 && return x, true
+    damping = 1.0e-3
+    for _ in 1:maxiter
+        f <= 1.0e-26 && return x, true
+        J = Matrix{Float64}(undef, length(r), n)
+        for j in 1:n
+            h = 1.0e-6 * (1 + abs(x[j]))
+            up, down = copy(x), copy(x)
+            up[j], down[j] = min(x[j] + h, hi[j]), max(x[j] - h, lo[j])
+            J[:, j] = (residual(up) .- residual(down)) ./ (up[j] - down[j])
+        end
+        g = J' * r
+        A = J' * J
+        improved = false
+        while damping < 1.0e12
+            D = copy(A)
+            for j in 1:n
+                D[j, j] += damping * (A[j, j] + 1.0e-12)
+            end
+            xnew = clamp.(x .- D \ g, lo, hi)
+            rnew = residual(xnew)
+            fnew = sum(abs2, rnew)
+            if fnew < f
+                small = f - fnew <= 1.0e-13 * f || maximum(abs, xnew .- x) <= 1.0e-11 * (1 + maximum(abs, x))
+                x, r, f = xnew, rnew, fnew
+                damping = max(damping / 10, 1.0e-12)
+                improved = true
+                small && return x, true
+                break
+            end
+            damping *= 10
+        end
+        improved || return x, true          # no step improves: a minimum to working precision
+    end
+    return x, false
+end
+
+function _dof_grid(lo::Float64, hi::Float64)
+    grid = filter(ν -> lo <= ν <= hi, [1.0, 1.5, 2.0, 3.0, 4.0, 6.0, 8.0, 12.0, 20.0, 30.0, 50.0, 100.0, Inf])
+    return unique!(sort!(push!(grid, lo, hi)))
+end
+
+"""
+    fit_skewt(probs => quantiles; fixed = (;), lower = (;), upper = (;), tolerance = 0.005)
+    fit_skewt(probs, quantiles; ...)
+
+Skew-t distribution whose quantiles at `probs` are closest, in the sum of squares, to the given
+`quantiles`. Returns a [`SkewTFit`](@ref); the distribution is its field `distribution`.
+
+This is how the densities of the paper are obtained from published numbers: a reference from five
+percentiles of a risk assessment, a baseline from a point forecast and the bounds of a confidence
+interval.
+
+# Keywords
+
+- `fixed`: parameters to hold fixed, by name — `location`, `scale`, `shape`, `dof` — for example
+  `fixed = (dof = 50,)` for a baseline that is close to normal, or `(shape = 0, dof = Inf)` for a
+  normal distribution.
+- `lower`, `upper`: bounds on the free parameters, by the same names. The defaults are
+  `shape` in `[-30, 30]` and `dof` in `[1, 50]`, with location and scale unrestricted;
+  `upper = (dof = Inf,)` lets the fit reach the skew-normal.
+- `tolerance`: residual below which a fit counts as reproducing the percentiles, used for
+  `dof_interval`. Set it to about half the last printed digit of the percentiles.
+
+With as many free parameters as percentiles the fit is exact when one exists. With five
+percentiles and four free parameters it is nearly exact but the degrees of freedom are only weakly
+determined: check `dof_interval` before reading anything into the fitted tails.
+
+# Examples
+
+```julia
+reference = fit_skewt([0.10, 0.25, 0.50, 0.75, 0.90] => [-1.69, 0.23, 1.84, 3.31, 4.80])
+baseline  = fit_skewt([0.15, 0.50, 0.85] => [0.10, 1.30, 2.50]; fixed = (dof = 50,))
+baseline.distribution          # SkewT(1.3, 1.146, 0.0, 50.0)
+```
+"""
+fit_skewt(targets::Pair; kwargs...) = fit_skewt(first(targets), last(targets); kwargs...)
+
+function fit_skewt(probs, quantiles; fixed::NamedTuple = (;), lower::NamedTuple = (;),
+                   upper::NamedTuple = (;), tolerance::Real = 0.005)
+    τ = collect(Float64, probs)
+    q = collect(Float64, quantiles)
+    m = length(τ)
+    length(q) == m || throw(DimensionMismatch("$m probabilities but $(length(q)) quantiles"))
+    order = sortperm(τ)
+    τ, q = τ[order], q[order]
+    (m >= 1 && all(p -> 0 < p < 1, τ) && allunique(τ)) ||
+        throw(ArgumentError("probabilities must be distinct and strictly between 0 and 1; got $τ"))
+    (all(isfinite, q) && issorted(q; lt = <=)) ||
+        throw(ArgumentError("quantiles must be finite and increase with the probabilities; got $q"))
+    tolerance >= 0 || throw(ArgumentError("tolerance must be non-negative; got $tolerance"))
+    for given in (fixed, lower, upper), name in keys(given)
+        name in _FIT_NAMES ||
+            throw(ArgumentError("unknown parameter :$name; the parameters are $(join(_FIT_NAMES, ", "))"))
+    end
+    lo = merge(_FIT_LOWER, map(Float64, lower))
+    hi = merge(_FIT_UPPER, map(Float64, upper))
+    all(name -> lo[name] <= hi[name], _FIT_NAMES) ||
+        throw(ArgumentError("a lower bound is above its upper bound"))
+    (lo.scale >= 0 && lo.dof > 0) ||
+        throw(ArgumentError("the scale cannot be negative and the degrees of freedom must be positive"))
+    held = map(Float64, fixed)
+    haskey(held, :scale) && !(0 < held.scale < Inf) &&
+        throw(ArgumentError("a fixed scale must be positive and finite; got $(held.scale)"))
+    haskey(held, :dof) && !(held.dof > 0) &&
+        throw(ArgumentError("fixed degrees of freedom must be positive; got $(held.dof)"))
+    haskey(held, :shape) && !isfinite(held.shape) && throw(ArgumentError("a fixed shape must be finite"))
+    haskey(held, :location) && !isfinite(held.location) && throw(ArgumentError("a fixed location must be finite"))
+    nfree = 4 - length(held)
+    m >= nfree ||
+        throw(ArgumentError("$m percentiles cannot determine $nfree free parameters; fix some of them with `fixed`"))
+
+    ξfixed, ωfixed = get(held, :location, NaN), get(held, :scale, NaN)
+    ξbounds, ωbounds = (lo.location, hi.location), (lo.scale, hi.scale)
+    standardised(α, ν) = [quantile(SkewT(0.0, 1.0, α, ν), p) for p in τ]
+    function solve(α, ν)                       # best location and scale, and the residuals
+        z = standardised(α, ν)
+        ξ, ω = _location_scale(q, z, ξfixed, ωfixed, ξbounds, ωbounds)
+        return ξ, ω, q .- ξ .- ω .* z
+    end
+    ssr(α, ν) = sum(abs2, solve(α, ν)[3])
+
+    freeshape, freedof = !haskey(held, :shape), !haskey(held, :dof)
+    converged = true
+
+    # Shape for given degrees of freedom: from both signs, since each can hold a local minimum.
+    function best_shape(ν, starts)
+        freeshape || return held.shape, ssr(held.shape, ν)
+        best, value = NaN, Inf
+        for start in starts
+            x, ok = _levenberg_marquardt(x -> solve(x[1], ν)[3], [start], [lo.shape], [hi.shape])
+            converged &= ok
+            v = ssr(x[1], ν)
+            v < value && ((best, value) = (x[1], v))
+        end
+        return best, value
+    end
+
+    profile = (dof = Float64[], shape = Float64[], rmse = Float64[])
+    if freedof
+        # Profile over the degrees of freedom, then a joint search from its best point. The tails
+        # enter through 1/ν, in which the quantiles are smooth up to the skew-normal at zero.
+        starts = [-1.0, 1.0]
+        for ν in _dof_grid(lo.dof, hi.dof)
+            α, value = best_shape(ν, starts)
+            push!(profile.dof, ν)
+            push!(profile.shape, α)
+            push!(profile.rmse, sqrt(value / m))
+            freeshape && abs(α) > 0.1 && (starts = [α, -α])       # follow the branch along the profile
+        end
+        i = argmin(profile.rmse)
+        α, ν = profile.shape[i], profile.dof[i]
+        if freeshape
+            x, ok = _levenberg_marquardt(x -> solve(x[1], inv(x[2]))[3], [α, inv(ν)],
+                                         [lo.shape, inv(hi.dof)], [hi.shape, inv(lo.dof)])
+        else
+            x, ok = _levenberg_marquardt(x -> solve(α, inv(x[1]))[3], [inv(ν)], [inv(hi.dof)], [inv(lo.dof)])
+            x = [α, x[1]]
+        end
+        converged &= ok
+        ssr(x[1], inv(x[2])) < ssr(α, ν) && ((α, ν) = (x[1], inv(x[2])))
+    else
+        ν = held.dof
+        α, _ = best_shape(ν, [-1.0, 1.0])
+    end
+
+    # Near zero the shape acts on the quantiles like a shift of location (their asymmetry grows
+    # with its cube), so symmetric percentiles are fitted equally well by any tiny shape. Take
+    # exact symmetry when it does as well.
+    if freeshape && α != 0 && lo.shape <= 0 <= hi.shape &&
+       sqrt(ssr(0.0, ν) / m) <= sqrt(ssr(α, ν) / m) + 1.0e-10 * (1 + maximum(abs, q))
+        α = 0.0
+    end
+
+    ξ, ω, residuals = solve(α, ν)
+    ω > 0 || throw(ArgumentError("no skew-t with a positive scale fits these percentiles within the bounds"))
+    rmse = sqrt(sum(abs2, residuals) / m)
+    at_bound = Symbol[]
+    near(value, bound) = value == bound || (isfinite(bound) && abs(value - bound) <= 1.0e-9 * (1 + abs(bound)))
+    for (name, value) in zip(_FIT_NAMES, (ξ, ω, α, ν))
+        haskey(held, name) && continue
+        (near(value, lo[name]) || near(value, hi[name])) && push!(at_bound, name)
+    end
+    good = findall(<=(max(tolerance, rmse * (1 + 1.0e-6))), profile.rmse)
+    interval = isempty(good) ? (ν, ν) : extrema(vcat(profile.dof[good], ν))
+    return SkewTFit(SkewT(ξ, ω, α, ν), τ, q, q .- residuals, residuals, rmse, collect(keys(held)),
+                    at_bound, profile, interval, converged)
+end

@@ -447,11 +447,26 @@ $$
 which gives $\omega=1.146$ for Dec 2007 (published 1.1). The Dec 2018 interval is asymmetric and the
 fit is a right-skewed density (published $(1.2, 1.9, 2.1, 50)$).
 
-**Weak identification** *(own note)*. With five percentiles and four parameters the reference fit is
-nearly exact but flat in $\nu$; the Tealbook reference ends at the upper bound $\nu=50$ "as a result of
-the optimization process" ([P, §6.2]). Fitted parameters should not be expected to reproduce to
-several decimals across optimisers; replication is judged on the fitted quantiles and on downstream
-results.
+**Identification** *(own note, revised after implementing the fit)*. With five percentiles and four
+parameters the fit is nearly exact, and how well the tails are determined depends on the precision
+of the percentiles. The profile of the fit over $\nu$ (best fit for each fixed $\nu$) shows:
+
+- *Outlook-at-Risk references* (percentiles to two decimals): a sharp minimum, with a
+  root-mean-square residual of 0.001 at $\hat\nu=3.39$ (Dec 2007), $3.04$ (Dec 2018) and $3.00$
+  (Dec 2019), against 0.014–0.019 at the neighbouring grid values $\nu=3$ or $4$ and about 0.04
+  at $\nu=2$ or $6$. The degrees of freedom are identified to a few tenths.
+- *Tealbook reference* (percentiles to one decimal): the residual falls monotonically as
+  $\nu$ grows and the fit ends at the upper bound $\nu=50$ "as a result of the optimization
+  process" ([P, §6.2]); every $\nu\ge8$ fits within the rounding of the data. This is the weakly
+  identified case.
+
+The fitted parameters agree with all five rows of [P, Table 3] to the printed decimal
+([§10.5](#105-check-of-table-4-by-deterministic-quadrature)). They should still not be expected to
+reproduce to several decimals across optimisers; replication is judged on the fitted quantiles and
+on downstream results. Near $\alpha=0$ the shape is itself weakly identified: it acts on the
+quantiles like a shift of location, their asymmetry growing with $\alpha^3$, so symmetric
+percentiles are fitted to machine precision by any $|\alpha|\lesssim10^{-5}$; the implementation
+returns $\alpha=0$ in that case.
 
 ---
 
@@ -972,9 +987,10 @@ of $\int p_0^2/p$, 49% lies beyond the reference's $1-10^{-4}$ quantile, 36% bey
 quantile and 11% beyond $1-10^{-10}$. A reference sample of $n=10^6$ has about one draw in the region
 that carries a third of the integral, so (8.2) overstates the ESS: eight replications of the paper's
 estimator with these parameters gave 58–65% in seven cases and 37% in one. The value 40.4% is
-confirmed by an independent numerical integration. How much of the remaining distance to 77.7 comes
-from the rounding of the published parameters is not known. The IS% column of Table 5 is therefore
-not a replication target for the deterministic evaluator; its EMR and weight columns are.
+confirmed by an independent numerical integration. The fitted densities below settle how much of
+the distance to 77.7 is rounding of the parameters and how much is the estimator. The IS% column
+of Table 5 is not a replication target for the deterministic evaluator; its EMR and weight columns
+are.
 
 **Weights, from the package's optimiser** *(own check)*. Same inputs, with the tilted densities and
 the backstop built from the closed form (6.6) and (7.1); published values in parentheses.
@@ -993,14 +1009,67 @@ the backstop on its own has EMR 0.429, above the 0.428 of the constrained synthe
 constraint the maximum-likelihood synthesis does better than any single component. And the Dec 2018
 backstop targets are $(-1.06,\,1.55,\,4.42)$.
 
+**From the raw percentiles, with fitted densities** *(own check; the package's replication tests)*.
+The densities are now fitted to the percentiles of [§10.1](#101-inputs-tealbook-baselines-and-scenarios)–
+[§10.2](#102-inputs-reference-percentiles) as in [§5.2](#52-quantile-matching-fit), instead of
+entered with their published one-decimal parameters.
+
+*Table 3.* Fitted $(\xi,\omega,\alpha,\nu)$, published values in parentheses:
+
+| Density | Fitted | Published |
+|---|---|---|
+| Dec 2007, reference (NY Fed) | (2.683, 2.166, −0.515, 3.393) | (2.7, 2.2, −0.5, 3.4) |
+| Dec 2007, baseline | (1.300, 1.146, 0.000, 50) | (1.3, 1.1, 0.0, 50) |
+| Dec 2018, reference (NY Fed) | (2.458, 1.269, −0.327, 3.037) | (2.5, 1.3, −0.3, 3.0) |
+| Dec 2018, reference (Tealbook) | (2.088, 1.146, 0.460, 50) | (2.1, 1.1, 0.5, 50) |
+| Dec 2018, baseline | (1.153, 1.879, 2.128, 50) | (1.2, 1.9, 2.1, 50) |
+
+Every parameter is within 0.05 of the printed value. The fitted densities reproduce the reference
+percentiles with a root-mean-square error of 0.001 (0.027 for the one-decimal Tealbook percentiles)
+and the baseline percentiles exactly; the printed parameters give 0.04–0.08.
+
+*Tables 4 and 6.* With these densities every column agrees with the published tables to the last
+printed digit, for both dates: percentiles, ET-ESS (within 0.1), IS-ESS (within 0.2 — the
+one-point shortfall seen above was the rounding of the reference parameters), EMR, and both sets of
+weights (within 0.006–0.008). The synthesis ESS is 71.5 and 71.2 for Dec 2007 and 91.4 and 90.9 for
+Dec 2018, as published (72.9 and 72.7 in Table 6, published 73.0 and 72.7). The exceptions are the
+backstops: ET-ESS 27.3 against 27.7 and IS-ESS 62.1 against 62.4 in Table 6, and
+IS-ESS 39.8 against 37.9 in the Dec-2018 panel, where the backstop's targets depend on the
+percentiles of the "Financial-based recession" tilt, which [M] obtains by resampling at an
+effective sample size of 0.6% (the same noise that prints its median as −0.6 instead of −0.7).
+
+*Table 5.* Percentiles, ET-ESS, EMR and weights agree as well: $\hat\alpha=(1.00,0,0,0,0,0)$ and
+$\alpha^*=(.89,.01,.05,.02,.02,.01)$ to two decimals, EMR $.49,.33,.47,.44,.45,.40$. The IS-ESS
+column does not, and the comparison now isolates the estimator:
+
+| Table 5, IS% | Quadrature | Monte Carlo (8.2), $n=10^6$, eight replications | Published |
+|---|---|---|---|
+| 0 Baseline | 67.8 | 73.7 – 79.7 | 77.7 |
+| 1 Financial-based recession | 0.8 | 0.8 | 0.8 |
+| 2 Stronger supply side | 40.5 | 41.1 – 54.2 | 51.0 |
+| 3 Greater interest rate sensitivity | 54.0 | 35.1 – 56.4 | 56.3 |
+| 4 Foreign slowdown | 58.3 | 53.8 – 61.5 | 61.3 |
+| 5 Backstop | 3.3 | 3.2 – 3.5 | 3.2 |
+
+The paper's estimator applied to the fitted densities reproduces the published figures, and the
+exact values are lower: by ten points for the baseline, and for the synthesis, whose ESS is 67.8%
+and 66.3% rather than 77.7% and 76.1%. The reading of Table 5 in [P] — the baseline dominates and
+the scenarios add almost nothing — is unaffected, since it rests on the EMR and the weights; the
+"incompleteness" of that scenario set relative to the Tealbook reference is a third rather than a
+quarter. The cause is as described above: of $\int p_0^2/p$, 34% lies beyond the reference's 99th
+percentile, 22% beyond $1-10^{-4}$ and 13% beyond $1-10^{-6}$. This ESS is also very sensitive to the
+reference scale — 49% at $\omega=1.10$, 68% at the fitted $1.146$, 82% at $1.20$ — which is why the
+one-decimal parameters gave 40–50%.
+
 ### 10.6 Limits to exact replication
 
 | Item | Cause | Consequence |
 |---|---|---|
 | Last digit of the published tables | Monte Carlo noise ($n=10^6$, no seed), resampled percentiles | tolerances of the order of the last published digit |
-| Fitted skew-$t$ parameters to several decimals | weakly identified fit, optimiser at default tolerances | compare fitted quantiles and downstream tables, not parameters |
+| Fitted skew-$t$ parameters to several decimals | optimiser at default tolerances; the Tealbook reference is weakly identified in $\nu$ | compare fitted quantiles and downstream tables; parameters only to the printed decimal |
 | Weights to more than two decimals | `fmincon` run at default tolerances with numerical derivatives; flat objective | compare to two decimals and assert the structure (ties, zeros) |
-| IS% in Table 5 (Tealbook reference) | reference lighter-tailed than the baseline on the right: the Monte Carlo ESS (8.2) is biased upwards ([§10.5](#105-check-of-table-4-by-deterministic-quadrature)) | compare EMR and weights; IS% only loosely, and with the Monte Carlo evaluator |
+| IS% in Table 5 (Tealbook reference) | reference lighter-tailed than the baseline on the right: the Monte Carlo ESS (8.2) is biased upwards, by ten points for the baseline ([§10.5](#105-check-of-table-4-by-deterministic-quadrature)) | compare EMR and weights; IS% is reproduced only by the Monte Carlo evaluator, within its large noise |
+| IS% of the Dec-2018 backstop; ET% of the Table 6 backstop | backstop targets are resampled percentiles in [M], of a tilt with ET-ESS 0.6% in Dec 2018 | compare within 2 points and 0.5 points |
 | Dec 2019 data | present in [M], absent from [P] | no published target |
 
 ---

@@ -10,9 +10,11 @@ predictive density, a baseline forecast and a set of alternative scenarios, find
 that make the scenario mixture best match the reference, with concordance measured by the expected
 misclassification rate (EMR).
 
-**Status: milestone M4 of nine — the method runs end to end in one dimension.** Implemented:
+**Status: milestone M5 of nine — the method runs end to end in one dimension, from published
+percentiles to the result table, and reproduces the paper's Tables 3–6.** Implemented:
 
-- `SkewT` (`src/distributions/skewt.jl`; `test/test_skewt.jl`);
+- `SkewT` (`src/distributions/skewt.jl`; `test/test_skewt.jl`) and its fit to percentiles,
+  `fit_skewt` → `SkewTFit` (`src/distributions/quantile_fit.jl`; `test/test_fit.jl`);
 - entropic tilting on percentiles, `tilt` → `PercentileTilt`, `tilting_ess`
   (`src/distributions/tilted.jl`), `Scenario`, `scenario_density`, `backstop`
   (`src/scenarios/scenario.jl`; `test/test_tilting.jl`);
@@ -22,9 +24,10 @@ misclassification rate (EMR).
   (`src/optimize/`; `test/test_weights.jl`);
 - the front end, `synthesize` → `SynthesisResult`, `summary_table`, `mixture` (`src/synthesis.jl`),
   and the case-study inputs `ScenarioSynthesis.Tealbook` (`src/data/tealbook.jl`), with the
-  replication of the paper's Tables 4, 5 and 6 in `test/test_synthesis.jl`.
+  replication of the paper's Tables 4, 5 and 6 from the raw percentiles in
+  `test/test_synthesis.jl`.
 
-Not yet: the quantile fit of the skew-t (M5), the Monte Carlo evaluator (M6), tilting on general
+Not yet: the Monte Carlo evaluator (M6), tilting on general
 scores and the redundancy diagnostic (M7), plots/docs/CI (M8), several variables (M9). The milestone
 table in `docs/method/implementation.md` is the source of truth for what is done.
 
@@ -32,7 +35,7 @@ table in `docs/method/implementation.md` is the source of truth for what is done
 
 ```bash
 julia --project=. -e 'using Pkg; Pkg.test()'                 # whole suite
-TI_TAGS=evaluation julia --project=. -e 'using Pkg; Pkg.test()'   # items with a tag (comma-separated list; tags so far: core, aqua, skewt, tilting, evaluation, weights, synthesis, replication)
+TI_TAGS=evaluation julia --project=. -e 'using Pkg; Pkg.test()'   # items with a tag (comma-separated list; tags so far: core, aqua, skewt, fit, tilting, evaluation, weights, synthesis, replication)
 TI_NAME=Aqua julia --project=. -e 'using Pkg; Pkg.test()'    # items whose name contains the text
 ```
 
@@ -105,8 +108,14 @@ Facts that are easy to get wrong:
   weights; the note under Table 4 ("with and without the backstop") is stale.
 - Dec 2007 scenario medians are unrounded half-year averages (0.95, −0.35, 1.55), not the one-decimal
   values printed in the tables.
-- Skew-t parameter fits from percentiles are weakly identified in the degrees of freedom: never test
-  against published fitted parameters to several decimals.
+- Skew-t fits: never test against published fitted parameters to several decimals; the tests
+  assert agreement to the printed decimal and a residual no worse than the published parameters'.
+  The degrees of freedom are well identified for the Outlook-at-Risk references (two-decimal
+  percentiles, ν̂ ≈ 3.0–3.4) and weakly for the Tealbook reference (one decimal, ends at the bound
+  50). Near zero the shape is weakly identified too; `fit_skewt` returns exactly 0 when that fits
+  as well.
+- `fit_skewt` names its parameters in ASCII (`location`, `scale`, `shape`, `dof`) and returns a
+  `SkewTFit`; the distribution is `.distribution`.
 - Entropic tilting of an unbounded score (a mean) does not exist for a Student-t-type baseline.
 - Redundant scenarios are reported as a diagnostic, never dropped automatically.
 - `cdf(TDist(ν), x)` from Distributions/StatsFuns loses relative accuracy in far tails (about
@@ -118,8 +127,10 @@ Facts that are easy to get wrong:
   logs over a wider range than the stored nodes. `C[j, j] = Inf` (ESS exactly 0) is a legitimate
   result for a component heavier-tailed than the reference.
 - The IS% column of the paper's Table 5 (Tealbook reference) is not a target for quadrature: the
-  published Monte Carlo ESS is biased upwards there (baseline 77.7 published, 40.4 true for the
-  published parameters; methodology §10.5). EMR and weights of that table are targets.
+  published Monte Carlo ESS is biased upwards there (baseline: 77.7 published, 67.8 exact with the
+  fitted densities, 74–80 from the paper's estimator on the same densities; methodology §10.5).
+  EMR and weights of that table are targets and agree. That ESS is also very sensitive to the
+  reference scale (49% at 1.10, 82% at 1.20), which is why one-decimal parameters give 40–50%.
 - The weight optimiser is an active-set Newton method, not the barrier method first planned. Three
   of its rules exist because of failures found by testing (implementation §4.5): the relative step
   tolerance, taking unmeasurably short steps on trust, and requiring a measurable gain before
@@ -128,11 +139,11 @@ Facts that are easy to get wrong:
 - The keyword is ASCII `epsilon`, on purpose: `\epsilon` in the Julia REPL gives `ϵ`, not `ε`.
 - `≈` on vectors compares the Euclidean norm of the difference, and on Julia 1.13 ignores the
   `norm` keyword. Tests that mean "each element within tol" use an explicit helper (`within`).
-- The Dec-2007 baseline in the replication tests is `SkewT(1.3, 1.2 / quantile(TDist(50), 0.85), 0,
-  50)` (scale 1.146, closed form (5.7)), not the published one-decimal `SkewT(1.3, 1.1, 0, 50)` in
-  `Tealbook.dec2007.published`: the tables are only reproduced with the former. For Dec 2018 the
-  published skewed baseline does not reproduce its own percentiles, so percentiles and ET% of
-  those tables are not asserted until the fit of M5 exists.
+- The replication tests build the densities from the raw percentiles with `fit_skewt`
+  (`fitted_reference`, `fitted_baseline` in `test/test_synthesis.jl`). The distributions in
+  `Tealbook.*.published` carry the paper's one-decimal parameters and do **not** reproduce the
+  tables (the Dec-2007 baseline scale is 1.146, printed as 1.1; effective sample sizes come out a
+  point or two low). Use them only to compare with Table 3.
 - A new distribution type with jumps or a nested baseline needs a `_mesh_points!` method in
   `src/evaluation/quadrature.jl` (see the one for `PercentileTilt`), or quadrature will find the
   jumps the slow way.

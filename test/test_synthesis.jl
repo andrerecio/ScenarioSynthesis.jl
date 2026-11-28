@@ -11,6 +11,12 @@
     # form (5.7). (Table 3 prints the scale as 1.1; it is 1.146.)
     BASELINE07 = SkewT(1.3, 1.2 / quantile(TDist(50), 0.85), 0.0, 50.0)
 
+    # The densities of the paper from the raw percentiles: the reference from five percentiles of
+    # a risk assessment, the baseline from the point forecast and the 70 percent interval with 50
+    # degrees of freedom (methodology §5.2).
+    fitted_reference(targets) = fit_skewt(targets).distribution
+    fitted_baseline(tb) = fit_skewt(tb.baseline; fixed = (dof = 50,)).distribution
+
     # Published tables (methodology §10.4), one row per component:
     # P15, P50, P85, ET%, IS%, EMR, maximum-likelihood weight, posterior-mode weight.
     TABLE4_2007 = [ 0.1  1.3  2.5  100.0  62.6  0.41  0.31  0.27
@@ -29,50 +35,62 @@
                     0.0  1.2  2.4   99.4  61.2  0.40  0.00  0.01
                     0.4  1.6  2.8   96.0  65.0  0.42  0.00  0.03
                    -1.5  1.4  3.1   27.7  62.4  0.43  0.30  0.26]
+    TABLE4_2018 = [ 1.2  2.4  3.9  100.0  88.5  0.47  0.74  0.64
+                   -1.0 -0.6  3.1    0.6   8.4  0.35  0.04  0.04
+                    1.4  3.1  4.4   84.6  67.5  0.45  0.00  0.04
+                    0.7  1.5  3.4   69.4  70.3  0.45  0.13  0.11
+                    0.8  1.6  3.5   75.3  74.5  0.46  0.02  0.10
+                   -1.0  1.6  4.4    2.1  37.9  0.43  0.07  0.08]
+    TABLE5_2018 = [ 1.2  2.4  3.9  100.0  77.7  0.49  1.00  0.89
+                   -1.0 -0.6  3.1    0.6   0.8  0.33  0.00  0.01
+                    1.4  3.1  4.4   84.7  51.0  0.47  0.00  0.05
+                    0.7  1.5  3.4   69.6  56.3  0.44  0.00  0.02
+                    0.8  1.6  3.5   75.4  61.3  0.45  0.00  0.02
+                   -1.0  1.6  4.4    2.1   3.2  0.40  0.00  0.01]
 
-    # Compare a result with a published table. Tolerances: percentiles are printed to one decimal
-    # (and resampled in the paper); IS% runs about one point low because the reference enters
-    # with one-decimal parameters; weights and EMR have two decimals.
-    function compare(result, published; percentile = 0.1, et = 0.5, is = 1.5, emr = 0.011, weight = 0.011)
+    # Largest difference between a result and a published table, column by column. The published
+    # figures are rounded and come from a Monte Carlo sample of 10⁶, with percentiles by resampling.
+    function differences(result, published)
         t = summary_table(result)
         K = size(published, 1)
-        return (percentiles = within(hcat(t.P15, t.P50, t.P85)[1:K, :], published[:, 1:3], percentile),
-                et = within(100 .* t.tilting_ess[1:K], published[:, 4], et),
-                is = within(100 .* t.ess[1:K], published[:, 5], is),
-                emr = within(t.emr[1:K], published[:, 6], emr),
-                mle = within(t.mle[1:K], published[:, 7], weight),
-                mode = within(t.mode[1:K], published[:, 8], weight))
+        gap(x, column) = maximum(abs.(x[1:K] .- published[:, column]))
+        return (percentiles = maximum(abs.(hcat(t.P15, t.P50, t.P85)[1:K, :] .- published[:, 1:3])),
+                et = gap(100 .* t.tilting_ess, 4), is = gap(100 .* t.ess, 5), emr = gap(t.emr, 6),
+                mle = gap(t.mle, 7), mode = gap(t.mode, 8))
     end
 end
 
 @testitem "Synthesis: Table 4 of the paper, December 2007" tags = [:synthesis, :replication] setup = [SynthesisSetup] begin
     tb = TB.dec2007
-    result = synthesize(tb.published.reference, BASELINE07, tb.scenarios)
+    reference, baseline = fitted_reference(tb.outlook_at_risk), fitted_baseline(tb)
+    result = synthesize(reference, baseline, tb.scenarios)
 
     @test result isa SynthesisResult
     @test result.names == ["Baseline"; [s.name for s in tb.scenarios]; "Backstop"]
     @test result.has_backstop && length(result.densities) == 8
     @test result.design.converged && result.mode.converged && result.mle.converged
-    columns = compare(result, TABLE4_2007)
-    @test columns.percentiles
-    @test columns.et
-    @test columns.is
-    @test columns.emr
-    @test columns.mle
-    @test columns.mode
 
-    # Weights: maximum likelihood equal to the published two decimals; structure as published.
+    # Every column, to the last published digit.
+    gaps = differences(result, TABLE4_2007)
+    @test gaps.percentiles < 0.06
+    @test gaps.et < 0.15
+    @test gaps.is < 0.2
+    @test gaps.emr < 0.006
+    @test gaps.mle < 0.006
+    @test gaps.mode < 0.006
     @test round.(result.mle.weights; digits = 2) == TABLE4_2007[:, 7]
+    @test round.(result.mode.weights; digits = 2) == TABLE4_2007[:, 8]
+
+    # Structure: export performance and the backstop are held at the weight of the baseline; four
+    # scenarios get exactly nothing under maximum likelihood, none under the prior.
     @test result.mode.epsilon == 0.005 / 8
     @test findall(result.mle.tied) == findall(result.mode.tied) == [5, 8]
     @test findall(result.mle.zero) == [2, 4, 6, 7]
     @test all(>(0), result.mode.weights)
-    # The backstop: targets (7.1), and the heaviest weight a non-baseline component can have.
-    @test within(result.densities[8].values, [-1.04, 1.375, 2.85], 0.006)
-    @test result.mode.weights[8] == result.mode.weights[1]
+    @test within(result.densities[8].values, [-1.04, 1.375, 2.85], 0.006)        # backstop targets (7.1)
     # The constraint costs some concordance: the backstop alone does better than the constrained
     # synthesis, and the unconstrained synthesis better than any single component.
-    free = synthesize(tb.published.reference, BASELINE07, tb.scenarios; modal_baseline = false)
+    free = synthesize(reference, baseline, tb.scenarios; modal_baseline = false)
     @test free.mle.emr > maximum(emr(result.design)) > result.mle.emr
     @test maximum(free.mle.weights) > free.mle.weights[1]
 
@@ -81,73 +99,107 @@ end
     t = summary_table(result)
     @test within(hcat(t.P15, t.P50, t.P85)[9:10, :], [-0.2 1.4 2.7; -0.2 1.4 2.7], 0.06)
     @test within(t.emr[9:10], [0.43, 0.43], 0.005)
-    @test within(100 .* t.ess[9:10], [71.5, 71.2], 1.5)
-    @test 1 - result.mode.ess ≈ 0.29 atol = 0.02
+    @test within(100 .* t.ess[9:10], [71.5, 71.2], 0.1)
+    @test 1 - result.mode.ess ≈ 0.288 atol = 0.002
 
-    # Same numbers as the quadrature check recorded in the methodology (§10.5), tightly.
-    @test within(100 .* t.ess[1:8], [61.5, 56.5, 30.7, 64.3, 64.2, 60.3, 63.7, 66.3], 0.06)
-    @test within(100 .* t.ess[9:10], [70.4, 70.1], 0.06)
+    # With the parameters as printed in the paper (one decimal) instead of the fitted ones, the
+    # effective sample sizes come out a point or two lower and the weights barely move.
+    printed = synthesize(tb.published.reference, tb.published.baseline, tb.scenarios)
+    @test within(printed.mode.weights, result.mode.weights, 0.01)
+    @test all(0.005 .< ess(result.design) .- ess(printed.design) .< 0.04)
 end
 
 @testitem "Synthesis: Table 6 of the paper, three percentiles" tags = [:synthesis, :replication] setup = [SynthesisSetup] begin
     tb = TB.dec2007
+    reference, baseline = fitted_reference(tb.outlook_at_risk), fitted_baseline(tb)
     # Each scenario: its median with the baseline's 70 percent band around it, (6.5).
     scenarios = [Scenario(s.name; median = s.spec.values[1], band = (0.15, 0.85)) for s in tb.scenarios]
-    result = synthesize(tb.published.reference, BASELINE07, scenarios)
+    result = synthesize(reference, baseline, scenarios)
 
-    columns = compare(result, TABLE6_2007)
-    @test columns.percentiles
-    @test columns.et
-    @test columns.is
-    @test columns.emr
-    @test columns.mle
-    @test columns.mode
+    gaps = differences(result, TABLE6_2007)
+    @test gaps.percentiles < 0.06
+    @test gaps.et < 0.5              # the backstop: 27.3 for 27.7; its targets are sample percentiles in the paper
+    @test gaps.is < 1.0              # the backstop again; the others within 0.2
+    @test gaps.emr < 0.008
+    @test gaps.mle < 0.006
+    @test gaps.mode < 0.006
     @test round.(result.mle.weights; digits = 2) == TABLE6_2007[:, 7]
     @test findall(result.mle.tied) == findall(result.mode.tied) == [5, 8]
     @test findall(result.mle.zero) == [2, 4, 6, 7]
-    @test within(result.densities[8].values, [-1.55, 1.375, 3.10], 1e-9)
+    @test within(result.densities[8].values, [-1.55, 1.375, 3.10], 1e-6)
 
     t = summary_table(result)
     @test within(hcat(t.P15, t.P50, t.P85)[9:10, :], [-0.3 1.4 2.8; -0.3 1.4 2.8], 0.06)
-    @test within(t.emr[9:10], [0.44, 0.44], 0.008)
-    @test within(100 .* t.ess[9:10], [73.0, 72.7], 1.5)
+    @test within(t.emr[9:10], [0.44, 0.44], 0.006)
+    @test within(100 .* t.ess[9:10], [73.0, 72.7], 0.3)
 
     # More information on the scenarios moves the answer little: the paper's point in §6.5.
-    medians = synthesize(tb.published.reference, BASELINE07, tb.scenarios)
+    medians = synthesize(reference, baseline, tb.scenarios)
     @test within(result.mode.weights, medians.mode.weights, 0.03)
     @test result.mode.emr > medians.mode.emr
 end
 
-@testitem "Synthesis: December 2018, both references" tags = [:synthesis, :replication] setup = [SynthesisSetup] begin
-    # With the published one-decimal parameters of the skewed baseline, which do not reproduce its
-    # percentiles exactly (1.24, 2.46, 3.98 for 1.2, 2.4, 3.9): weights and EMR are compared,
-    # loosely; percentiles and ET% wait for the fitted baseline.
+@testitem "Synthesis: Tables 4 and 5 of the paper, December 2018" tags = [:synthesis, :replication] setup = [SynthesisSetup] begin
     tb = TB.dec2018
+    baseline = fitted_baseline(tb)                    # skewed to the right: the interval is asymmetric
+    @test quantile.(baseline, [0.15, 0.5, 0.85]) ≈ [1.2, 2.4, 3.9] atol = 1e-10
 
-    # Table 4, NY Fed reference.
-    result = synthesize(tb.published.reference, tb.published.baseline, tb.scenarios)
-    t = summary_table(result)
+    # --- Table 4: the NY Fed reference.
+    result = synthesize(fitted_reference(tb.outlook_at_risk), baseline, tb.scenarios)
     @test result.names == ["Baseline", "Financial-based recession", "Stronger supply side",
                            "Greater interest rate sensitivity", "Foreign slowdown", "Backstop"]
-    @test within(t.emr[1:6], [0.47, 0.35, 0.45, 0.45, 0.46, 0.43], 0.006)
-    @test within(result.mle.weights, [0.74, 0.04, 0.00, 0.13, 0.02, 0.07], 0.015)
-    @test within(result.mode.weights, [0.64, 0.04, 0.04, 0.11, 0.10, 0.08], 0.012)
-    @test findall(result.mle.zero) == [3] && !any(result.mle.tied) && !any(result.mode.tied)
-    @test within(t.emr[7:8], [0.48, 0.48], 0.005)
-    @test within(100 .* t.ess[7:8], [91.4, 90.9], 1.0)
-    @test 100 * t.ess[1] ≈ 88.5 atol = 0.5
-    @test within(100 .* t.tilting_ess[[2, 6]], [0.6, 2.1], 0.06)      # the two extreme tilts
-
-    # Table 5, Tealbook reference: the baseline takes everything. IS% is not compared: the
-    # published Monte Carlo values are biased upwards for this reference (methodology §10.5).
-    result = synthesize(tb.published.tealbook_reference, tb.published.baseline, tb.scenarios)
     t = summary_table(result)
-    @test result.mle.weights == [1.0, 0.0, 0.0, 0.0, 0.0, 0.0]
-    @test within(result.mode.weights, [0.89, 0.01, 0.05, 0.02, 0.02, 0.01], 0.025)
-    @test within(t.emr[1:6], [0.49, 0.33, 0.47, 0.44, 0.45, 0.40], 0.015)
-    @test within(t.emr[7:8], [0.49, 0.49], 0.006)
-    @test t.ess[7] == t.ess[1]                                        # that synthesis is the baseline
-    @test within([t.P15[7], t.P50[7], t.P85[7]], [t.P15[1], t.P50[1], t.P85[1]], 1e-8)
+    gaps = differences(result, TABLE4_2018)
+    # Percentiles: the recession scenario is printed with P50 = -0.6 for a median of -0.7, the
+    # resampling noise of a tilt with an effective sample size of 0.6%.
+    @test gaps.percentiles < 0.11
+    @test within(hcat(t.P15, t.P50, t.P85)[[1, 3, 4, 5], :], TABLE4_2018[[1, 3, 4, 5], 1:3], 0.06)
+    @test gaps.et < 0.15
+    @test within(100 .* t.ess[1:5], TABLE4_2018[1:5, 5], 0.2)
+    @test 100 * t.ess[6] ≈ 37.9 atol = 2.5            # the backstop, built on that noisy tilt
+    @test gaps.emr < 0.006
+    @test gaps.mle < 0.008
+    @test gaps.mode < 0.006
+    @test round.(result.mode.weights; digits = 2) == TABLE4_2018[:, 8]
+    @test findall(result.mle.zero) == [3] && !any(result.mle.tied) && !any(result.mode.tied)
+    @test within(hcat(t.P15, t.P50, t.P85)[7:8, :], [0.9 2.2 3.8; 0.9 2.2 3.8], 0.06)
+    @test within(t.emr[7:8], [0.48, 0.48], 0.005)
+    @test within(100 .* t.ess[7:8], [91.4, 90.9], 0.1)
+
+    # --- Table 5: the Tealbook's own risk assessment as reference. The baseline dominates.
+    result = synthesize(fitted_reference(tb.tealbook_risk), baseline, tb.scenarios)
+    t = summary_table(result)
+    gaps = differences(result, TABLE5_2018)
+    @test gaps.percentiles < 0.11
+    @test gaps.et < 0.15
+    @test gaps.emr < 0.006
+    @test gaps.mle < 0.006
+    @test gaps.mode < 0.008
+    @test round.(result.mle.weights; digits = 2) == TABLE5_2018[:, 7]
+    @test within(t.emr[7:8], [0.49, 0.49], 0.005)
+    # IS% is the one column that does not agree, and should not: this reference has a lighter
+    # right tail than the baseline, a tenth of ∫ p₀²/p lies beyond its one-in-a-million quantile,
+    # and the Monte Carlo estimate of the paper overstates the effective sample size. The exact
+    # values are lower, by ten points for the baseline (methodology §10.5).
+    exact, published = 100 .* t.ess[1:6], TABLE5_2018[:, 5]
+    @test all(exact .<= published .+ 0.2)
+    @test exact[1] ≈ 67.8 atol = 0.3
+    @test published[1] - exact[1] > 9
+    @test within(exact[[2, 6]], published[[2, 6]], 0.2)           # the two that are tiny anyway
+end
+
+@testitem "Synthesis: December 2019, not in the paper" tags = [:synthesis] setup = [SynthesisSetup] begin
+    # The inputs are in the authors' replication files; there are no published results. The
+    # analysis runs from the raw percentiles like the others.
+    tb = TB.dec2019
+    result = synthesize(fitted_reference(tb.outlook_at_risk), fitted_baseline(tb), tb.scenarios)
+    t = summary_table(result)
+    @test length(result.densities) == 8 && result.mode.converged && result.mle.converged
+    @test t.P50[1:7] ≈ [2.1, 1.8, 2.3, 1.9, 3.1, 1.4, 2.5] atol = 1e-9
+    @test sum(result.mode.weights) ≈ 1 && all(>(0), result.mode.weights)
+    @test all(result.mode.weights .<= result.mode.weights[1])
+    @test 0.4 < result.mode.emr < 0.5 && 0 < result.mode.ess < 1
+    @test result.mode.emr >= maximum(t.emr[1:1])                  # at least as good as the baseline alone
 end
 
 @testitem "Synthesis: the result" tags = [:synthesis] setup = [SynthesisSetup] begin
