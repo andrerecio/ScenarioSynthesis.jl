@@ -1,0 +1,301 @@
+# Azzalini–Capitanio skew-t distribution. Specification: docs/method/methodology.md §5.1.
+
+"""
+    SkewT(ξ, ω, α, ν)
+    SkewT(ξ, ω, α)          # ν = Inf, the skew-normal
+
+Skew-t distribution of Azzalini and Capitanio (2003) with location `ξ`, scale `ω > 0`, shape
+(skewness) `α` and degrees of freedom `ν > 0`. Its density is
+
+    f(y) = (2/ω) t_ν(z) T_{ν+1}(α z √((ν+1)/(ν+z²))),    z = (y − ξ)/ω,
+
+with `t_ν` and `T_ν` the Student-t density and distribution function. `α = 0` gives the Student-t
+and `ν = Inf` the skew-normal `(2/ω) ϕ(z) Φ(αz)`. The paper's tables report the parameters in this
+order as (lc, sc, sk, df).
+
+`SkewT` is a `ContinuousUnivariateDistribution`: `pdf`, `logpdf`, `cdf`, `ccdf`, `logcdf`,
+`logccdf`, `quantile`, `cquantile`, `rand`, `mean`, `var`, `skewness` and `kurtosis` (excess) are
+available, as are `params`, `location`, `scale`, `shape` and `dof`. Moments that do not exist for
+the given `ν` are returned as `NaN` (or `Inf` for a divergent variance or kurtosis), as for `TDist`.
+
+Location and scale changes return a `SkewT`: `d + c`, `c * d` (a negative `c` flips the sign of
+`α`), `-d`, `d / c`.
+
+# Examples
+```julia
+d = SkewT(2.7, 2.2, -0.5, 3.4)   # NY Fed reference, December 2007, as published
+cdf(d, 0.0)                      # probability of negative growth
+quantile(d, [0.10, 0.50, 0.90])
+```
+"""
+struct SkewT{T<:Real} <: ContinuousUnivariateDistribution
+    ξ::T
+    ω::T
+    α::T
+    ν::T
+    function SkewT{T}(ξ, ω, α, ν; check_args::Bool = true) where {T<:Real}
+        if check_args
+            isfinite(ξ) || throw(DomainError(ξ, "the location ξ must be finite"))
+            (ω > 0 && isfinite(ω)) ||
+                throw(DomainError(ω, "the scale ω must be positive and finite"))
+            isfinite(α) || throw(DomainError(α, "the shape α must be finite"))
+            ν > 0 || throw(DomainError(ν, "the degrees of freedom ν must be positive"))
+        end
+        return new{T}(ξ, ω, α, ν)
+    end
+end
+
+function SkewT(ξ::Real, ω::Real, α::Real, ν::Real; check_args::Bool = true)
+    T = float(promote_type(typeof(ξ), typeof(ω), typeof(α), typeof(ν)))
+    return SkewT{T}(T(ξ), T(ω), T(α), T(ν); check_args)
+end
+SkewT(ξ::Real, ω::Real, α::Real; check_args::Bool = true) = SkewT(ξ, ω, α, Inf; check_args)
+
+# ---------------------------------------------------------------------------------------------
+# Parameters and support
+# ---------------------------------------------------------------------------------------------
+
+params(d::SkewT) = (d.ξ, d.ω, d.α, d.ν)
+partype(::SkewT{T}) where {T} = T
+location(d::SkewT) = d.ξ
+scale(d::SkewT) = d.ω
+shape(d::SkewT) = d.α
+dof(d::SkewT) = d.ν
+
+Base.minimum(::SkewT{T}) where {T} = T(-Inf)
+Base.maximum(::SkewT{T}) where {T} = T(Inf)
+insupport(::SkewT, x::Real) = !isnan(x)
+
+# Location and scale changes stay in the family.
+Base.:+(d::SkewT, c::Real) = SkewT(d.ξ + c, d.ω, d.α, d.ν)
+Base.:+(c::Real, d::SkewT) = d + c
+Base.:-(d::SkewT, c::Real) = d + (-c)
+function Base.:*(c::Real, d::SkewT)
+    iszero(c) && throw(ArgumentError("a SkewT cannot be scaled by zero"))
+    return c > 0 ? SkewT(c * d.ξ, c * d.ω, d.α, d.ν) : SkewT(c * d.ξ, -c * d.ω, -d.α, d.ν)
+end
+Base.:*(d::SkewT, c::Real) = c * d
+Base.:/(d::SkewT, c::Real) = inv(c) * d
+Base.:-(d::SkewT) = -1 * d
+
+# ---------------------------------------------------------------------------------------------
+# Standardised distribution (ξ = 0, ω = 1)
+# ---------------------------------------------------------------------------------------------
+
+_zscore(d::SkewT, x::Real) = (x - d.ξ) / d.ω
+
+# log(1 - exp(x)) for x ≤ 0, accurate at both ends.
+_log1mexp(x) = x > -0.6931471805599453 ? log(-expm1(x)) : log1p(-exp(x))
+
+# Argument of the Student-t c.d.f. in the density: α z √((ν+1)/(ν+z²)), written so that it does
+# not break down when z² overflows (the limit is ±α√(ν+1)).
+function _tilt_argument(z, α, ν)
+    iszero(z) && return zero(z)
+    return α * sign(z) * sqrt((ν + 1) / (1 + ν / z^2))
+end
+
+# The Student-t c.d.f. of StatsFuns has relative error of about eps·s²/ν at argument s. Here
+# |s| ≤ |α|√(ν+1), so the density is accurate to about eps·α² in relative terms: 1e-13 or better
+# for |α| ≤ 30.
+function _std_logpdf(z::T, α::T, ν::T) where {T<:Real}
+    isnan(z) && return T(NaN)
+    isinf(z) && return T(-Inf)
+    if isinf(ν)
+        return T(logtwo) + normlogpdf(z) + normlogcdf(α * z)
+    else
+        return T(logtwo) + tdistlogpdf(ν, z) + tdistlogcdf(ν + 1, _tilt_argument(z, α, ν))
+    end
+end
+
+# P(Z ≤ 0) = 1/2 − atan(α)/π, without cancellation for large positive α.
+_mass_below_location(α) = α > 0 ? atan(inv(α)) / π : 1 / 2 - atan(α) / π
+
+"""
+    _loglower(z, α, ν)
+
+`log P(Z ≤ z)` for the standardised skew-t and `z ≤ 0`, from the one-dimensional representation
+(methodology eq. 5.4)
+
+    P(Z ≤ z) = (1 + z²/ν)^(-ν/2) · (1/π) ∫₀^φ̄ (1 + c cot²φ)^(-ν/2) dφ,
+    c = z²/(ν + z²),    φ̄ = π/2 − atan(α),
+
+which for `ν = Inf` reads `exp(-z²/2) · (1/π) ∫₀^φ̄ exp(-(z²/2) cot²φ) dφ`. The integrand lies in
+`[0, 1]` on a finite interval, so both tails keep full relative accuracy; the leading factor is
+kept in logs so that far tails do not underflow.
+"""
+function _loglower(z::T, α::T, ν::T) where {T<:Real}
+    isnan(z) && return T(NaN)
+    z == -Inf && return T(-Inf)
+    φmax = π * _mass_below_location(α)
+    iszero(z) && return log(φmax / π)
+    rtol = max(T(1.0e-13), 100 * eps(T))
+    if isinf(ν)
+        c = z^2 / 2
+        I, _ = quadgk(φ -> exp(-c / tan(φ)^2), zero(T), T(φmax); rtol)
+        return -c + log(I / π)
+    else
+        c = 1 / (1 + ν / z^2)
+        h = ν / 2
+        # exp(-h log1p(·)) rather than (1 + ·)^(-h): accurate when c is tiny and h is large.
+        I, _ = quadgk(φ -> exp(-h * log1p(c / tan(φ)^2)), zero(T), T(φmax); rtol)
+        # log(1 + z²/ν), also when z² overflows.
+        logfactor = isfinite(z^2) ? log1p(z^2 / ν) : 2 * log(abs(z)) - log(ν)
+        return -h * logfactor + log(I / π)
+    end
+end
+
+# The upper tail follows from the reflection P(Z > z; α) = P(Z ≤ −z; −α).
+_std_logcdf(z, α, ν) = z <= 0 ? _loglower(z, α, ν) : _log1mexp(_loglower(-z, -α, ν))
+_std_cdf(z, α, ν) = z <= 0 ? exp(_loglower(z, α, ν)) : -expm1(_loglower(-z, -α, ν))
+
+"""
+    _std_quantile(p, α, ν)
+
+Solve `P(Z ≤ x) = p` for the standardised skew-t, `0 < p < 1`; meant for `p ≤ 1/2`, the upper half
+being reached by reflection. Newton's method on `log P(Z ≤ x) − log p`, safeguarded by bisection
+inside the bracket given by the two limiting half-t distributions (`α → ∓∞`):
+`T_ν⁻¹(p/2) ≤ x ≤ T_ν⁻¹((1+p)/2)`.
+"""
+function _std_quantile(p::T, α::T, ν::T) where {T<:Real}
+    lo = T(tdistinvcdf(ν, p / 2))
+    hi = T(tdistinvcdf(ν, (1 + p) / 2))
+    return _solve_quantile(log(p), α, ν, lo, hi)
+end
+
+# Solve log P(Z ≤ x) = logp given a bracket [lo, hi] that is expected, but not required, to
+# contain the root.
+function _solve_quantile(logp::T, α::T, ν::T, lo::T, hi::T) where {T<:Real}
+    x, residual = _newton_bisect(logp, α, ν, lo, hi, lo + (hi - lo) * (1 / 2 + atan(α) / π))
+    abs(residual) <= sqrt(eps(T)) && return x
+    # The iteration stalled at an end of the bracket, so the root lies outside it: the Student-t
+    # quantiles that define the bracket are library values and can be inaccurate at extreme
+    # probabilities. Widen it until it provably contains the root, then solve again.
+    w = 1 + abs(hi - lo)
+    while _std_logcdf(lo, α, ν) > logp
+        lo -= w
+        w *= 2
+    end
+    while _std_logcdf(hi, α, ν) < logp
+        hi += w
+        w *= 2
+    end
+    return first(_newton_bisect(logp, α, ν, lo, hi, (lo + hi) / 2))
+end
+
+# Newton's method on log F(x) − log p inside [lo, hi], falling back to bisection whenever a step
+# leaves the bracket. Returns the solution and the last residual evaluated.
+function _newton_bisect(logp::T, α::T, ν::T, lo::T, hi::T, x::T) where {T<:Real}
+    tol = max(T(1.0e-13), 100 * eps(T))
+    g = T(Inf)
+    for _ in 1:200
+        logF = _std_logcdf(x, α, ν)
+        g = logF - logp
+        iszero(g) && return x, g
+        g > 0 ? (hi = x) : (lo = x)
+        xnew = x - g * exp(logF - _std_logpdf(x, α, ν))
+        (lo < xnew < hi) || (xnew = (lo + hi) / 2)
+        converged = abs(xnew - x) <= tol * (1 + abs(x))
+        x = xnew
+        converged && break
+    end
+    return x, g
+end
+
+# ---------------------------------------------------------------------------------------------
+# Distributions.jl interface
+# ---------------------------------------------------------------------------------------------
+
+function logpdf(d::SkewT{T}, x::Real) where {T}
+    return _std_logpdf(T(_zscore(d, x)), d.α, d.ν) - log(d.ω)
+end
+pdf(d::SkewT, x::Real) = exp(logpdf(d, x))
+
+cdf(d::SkewT{T}, x::Real) where {T} = _std_cdf(T(_zscore(d, x)), d.α, d.ν)
+ccdf(d::SkewT{T}, x::Real) where {T} = _std_cdf(-T(_zscore(d, x)), -d.α, d.ν)
+logcdf(d::SkewT{T}, x::Real) where {T} = _std_logcdf(T(_zscore(d, x)), d.α, d.ν)
+logccdf(d::SkewT{T}, x::Real) where {T} = _std_logcdf(-T(_zscore(d, x)), -d.α, d.ν)
+
+function _check_probability(p::Real)
+    (0 <= p <= 1) || throw(DomainError(p, "a probability must lie in [0, 1]"))
+    return nothing
+end
+
+function quantile(d::SkewT{T}, p::Real) where {T}
+    _check_probability(p)
+    iszero(p) && return T(-Inf)
+    isone(p) && return T(Inf)
+    q = T(p)
+    z = q <= 1 / 2 ? _std_quantile(q, d.α, d.ν) : -_std_quantile(1 - q, -d.α, d.ν)
+    return d.ξ + d.ω * z
+end
+
+function cquantile(d::SkewT{T}, p::Real) where {T}
+    _check_probability(p)
+    iszero(p) && return T(Inf)
+    isone(p) && return T(-Inf)
+    q = T(p)
+    z = q <= 1 / 2 ? -_std_quantile(q, -d.α, d.ν) : _std_quantile(1 - q, d.α, d.ν)
+    return d.ξ + d.ω * z
+end
+
+# Stochastic representation (methodology eq. 5.2): Z = δ|U₀| + √(1−δ²) U₁ with δ = α/√(1+α²),
+# divided by √(χ²_ν/ν) for finite ν.
+function Base.rand(rng::AbstractRNG, d::SkewT{T}) where {T}
+    r = hypot(one(T), d.α)
+    z = (d.α * abs(randn(rng, T)) + randn(rng, T)) / r
+    if isfinite(d.ν)
+        z /= sqrt(T(rand(rng, Chisq(d.ν))) / d.ν)
+    end
+    return d.ξ + d.ω * z
+end
+
+# ---------------------------------------------------------------------------------------------
+# Moments (methodology eq. 5.5)
+# ---------------------------------------------------------------------------------------------
+
+_delta(α) = α / hypot(one(α), α)
+
+# E|T_ν|-type constant b_ν = √(ν/π) Γ((ν−1)/2)/Γ(ν/2); √(2/π) in the normal limit.
+function _bnu(ν::T) where {T<:Real}
+    isinf(ν) && return sqrt(2 / T(π))
+    return sqrt(ν / T(π)) * exp(loggamma((ν - 1) / 2) - loggamma(ν / 2))
+end
+
+# ν/(ν − k), equal to one in the normal limit.
+_dofratio(ν, k) = isinf(ν) ? one(ν) : ν / (ν - k)
+
+# Mean and variance of the standardised variable.
+_std_mean(α, ν) = _delta(α) * _bnu(ν)
+_std_var(α, ν) = _dofratio(ν, 2) - _std_mean(α, ν)^2
+
+function mean(d::SkewT{T}) where {T}
+    d.ν > 1 || return T(NaN)
+    return d.ξ + d.ω * _std_mean(d.α, d.ν)
+end
+
+function var(d::SkewT{T}) where {T}
+    d.ν > 2 && return d.ω^2 * _std_var(d.α, d.ν)
+    return d.ν > 1 ? T(Inf) : T(NaN)
+end
+
+function skewness(d::SkewT{T}) where {T}
+    α, ν = d.α, d.ν
+    ν > 3 || return T(NaN)
+    δ = _delta(α)
+    μ = _std_mean(α, ν)
+    κ3 = μ * ((3 - δ^2) * _dofratio(ν, 3) - 3 * _dofratio(ν, 2) + 2 * μ^2)
+    return κ3 / _std_var(α, ν)^(3 // 2)
+end
+
+# Excess kurtosis.
+function kurtosis(d::SkewT{T}) where {T}
+    α, ν = d.α, d.ν
+    ν > 4 || return ν > 2 ? T(Inf) : T(NaN)
+    δ = _delta(α)
+    μ = _std_mean(α, ν)
+    κ2 = _std_var(α, ν)
+    fourth = isinf(ν) ? T(3) : 3 * ν^2 / ((ν - 2) * (ν - 4))
+    κ4 = fourth - 4 * μ^2 * (3 - δ^2) * _dofratio(ν, 3) + 6 * μ^2 * _dofratio(ν, 2) - 3 * μ^4 -
+         3 * κ2^2
+    return κ4 / κ2^2
+end

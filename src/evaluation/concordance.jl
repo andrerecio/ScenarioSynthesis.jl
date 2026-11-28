@@ -1,0 +1,144 @@
+# Concordance measures: docs/method/methodology.md §3 and (8.3)–(8.4).
+
+# p f / (p + f), the integrand of the expected misclassification rate; zero where either vanishes.
+@inline function _harmonic(p::Real, f::Real)
+    s = p + f
+    return s > 0 ? p * (f / s) : zero(s)
+end
+
+function _check_weights(design::EvaluationDesign, α::AbstractVector{<:Real})
+    K = _ncomponents(design)
+    length(α) == K || throw(DimensionMismatch("$(length(α)) weights for $K components"))
+    all(a -> isfinite(a) && a >= 0, α) ||
+        throw(ArgumentError("weights must be finite and non-negative"))
+    isapprox(sum(α), 1; atol = 1.0e-8) ||
+        throw(ArgumentError("weights must sum to one; their sum is $(sum(α))"))
+    return nothing
+end
+
+function _check_component(design::EvaluationDesign, j::Integer)
+    K = _ncomponents(design)
+    1 <= j <= K || throw(BoundsError(design.mass, j))
+    return nothing
+end
+
+# (8.3), first formula. No checks on α: the optimiser calls this at every step.
+function _emr(β::AbstractVector, M::AbstractMatrix, α::AbstractVector)
+    s = zero(float(promote_type(eltype(β), eltype(M), eltype(α))))
+    @inbounds for i in eachindex(β)
+        F = zero(s)
+        for j in eachindex(α)
+            F += M[i, j] * α[j]
+        end
+        s += _harmonic(β[i], F)
+    end
+    return s
+end
+
+function _emr(β::AbstractVector, M::AbstractMatrix, j::Integer)
+    s = zero(float(promote_type(eltype(β), eltype(M))))
+    @inbounds for i in eachindex(β)
+        s += _harmonic(β[i], M[i, j])
+    end
+    return s
+end
+
+# (8.4), written with the cross moments: (mass'α)² / (α' C α). Components with zero weight are
+# skipped, so an infinite moment only matters for components that are in the mixture.
+function _ess(mass::AbstractVector, C::AbstractMatrix, α::AbstractVector)
+    num = zero(float(promote_type(eltype(mass), eltype(α))))
+    den = zero(float(promote_type(eltype(C), eltype(α))))
+    @inbounds for k in eachindex(α)
+        α[k] > 0 || continue
+        num += mass[k] * α[k]
+        for j in eachindex(α)
+            α[j] > 0 || continue
+            den += α[j] * α[k] * C[j, k]
+        end
+    end
+    return num^2 / den
+end
+
+"""
+    emr(design, α)
+    emr(design, j::Integer)
+    emr(design)
+    emr(p, f; method = Quadrature())
+
+Expected misclassification rate (EMR) between a reference density `p` and a density `f`,
+
+    π = ∫ f(y) p(y) / (f(y) + p(y)) dy  ∈ (0, 0.5],
+
+the error rate of the best classifier telling a draw from `p` from a draw from `f`. It is 0.5 only
+when the two coincide, falls towards 0 as they separate, and is symmetric in `p` and `f`.
+
+- `emr(design, α)`: `f` is the mixture of the components of `design` with weights `α`, which must
+  be non-negative and sum to one.
+- `emr(design, j)`: `f` is component `j` alone.
+- `emr(design)`: the vector of the EMR of each component alone.
+- `emr(p, f)`: two univariate densities, discretised with `method`.
+
+# Examples
+
+```julia
+emr(Normal(), Normal(1, 1))        # 0.398
+```
+"""
+function emr(design::EvaluationDesign, α::AbstractVector{<:Real})
+    _check_weights(design, α)
+    return _emr(design.β, design.M, α)
+end
+
+function emr(design::EvaluationDesign, j::Integer)
+    _check_component(design, j)
+    return _emr(design.β, design.M, j)
+end
+
+emr(design::EvaluationDesign) = [_emr(design.β, design.M, j) for j in 1:_ncomponents(design)]
+
+"""
+    ess(design, α)
+    ess(design, j::Integer)
+    ess(design)
+    ess(p, f; method = Quadrature())
+
+Effective sample size of importance sampling for a density `f` when the draws come from the
+reference `p`, as a fraction in `[0, 1]` (the paper reports it as a percentage):
+
+    ESS = 1 / ∫ f(y)² / p(y) dy.
+
+It is 1 only when the two coincide. It is exactly 0 when the integral diverges: when `f` has tails
+sufficiently heavier than those of `p`, or puts mass where `p` has none. For a synthesis,
+`1 - ess` measures how incomplete the scenario set is relative to the reference.
+
+The arguments are as for [`emr`](@ref). Unlike the EMR, the ESS is not symmetric: `p` is the
+density the draws come from.
+
+# Examples
+
+```julia
+ess(Normal(), Normal(1, 1))        # exp(-1) = 0.368
+ess(TDist(4), TDist(2))            # 0.0: the second density has much heavier tails
+```
+"""
+function ess(design::EvaluationDesign, α::AbstractVector{<:Real})
+    _check_weights(design, α)
+    return _ess(design.mass, design.C, α)
+end
+
+function ess(design::EvaluationDesign, j::Integer)
+    _check_component(design, j)
+    return design.mass[j]^2 / design.C[j, j]
+end
+
+ess(design::EvaluationDesign) = [design.mass[j]^2 / design.C[j, j] for j in 1:_ncomponents(design)]
+
+function emr(p::ContinuousUnivariateDistribution, f::ContinuousUnivariateDistribution;
+             method::EvaluationMethod = Quadrature())
+    return emr(discretize(p, (f,), method), 1)
+end
+
+function ess(p::ContinuousUnivariateDistribution, f::ContinuousUnivariateDistribution;
+             method::EvaluationMethod = Quadrature())
+    return ess(discretize(p, (f,), method), 1)
+end

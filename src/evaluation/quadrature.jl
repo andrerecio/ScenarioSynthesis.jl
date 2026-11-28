@@ -1,0 +1,349 @@
+# Deterministic evaluation design in one dimension: docs/method/methodology.md §8.3.
+
+"""
+    Quadrature(; rtol = 1e-10, order = 12, breakpoints = Float64[])
+
+Deterministic evaluation of univariate densities by adaptive Gauss–Legendre quadrature; a method
+for [`discretize`](@ref).
+
+The real line is cut at quantiles of the reference and of every component, so that each density is
+resolved where its own mass is, and every piece is halved until the integrals that matter — the
+mass of each density, the expected misclassification rate of each component and the integrals
+behind the effective sample size — change by less than `rtol` relative to their totals. The tails
+are then extended outwards until they contribute less than `rtol`. There is no sampling noise.
+
+# Keywords
+
+- `rtol`: relative tolerance, between `1e-13` and `1e-2`.
+- `order`: number of Gauss–Legendre nodes on each piece.
+- `breakpoints`: extra points at which to cut, for densities with jumps or kinks at known places.
+  Jumps elsewhere are still found by the halving, at the cost of more nodes.
+
+The densities need `logpdf`, `quantile`, `minimum` and `maximum`.
+"""
+struct Quadrature <: EvaluationMethod
+    rtol::Float64
+    order::Int
+    breakpoints::Vector{Float64}
+
+    function Quadrature(; rtol::Real = 1.0e-10, order::Integer = 12, breakpoints = Float64[])
+        1.0e-13 <= rtol <= 1.0e-2 ||
+            throw(ArgumentError("rtol must be between 1e-13 and 1e-2; got $rtol"))
+        order >= 2 || throw(ArgumentError("order must be at least 2; got $order"))
+        points = sort!(collect(Float64, breakpoints))
+        all(isfinite, points) || throw(ArgumentError("breakpoints must be finite"))
+        return new(Float64(rtol), Int(order), points)
+    end
+end
+
+# Probability levels, taken in both tails, at which the densities' quantiles cut the line. They
+# go down to a tenth of the tolerance: mass beyond the last cut of a density that is narrow
+# relative to its neighbours falls between the nodes of a wide piece and is lost.
+function _mesh_levels(rtol::Float64)
+    levels = [0.5, 0.15, 0.02]
+    u = 1.0e-3
+    while true
+        push!(levels, u)
+        u <= rtol / 10 && break
+        u /= 100
+    end
+    return levels
+end
+# Limits of the refinement: halvings of one piece, pieces in total, doublings of each tail.
+const _MAX_DEPTH = 40
+const _MAX_PANELS = 200_000
+const _MAX_TAIL_PANELS = 120
+# Nodes of a piece are kept only if it holds more than this share of some density's mass.
+const _DROP_SHARE = 1.0e-18
+
+function _mesh_points!(points::Vector{Float64}, d, levels::Vector{Float64})
+    for u in levels
+        push!(points, quantile(d, u), cquantile(d, u))
+    end
+    push!(points, minimum(d), maximum(d))
+    return points
+end
+
+# The parts of a mixture are resolved one by one: a narrow part with a small weight would
+# otherwise fall between two quantiles of the mixture.
+function _mesh_points!(points::Vector{Float64}, d::Distributions.AbstractMixtureModel,
+                       levels::Vector{Float64})
+    foreach(part -> _mesh_points!(points, part, levels), Distributions.components(d))
+    return points
+end
+
+# A tilted density has jumps at its targets, and follows its baseline in between.
+function _mesh_points!(points::Vector{Float64}, d::PercentileTilt, levels::Vector{Float64})
+    _mesh_points!(points, d.baseline, levels)
+    append!(points, d.values)
+    for u in levels
+        push!(points, quantile(d, u), cquantile(d, u))
+    end
+    return points
+end
+
+function _mesh(reference, components, method::Quadrature)
+    levels = _mesh_levels(method.rtol)
+    points = Float64[]
+    _mesh_points!(points, reference, levels)
+    foreach(d -> _mesh_points!(points, d, levels), components)
+    append!(points, method.breakpoints)
+    filter!(isfinite, points)
+    unique!(sort!(points))
+    length(points) >= 2 || throw(ArgumentError("the densities have no spread to integrate over"))
+    return points
+end
+
+struct _QuadContext{R,C}
+    reference::R
+    components::C
+    gx::Vector{Float64}
+    gw::Vector{Float64}
+    rtol::Float64
+end
+
+# One piece [a, b]: nodes, weights, log densities and the integrals that steer the refinement,
+#   q = (mass of p; mass of each p_j; EMR of each p_j; ∫ p_j² / p; EMR of the equal-weight mixture).
+struct _Panel
+    a::Float64
+    b::Float64
+    x::Vector{Float64}
+    Δ::Vector{Float64}
+    lp::Vector{Float64}
+    lq::Matrix{Float64}
+    q::Vector{Float64}
+    noise::Vector{Float64}   # relative rounding error of each ∫ p_j² / p, computed from logs
+end
+
+function _logdensities(d, x::Vector{Float64})
+    out = similar(x)
+    for i in eachindex(x)
+        l = Float64(logpdf(d, x[i]))
+        (isnan(l) || l == Inf) &&
+            throw(ArgumentError("the log density of $d at $(x[i]) is $l; it must be finite or -Inf"))
+        out[i] = l
+    end
+    return out
+end
+
+function _panel(ctx::_QuadContext, a::Float64, b::Float64)
+    h = (b - a) / 2
+    x = (a + h) .+ h .* ctx.gx
+    Δ = h .* ctx.gw
+    lp = _logdensities(ctx.reference, x)
+    K = length(ctx.components)
+    lq = Matrix{Float64}(undef, length(x), K)
+    for (j, d) in enumerate(ctx.components)
+        lq[:, j] = _logdensities(d, x)
+    end
+    return _Panel(a, b, x, Δ, lp, lq, _tracked(Δ, lp, lq), _noise(lp, lq))
+end
+
+# exp(2 log p_j - log p) carries a relative error of about eps times the size of the logs, which
+# far out in a thin tail exceeds any tolerance. Refinement cannot do better than that for the
+# integral of p_j² / p; the masses are not affected, being zero long before the logs get large.
+function _noise(lp::Vector{Float64}, lq::Matrix{Float64})
+    noise = zeros(size(lq, 2))
+    @inbounds for j in axes(lq, 2), i in axes(lq, 1)
+        l = lq[i, j]
+        isfinite(l) && isfinite(lp[i]) && (noise[j] = max(noise[j], 2 * abs(l) + abs(lp[i])))
+    end
+    return noise .*= 8 * eps()
+end
+
+function _tracked(Δ::Vector{Float64}, lp::Vector{Float64}, lq::Matrix{Float64})
+    K = size(lq, 2)
+    q = zeros(3K + 2)
+    @inbounds for i in eachindex(Δ)
+        p = exp(lp[i])
+        q[1] += Δ[i] * p
+        mix = 0.0
+        for j in 1:K
+            l = lq[i, j]
+            l == -Inf && continue
+            pj = exp(l)
+            mix += pj
+            q[1 + j] += Δ[i] * pj
+            q[1 + K + j] += Δ[i] * _harmonic(p, pj)
+            # In logs: the reference can underflow where p_j² / p is still far from negligible.
+            q[1 + 2K + j] += Δ[i] * exp(2l - lp[i])
+        end
+        q[3K + 2] += Δ[i] * _harmonic(p, mix / K)
+    end
+    return q
+end
+
+mutable struct _Accumulator
+    q::Vector{Float64}       # totals of the tracked integrals
+    C::Matrix{Float64}       # ∫ p_j p_k / p, upper triangle
+    x::Vector{Float64}
+    β::Vector{Float64}
+    rows::Vector{Float64}    # component masses, one node after the other
+    npanels::Int
+    converged::Bool
+end
+
+_Accumulator(K::Int) = _Accumulator(zeros(3K + 2), zeros(K, K), Float64[], Float64[], Float64[], 0, true)
+
+function _store!(acc::_Accumulator, P::_Panel, scale::Vector{Float64})
+    K = size(P.lq, 2)
+    acc.npanels += 1
+    acc.q .+= P.q
+    @inbounds for i in eachindex(P.x), k in 1:K
+        lk = P.lq[i, k]
+        lk == -Inf && continue
+        for j in 1:k
+            lj = P.lq[i, j]
+            lj == -Inf && continue
+            acc.C[j, k] += P.Δ[i] * exp(lj + lk - P.lp[i])
+        end
+    end
+    if any(m -> P.q[m] > _DROP_SHARE * scale[m], 1:(K + 1))
+        @inbounds for i in eachindex(P.x)
+            push!(acc.x, P.x[i])
+            push!(acc.β, P.Δ[i] * exp(P.lp[i]))
+            for j in 1:K
+                push!(acc.rows, P.Δ[i] * exp(P.lq[i, j]))
+            end
+        end
+    end
+    return acc
+end
+
+function _merge!(acc::_Accumulator, sub::_Accumulator)
+    acc.q .+= sub.q
+    acc.C .+= sub.C
+    append!(acc.x, sub.x)
+    append!(acc.β, sub.β)
+    append!(acc.rows, sub.rows)
+    acc.npanels += sub.npanels
+    acc.converged &= sub.converged
+    return acc
+end
+
+# Does one rule on the whole piece agree with the same rule on its two halves?
+function _agree(whole::_Panel, left::_Panel, right::_Panel, scale::Vector{Float64}, rtol::Float64)
+    K = length(whole.noise)
+    @inbounds for m in eachindex(whole.q)
+        coarse = whole.q[m]
+        fine = left.q[m] + right.q[m]
+        (isfinite(fine) && isfinite(coarse)) || continue
+        j = m - (2K + 1)
+        tol = 1 <= j <= K ? max(rtol, whole.noise[j]) : rtol
+        abs(coarse - fine) <= tol * max(scale[m], abs(fine)) || return false
+    end
+    return true
+end
+
+function _refine!(acc::_Accumulator, ctx::_QuadContext, whole::_Panel, scale::Vector{Float64},
+                  depth::Int)
+    mid = whole.a + (whole.b - whole.a) / 2
+    if !(whole.a < mid < whole.b)
+        return _store!(acc, whole, scale)
+    end
+    left = _panel(ctx, whole.a, mid)
+    right = _panel(ctx, mid, whole.b)
+    if _agree(whole, left, right, scale, ctx.rtol)
+        _store!(acc, whole, scale)
+    elseif depth >= _MAX_DEPTH || acc.npanels >= _MAX_PANELS
+        acc.converged = false
+        _store!(acc, left, scale)
+        _store!(acc, right, scale)
+    else
+        _refine!(acc, ctx, left, scale, depth + 1)
+        _refine!(acc, ctx, right, scale, depth + 1)
+    end
+    return acc
+end
+
+# Masses and cross moments of a tail piece, against the totals so far.
+function _negligible(sub::_Accumulator, acc::_Accumulator, rtol::Float64)
+    K = size(acc.C, 1)
+    all(m -> sub.q[m] <= rtol * acc.q[m], 1:(K + 1)) || return false
+    @inbounds for k in 1:K, j in 1:k
+        sub.C[j, k] <= rtol * acc.C[j, k] || return false
+    end
+    return true
+end
+
+function _nonincreasing(sub::_Accumulator, previous::_Accumulator)
+    K = size(sub.C, 1)
+    all(m -> sub.q[m] <= previous.q[m], 1:(K + 1)) || return false
+    @inbounds for k in 1:K, j in 1:k
+        sub.C[j, k] <= previous.C[j, k] || return false
+    end
+    return true
+end
+
+# Extend one tail by pieces of doubling width until two in a row are negligible and shrinking.
+#
+# Doubling makes the pieces of a power-law tail y^(-a) a geometric sequence with ratio 2^(1-a).
+# For the cross moments ∫ p_j p_k / p the ratio can be close to one, or above it when the integral
+# diverges. If the pieces are still not negligible at the limit, the rest of the sequence is
+# summed as a geometric series when its ratio is below one and set to infinity otherwise (a ratio
+# of one to rounding error is the logarithmic divergence at the boundary).
+function _extend!(acc::_Accumulator, ctx::_QuadContext, edge::Float64, width::Float64, dir::Int)
+    K = size(acc.C, 1)
+    last = before = nothing
+    lastnegligible = false
+    for _ in 1:_MAX_TAIL_PANELS
+        a, b = dir > 0 ? (edge, edge + width) : (edge - width, edge)
+        (isfinite(a) && isfinite(b)) || break
+        sub = _Accumulator(K)
+        _refine!(sub, ctx, _panel(ctx, a, b), copy(acc.q), 0)
+        negligible = _negligible(sub, acc, ctx.rtol)
+        settled = negligible && lastnegligible && _nonincreasing(sub, last)
+        _merge!(acc, sub)
+        settled && return acc
+        before, last, lastnegligible = last, sub, negligible
+        edge = dir > 0 ? b : a
+        width *= 2
+    end
+    (last === nothing || before === nothing) && return acc
+    any(m -> last.q[m] > ctx.rtol * acc.q[m], 1:(K + 1)) && (acc.converged = false)
+    @inbounds for k in 1:K, j in 1:k
+        tail = last.C[j, k]
+        tail > ctx.rtol * acc.C[j, k] || continue
+        ratio = tail / before.C[j, k]
+        acc.C[j, k] += ratio < 1 - sqrt(eps()) ? tail * ratio / (1 - ratio) : Inf
+    end
+    return acc
+end
+
+discretize(reference, components) = discretize(reference, components, Quadrature())
+
+function discretize(reference::ContinuousUnivariateDistribution,
+                    components::Union{AbstractVector,Tuple}, method::Quadrature)
+    K = length(components)
+    K >= 1 || throw(ArgumentError("at least one component is needed"))
+    all(d -> d isa ContinuousUnivariateDistribution, components) ||
+        throw(ArgumentError("quadrature needs continuous univariate distributions as components"))
+
+    gx, gw = gauss(method.order)
+    ctx = _QuadContext(reference, components, gx, gw, method.rtol)
+    points = _mesh(reference, components, method)
+
+    # First pass for the totals that the tolerance is relative to, then the refinement.
+    panels = [_panel(ctx, points[i], points[i + 1]) for i in 1:(length(points) - 1)]
+    scale = zeros(3K + 2)
+    foreach(P -> scale .+= P.q, panels)
+    acc = _Accumulator(K)
+    foreach(P -> _refine!(acc, ctx, P, scale, 0), panels)
+
+    width = (points[end] - points[1]) / 8
+    _extend!(acc, ctx, points[1], width, -1)
+    _extend!(acc, ctx, points[end], width, +1)
+
+    acc.converged ||
+        @warn "Quadrature did not reach its tolerance; the design is returned with `converged = false`." rtol = method.rtol
+
+    n = length(acc.x)
+    order = sortperm(acc.x)
+    M = permutedims(reshape(acc.rows, K, n))[order, :]
+    C = acc.C
+    for k in 1:K, j in 1:(k - 1)
+        C[k, j] = C[j, k]
+    end
+    return EvaluationDesign(acc.x[order], acc.β[order], M, acc.q[2:(K + 1)], acc.q[1], C,
+                            acc.converged)
+end

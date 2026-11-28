@@ -1,0 +1,1057 @@
+# Scenario Synthesis — methodology
+
+Technical specification of the method implemented by `ScenarioSynthesis.jl`. It is the authoritative
+reference for the implementation: code follows the formulas here, and where the paper and the MATLAB
+replication files disagree, [§11](#11-the-paper-and-the-matlab-code-discrepancies-and-quirks) records
+the difference and the position taken.
+
+Statements that are **not** in the paper — derivations or checks made while writing this document —
+are marked *(own derivation)*, *(own note)* or *(own check)*.
+
+## Contents
+
+1. [Sources and notation](#1-sources-and-notation)
+2. [Setting](#2-setting)
+3. [Predictive concordance: the expected misclassification rate](#3-predictive-concordance-the-expected-misclassification-rate)
+4. [Synthesis weights](#4-synthesis-weights)
+5. [Distributions: skew-t and quantile matching](#5-distributions-skew-t-and-quantile-matching)
+6. [Scenario densities](#6-scenario-densities)
+7. [Backstop scenario](#7-backstop-scenario)
+8. [Monte Carlo implementation](#8-monte-carlo-implementation)
+9. [Multivariate outcomes](#9-multivariate-outcomes)
+10. [Case study: inputs and replication targets](#10-case-study-inputs-and-replication-targets)
+11. [The paper and the MATLAB code: discrepancies and quirks](#11-the-paper-and-the-matlab-code-discrepancies-and-quirks)
+12. [References](#12-references)
+
+---
+
+## 1. Sources and notation
+
+| Tag | Source | Where |
+|---|---|---|
+| **[P]** | Adrian, Giannone, Luciani, West (2025), *Scenario Synthesis and Macroeconomic Risk*. arXiv:2505.05193; also Finance and Economics Discussion Series 2025-036, Federal Reserve Board, doi:10.17016/FEDS.2025.036 | LaTeX source: `docs/reference/paper/arXiv-2505.05193v1/ScenarioSynthesis2025.tex`; FEDS PDF: `docs/reference/code/AGLW_ReplicationFiles/` |
+| **[M]** | The authors' MATLAB replication files for [P] (`AGLW_CreateDistributions.m`, `AGLW_main.m`, `auxfiles/`) | `docs/reference/code/AGLW_ReplicationFiles/` |
+
+| **[T]** | The Federal Reserve documents the inputs come from: Greenbook Part 1 of 5 Dec 2007, Tealbook A of 7 Dec 2018, Tealbook A of 26 Nov 2019 | `docs/reference/tealbook/` (`FOMC20071211gbpt120071205.pdf`, `FOMC20181219tealbooka20181207.pdf`, `FOMC20191211tealbooka20191126.pdf`, from `federalreserve.gov/monetarypolicy/files/`) |
+
+| **[H]** | Herbst, Konzem, Scofield (2026), *Alternative Scenarios at the Federal Reserve from 1968 to 2020: Data, Interpretation, and Evaluation*, FEDS 2026-033, doi:10.17016/FEDS.2026.033 — background on the scenarios themselves, **not** a source for the method | `docs/reference/paper/feds2026033/2026033pap.pdf` |
+
+The arXiv and FEDS versions are the same paper. `docs/reference/` is local only and is not part of the
+repository. The folder `docs/reference/paper/arXiv-2606.16708v1` holds a *different*, later paper by the
+same authors; it is **not** a source for this package.
+
+Equation numbers of [P] are cited as "[P, eqn. (k)]": (1) scenario mixture, (2) entropic tilting,
+(3) EMR, (4) EMR of the mixture, (5) objective function.
+
+Notation:
+
+| Symbol | Meaning |
+|---|---|
+| $y$ | outcome, scalar or vector (in the case study: one-year-ahead real GDP growth) |
+| $p(y)$ | **reference** predictive density, from a statistical model (e.g. Growth-at-Risk) |
+| $p_0(y)$ | **baseline** density from the policy analysis |
+| $p_j(y)$ | density of **alternative scenario** $\mathcal S_j$; $\mathcal S_0$ denotes the baseline |
+| $\alpha=(\alpha_0,\dots,\alpha_J)'$ | mixture probabilities (synthesis weights) |
+| $f(y\mid\alpha)$ | scenario mixture (the *synthesis*) |
+| $\pi_{pf}(\alpha)$ | expected misclassification rate (EMR) between $p$ and $f(\cdot\mid\alpha)$ |
+| $\hat\alpha$, $\alpha^*$ | maximum-likelihood weights; posterior-mode weights |
+| $s(y)$, $m_j$, $\tau_j$ | scenario scores, target scores, tilting vector |
+| $n$ | Monte Carlo sample size |
+| $w_j^i$, $u_j^i$ | normalised importance weight / tilting weight of scenario $j$ at draw $y^i$ |
+
+**Index convention** ([P, §2.2]): baseline $j=0$; alternative scenarios from the policy setting
+$j=1,\dots,J-1$; synthetic backstop $j=J$. The mixture has $J+1$ components. Where a formula depends on
+the number of components and the analysis may be run without a backstop, this document writes $K$ for
+that number.
+
+---
+
+## 2. Setting
+
+Four ingredients ([P, §2.1]):
+
+- a **baseline** predictive density $p_0(y)$, produced by a policy-based analysis;
+- a set of **alternative scenarios** $\mathcal S_j$, each generating a predictive density $p_j(y)$ —
+  hypothetical "what-if" perturbations to be assessed relative to the baseline;
+- the baseline is a given forecast, not a hypothetical scenario, but is indexed as $\mathcal S_0$;
+- a **reference** predictive density $p(y)$ from a statistical model.
+
+The goal is to quantify how close each scenario, and the scenario set as a whole, is to the reference,
+and to rank scenarios on that basis.
+
+**Scenario mixture.** The scenario densities are treated as information to be pooled. Under Bayesian
+predictive synthesis (BPS), in its mixture form, a valid predictive analysis is the linear pool
+
+$$
+f(y\mid\alpha)=\sum_{j=0}^{J}\alpha_j\,p_j(y),\qquad \alpha_j\ge 0,\quad \sum_{j=0}^{J}\alpha_j=1. \tag{2.1}
+$$
+
+([P, eqn. (1)].) The weight $\alpha_j$ quantifies how concordant $\mathcal S_j$ is with the reference
+*relative to the other scenarios in the set*; it is not an absolute probability that the scenario
+occurs.
+
+**Scenario-set incompleteness.** It may be that the baseline and all alternatives are discordant with
+the reference — the analogue of model-set incompleteness in Bayesian econometrics. BPS handles it by
+extending the set with one more density, a **backstop** ([§7](#7-backstop-scenario)).
+
+**Partially specified scenarios.** Scenario densities are typically not fully given: a scenario
+supplies a point forecast, possibly a few percentiles. Since scenarios are perturbations of the
+baseline, $p_j$ is taken as the density closest to $p_0$ that is consistent with the partial
+information ([§6](#6-scenario-densities)).
+
+*(Own note.)* A useful special case for testing: if the reference is itself a mixture of the
+components, $p=\sum_ja_jp_j$, then $\alpha=a$ gives $\pi_{pf}=0.5$, the global maximum, so the
+maximum-likelihood weights must return $a$.
+
+---
+
+## 3. Predictive concordance: the expected misclassification rate
+
+### 3.1 Definition
+
+Take two densities $p$ and $f$ with common support. Draw $y$ from one of them with probability one
+half each, without disclosing which. Let $H_p$: $y\sim p$ and $H_f$: $y\sim f$. The posterior
+probabilities are $\Pr(H_p\mid y)=p(y)/\{p(y)+f(y)\}$ and $\Pr(H_f\mid y)=1-\Pr(H_p\mid y)$. If the draw
+actually comes from $p$, the expected posterior probability wrongly placed on $H_f$ is
+
+$$
+\pi_{pf}\equiv E\!\left[\Pr(H_f\mid y)\mid H_p\right]=\int\frac{f(y)\,p(y)}{f(y)+p(y)}\,dy. \tag{3.1}
+$$
+
+([P, eqn. (3)].) This is the **expected misclassification rate** (EMR): the error rate, $1-$ accuracy,
+of the optimal Bayes classifier telling $f$ from $p$. The higher it is, the harder the two are to tell
+apart, i.e. the more concordant they are. Choosing $f$ to maximise $\pi_{pf}$ under constraints is the
+optimal decision under the utility $\Pr(H_f\mid y)$ when $y\sim p$.
+
+### 3.2 Properties
+
+- **Symmetry.** $\pi_{pf}=\pi_{fp}$: the integrand is symmetric in $p$ and $f$. No direction has to be
+  chosen, unlike with Kullback–Leibler divergence.
+- **Ratio form.** With $r(y)=f(y)/p(y)$,
+
+  $$\pi_{pf}=E_p\!\left[\frac{r(y)}{1+r(y)}\right],\qquad E_p[r(y)]=1. \tag{3.2}$$
+
+- **Range.** $\pi_{pf}\in(0,\,0.5]$, with $\pi_{pf}=0.5$ if and only if $f\equiv p$. Proof: $r/(1+r)$ is
+  concave on $r>0$, so by Jensen $\pi_{pf}\le E_p[r]/(1+E_p[r])=1/2$, with equality iff $r\equiv 1$.
+- **Always defined.** The integrand is bounded, so EMR exists whatever the tails; KL divergences can
+  be infinite (e.g. Gaussian $f$ against a log-$t$ reference).
+- **It is an $f$-divergence in disguise** *(own derivation)*. Since
+  $\tfrac14(p+f)-\tfrac{pf}{p+f}=\tfrac{(p-f)^2}{4(p+f)}$,
+
+  $$0.5-\pi_{pf}=\frac14\int\frac{\{p(y)-f(y)\}^2}{p(y)+f(y)}\,dy, \tag{3.3}$$
+
+  one quarter of the triangular discrimination (Vincze–Le Cam distance) between $p$ and $f$. The
+  standard bounds for that distance in terms of total variation $\mathrm{TV}=\tfrac12\int|p-f|$ give
+
+  $$\tfrac12\,\mathrm{TV}^2\ \le\ 0.5-\pi_{pf}\ \le\ \tfrac12\,\mathrm{TV}. \tag{3.4}$$
+
+  So $0.5-\pi_{pf}$ is a proper statistical distance: zero only for identical densities, and $0.5$ for
+  densities with disjoint supports.
+
+### 3.3 Relation to Kullback–Leibler divergence
+
+With $k(y)=\log\{p(y)/f(y)\}$, $\pi_{pf}=E_p\big[1/(1+e^{k(y)})\big]$ and $E_p[k(y)]=\mathrm{KL}(p\Vert f)$,
+the divergence of $f$ from $p$. When the KL divergences are finite ([P, §4.2, App. A]):
+
+- delta approximation: $\pi_{pf}\approx 1/\{1+\exp(\kappa_{pf})\}$, where
+  $\kappa_{pf}=\min\{\mathrm{KL}(p\Vert f),\mathrm{KL}(f\Vert p)\}$ is the symmetrisation that EMR induces;
+- in many practical cases this is also a lower bound, $\pi_{pf}\ge 1/\{1+\exp(\kappa_{pf})\}$. It is
+  proved when the distribution of $k(y)$ under $p$ is continuous, symmetric and unimodal with positive
+  mean (via normal scale mixtures), and conjectured when that distribution is unimodal with
+  $\Pr[k>0]>0.5$ and left tail no heavier than the right. It does not extend to cases where the mean
+  of $k$ does not exist or its distribution is irregular. Where the bound holds,
+  $\kappa_{pf}\le\log\{(1-\pi_{pf})/\pi_{pf}\}$;
+- first-order expansion at $k=0$: $1/(1+e^{k})\approx(2-k)/4$, an exact lower bound for $k\ge 0$ and an
+  exact upper bound for $k\le 0$, with absolute error below 0.68% for $|k|\le 0.5$; hence
+  $\pi_{pf}\approx(2-\kappa_{pf})/4$ under close concordance.
+
+So maximising EMR is approximately minimising a symmetrised KL divergence, but EMR averages the
+*bounded* function $1/\{1+p/f\}$ whereas KL averages the *unbounded* $\log(p/f)$ and depends heavily
+on the tails. KL-optimal mixtures are typically sparser, favouring one or a few scenarios more
+aggressively; EMR is more conservative in discounting scenarios that are less, but not extremely less,
+concordant.
+
+### 3.4 Effective sample size
+
+The second concordance measure reported is the importance-sampling **effective sample size**, with
+the reference as proposal. In population terms *(own derivation; [P] gives the sample form (8.2))*:
+
+$$
+\mathrm{ESS}=\frac{\big(E_p[r]\big)^2}{E_p[r^2]}=\frac{1}{1+\chi^2(f\Vert p)}\in[0,1], \tag{3.5}
+$$
+
+reported as a percentage. For the synthesis, $100-\mathrm{ESS}\%$ is "an absolute measure of scenario
+set incompleteness relative to the reference" ([P, §6.4]). EMR is the optimisation objective; ESS is
+easier to read.
+
+**Worked example** ([P, App. A.3]): $p=N(0,1)$, $f=N(a,1)$, $a\ge 0$. Then
+$\mathrm{KL}(p\Vert f)=\mathrm{KL}(f\Vert p)=\kappa_{pf}=a^2/2$ and, from (3.5),
+$\mathrm{ESS}=e^{-a^2}$ *(own derivation)*, i.e. 36.8% at $a=1$. [P] reports, from a simulation with
+$n=10^6$, that for $a\le 1$ ESS is at least about 40% and $\pi_{pf}\ge 0.40$, roughly linear in ESS up
+to 0.5; and, as a rule of thumb, $\pi_{pf}\ge 0.4$ unless $f$ and $p$ are substantially discordant. At
+$a=1$, by quadrature *(own check)*: $\pi_{pf}=0.398$, between the KL lower bound
+$1/(1+e^{1/2})=0.378$ and $0.5$; and $0.5-\pi_{pf}=0.102\in[0.073,\,0.192]$ as (3.4) requires with
+$\mathrm{TV}=2\Phi(a/2)-1$. This example is a unit test with closed-form answers.
+
+### 3.5 Per-scenario concordance
+
+For each component alone, $\pi_j^*\equiv\pi_{pf}$ computed with $f=p_j$ (i.e. $\alpha=e_j$), and likewise
+its ESS. These are the "$\pi_j^*$" and "IS$_j$%" columns of the result tables. A scenario can be more
+concordant with the reference than the baseline is.
+
+---
+
+## 4. Synthesis weights
+
+### 4.1 Objective
+
+Applying [§3](#3-predictive-concordance-the-expected-misclassification-rate) to the mixture (2.1)
+([P, eqn. (4)]):
+
+$$
+\pi_{pf}(\alpha)=\int\frac{f(y\mid\alpha)\,p(y)}{f(y\mid\alpha)+p(y)}\,dy. \tag{4.1}
+$$
+
+The weights maximise ([P, eqn. (5)])
+
+$$
+\lambda(\alpha)=\log\pi_{pf}(\alpha)+\epsilon\sum_{j=0}^{J}\log\alpha_j
+\qquad\text{subject to}\quad \alpha_j>0,\quad \sum_{j=0}^{J}\alpha_j=1, \tag{4.2}
+$$
+
+optionally with the **modal-baseline** constraint
+
+$$
+\alpha_0\ge\alpha_j\qquad(j=1,\dots,J). \tag{4.3}
+$$
+
+- $\epsilon=0$: **maximum-likelihood** weights $\hat\alpha$, with $\hat\pi_{pf}=\pi_{pf}(\hat\alpha)$.
+- $\epsilon>0$: **posterior mode** $\alpha^*$.
+- (4.3) is "consistent with the view that the baseline is the modal scenario". ([H] documents that
+  Federal Reserve staff have consistently described the baseline as the modal, most likely
+  projection, and the scenarios as shorter, single-model illustrations of risks around it.) It
+  multiplies the prior by an indicator and does not affect convexity. It is imposed in all results of [P] (it applies to
+  the backstop too); running with and without is of interest.
+
+A low maximised EMR says that neither the scenarios nor their mixture are concordant with the
+reference. The weight on the backstop is additional information on incompleteness.
+
+### 4.2 Bayesian foundation
+
+**EMR is a likelihood.** Let $y\sim p$ and let $z\mid y,\alpha\sim\text{Bernoulli}\big(f(y\mid\alpha)/\{p(y)+f(y\mid\alpha)\}\big)$.
+Then $p(z=1,y\mid\alpha)=f(y\mid\alpha)p(y)/\{p(y)+f(y\mid\alpha)\}$, and observing $z=1$ but not $y$
+gives $p(z=1\mid\alpha)=\pi_{pf}(\alpha)$. So $\pi_{pf}(\alpha)$ is the likelihood of $\alpha$ from the
+hypothetical observation "a draw from the reference was classified as coming from the synthesis under
+a 50:50 prior", and the EMR maximiser $\hat\alpha$ is the MLE.
+
+**The MLE is sparse and unstable.** Maximising over the simplex typically puts some $\hat\alpha_j$ at
+zero, as with $\ell_1$ shrinkage. That sparsity is not a genuine feature: with two very similar
+scenario densities one gets zero and the other does not, and a very small change in any density flips
+the pattern, while the mixture $f(y\mid\hat\alpha)$ is almost unchanged. A uniform prior on $\alpha$
+favours overly sparse solutions when the likelihood has modes on the boundary.
+
+**Prior.** $\alpha\sim\mathrm{Dir}(a)$ has density $\propto\prod_j\alpha_j^{a_j-1}$; with $a=\sum_ja_j$,
+means $a_j/a$ and joint mode $\max\{0,(a_j-1)/(a-J-1)\}$. Taking $a_j=1+\epsilon$ for a very small
+$\epsilon>0$ is "minimally informative" subject to a positive prior mode on each scenario; prior mode
+and mean are both $1/(J+1)$. The log posterior is then (4.2) up to a constant. The prior is zero on the
+boundary, so the posterior is unimodal with all $\alpha_j^*>0$, and similar scenarios receive similar
+weights. (Scenario-specific $a_j=1+\epsilon_j$ would favour scenarios differentially; not used.)
+
+### 4.3 Choice of $\epsilon$
+
+[P, App. B] calibrates $\epsilon$ by analogy with multinomial sampling. One draw from the baseline would
+update the Dirichlet parameter by $+1$ in one element. For a fractional observation of size $x$ the
+posterior is $\mathrm{Dir}(\mathbf 1(1+\epsilon)+x\,e_0)$, with mode $(\epsilon+x)/\{K\epsilon+x\}$ on the
+baseline and $\epsilon/\{K\epsilon+x\}$ on each other component ($K=J+1$). Requiring the latter to stay
+above a fraction $\phi$ of the prior mode $1/K$ gives $\epsilon\ge c\,x/K$ with $c=\phi/(1-\phi)$, a
+lower bound on the reduction from prior to posterior odds. The choices $x=0.01$, $c=0.5$ give the
+default
+
+$$
+\epsilon=\frac{0.005}{K},\qquad K=J+1=\text{number of mixture components}. \tag{4.4}
+$$
+
+The scaling in $1/K$ matters; the constant can move somewhat with little effect.
+
+### 4.4 Derivatives and uniqueness
+
+Let $\mathbf p(y)=(p_0(y),\dots,p_J(y))'$, so $f(y\mid\alpha)=\alpha'\mathbf p(y)$. Then ([P, App. C])
+
+$$
+\nabla\pi_{pf}(\alpha)=\int\mathbf p(y)\,\frac{p(y)^2}{\{p(y)+f(y\mid\alpha)\}^2}\,dy,\qquad
+\nabla^2\pi_{pf}(\alpha)=-2\int\mathbf p(y)\mathbf p(y)'\,\frac{p(y)^2}{\{p(y)+f(y\mid\alpha)\}^3}\,dy. \tag{4.5}
+$$
+
+In ratio form, with $\mathbf r(y)=\mathbf p(y)/p(y)$ and $r(y)=\alpha'\mathbf r(y)$:
+
+$$
+\pi_{pf}=E_p\!\left[\frac{r}{1+r}\right],\qquad
+\nabla\pi_{pf}=E_p\!\left[\frac{\mathbf r}{(1+r)^2}\right],\qquad
+\nabla^2\pi_{pf}=-2\,E_p\!\left[\frac{\mathbf r\mathbf r'}{(1+r)^3}\right]. \tag{4.6}
+$$
+
+The Hessian is $-2$ times a positively weighted average of rank-one matrices; it is full rank and
+negative definite (for continuous $y$, or discrete $y$ with at least $J+2$ support points), provided
+the $p_j$ are linearly independent. So maximising $\pi_{pf}$ over the simplex is a convex problem with
+a unique solution; the prior penalty and the constraint (4.3) preserve this. **The optimum is unique**
+for every $\epsilon\ge 0$ (for $\epsilon=0$ uniqueness needs linear independence of the components —
+see [§6.4](#64-redundant-scenarios)).
+
+*(Own derivation.)* The derivatives of the objective (4.2), needed by a Newton or interior-point
+solver, are
+
+$$
+\nabla\lambda=\frac{\nabla\pi_{pf}}{\pi_{pf}}+\epsilon\,\alpha^{-1},\qquad
+\nabla^2\lambda=\frac{\nabla^2\pi_{pf}}{\pi_{pf}}-\frac{\nabla\pi_{pf}\nabla\pi_{pf}'}{\pi_{pf}^2}-\epsilon\,\mathrm{diag}(\alpha^{-2}), \tag{4.7}
+$$
+
+with $\alpha^{-1}$ and $\alpha^{-2}$ elementwise. [P] and [M] use MATLAB's `fmincon` (default
+interior-point algorithm), with numerical derivatives.
+
+### 4.5 A lower bound on the weights
+
+*(Own derivation.)* Let $g_j=\partial\log\pi_{pf}/\partial\alpha_j>0$ and let $\lambda_0$, $\mu_j\ge 0$ be
+the multipliers of $\sum\alpha_j=1$ and of $\alpha_j-\alpha_0\le 0$. Stationarity of (4.2)–(4.3) reads
+$g_j+\epsilon/\alpha_j=\lambda_0+\mu_j$ for $j\ge 1$ and $g_0+\epsilon/\alpha_0=\lambda_0-\sum_j\mu_j$.
+Multiplying by $\alpha_j$, summing, and using complementary slackness $\mu_j(\alpha_0-\alpha_j)=0$:
+
+$$
+\lambda_0=\sum_j\alpha_j g_j+K\epsilon,\qquad
+\sum_j\alpha_j g_j=\frac{E_p[r/(1+r)^2]}{E_p[r/(1+r)]}\in(0,1].
+$$
+
+A component whose modal constraint is slack has $\alpha_j=\epsilon/(\lambda_0-g_j)\ge\epsilon/\lambda_0$;
+one whose constraint binds equals $\alpha_0\ge 1/K$. Therefore
+
+$$
+\min_j\alpha_j^*\ \ge\ \frac{\epsilon}{1+K\epsilon}. \tag{4.8}
+$$
+
+Under close concordance $\sum_j\alpha_jg_j\approx 1/2$ and the floor is about $2\epsilon$. Both
+identities are free tests of an optimiser, and (4.8) is a consistency check on reported weights.
+
+Two further remarks *(own notes, from the implementation)*. A weight well above the floor need not be
+"supported": $\alpha_j=\epsilon/(\lambda_0-g_j)$ is of order $\epsilon$ only when $g_j$ is clearly
+below $\lambda_0$. When $g_j=\lambda_0$ at $\epsilon=0$ — a component that adds nothing because the
+reference is exactly a mixture of the others — the weight shrinks like $\sqrt\epsilon$ instead. And at
+$\epsilon=0$ the one-sided condition $g_j\le\lambda_0$ for a component at zero can fail numerically
+without the solution being wrong: where the reference has almost no mass, $\pi_{pf}$ bends so sharply
+at $\alpha_j=0$ that the optimal weight is positive but immeasurably small.
+
+---
+
+## 5. Distributions: skew-t and quantile matching
+
+In the case study the reference and the baseline are skew-$t$ densities fitted to a few published
+percentiles.
+
+### 5.1 The skew-t distribution
+
+The Azzalini–Capitanio (2003) skew-$t$, $Y\sim\mathrm{ST}(\xi,\omega,\alpha,\nu)$ with location $\xi$,
+scale $\omega>0$, shape (skewness) $\alpha$ and degrees of freedom $\nu>0$, has density
+
+$$
+f_{ST}(y)=\frac{2}{\omega}\;t_\nu(z)\;T_{\nu+1}\!\left(\alpha z\sqrt{\frac{\nu+1}{\nu+z^2}}\right),\qquad z=\frac{y-\xi}{\omega}, \tag{5.1}
+$$
+
+where $t_\nu$ and $T_\nu$ are the standard Student-$t$ density and c.d.f. $\alpha=0$ gives the
+Student-$t$; $\nu\to\infty$ gives the skew-normal $2\,\phi(z)\Phi(\alpha z)/\omega$. [P] reports the
+parameters as (lc, sc, sk, df). (The symbol $\alpha$ for the shape is used only in this section; it is
+unrelated to the mixture weights.)
+
+**Stochastic representation.** With $\delta=\alpha/\sqrt{1+\alpha^2}$, $U_0,U_1\sim N(0,1)$ and
+$V\sim\chi^2_\nu/\nu$, all independent,
+
+$$
+Z=\delta\,|U_0|+\sqrt{1-\delta^2}\,U_1,\qquad Y=\xi+\omega\,\frac{Z}{\sqrt V}. \tag{5.2}
+$$
+
+This gives exact, fast sampling. [M] samples instead by inverting the c.d.f. at uniform draws.
+
+**Distribution function.** Let $(X_0,X_1)$ be bivariate Student-$t$ with $\nu$ degrees of freedom, zero
+location and correlation $-\delta$. Then
+
+$$
+F_{ST}(y)=2\,\Pr(X_0\le 0,\ X_1\le z). \tag{5.3}
+$$
+
+This is how [M] evaluates the c.d.f. (`pmskt` → `mvtcdf`). A one-dimensional form that avoids the
+bivariate c.d.f. *(not in [P] or [M]; verified numerically against integration of (5.1) for
+$\nu\in\{3,5.5,14.3,30\}$ and shapes of both signs, agreement to $10^{-8}$)* is, for $z\le 0$,
+
+$$
+F_{ST}(y)=\frac1\pi\int_{\arctan\alpha}^{\pi/2}\left(1+\frac{z^2}{\nu\cos^2\theta}\right)^{-\nu/2}d\theta,\qquad
+F_{ST}(y;\alpha)=1-F_{ST}(-y;-\alpha)\ \text{ for } z>0\ \ (\xi=0). \tag{5.4}
+$$
+
+The integrand is positive and bounded on a finite interval, so both tails are computed without
+cancellation, for any real $\nu>0$; as $\nu\to\infty$ it becomes the Owen-$T$ form of the skew-normal
+c.d.f. At the location, $F_{ST}(\xi)=\tfrac12-\arctan(\alpha)/\pi$ exactly.
+
+**Quantile function.** No closed form. [M] starts from a Cornish–Fisher expansion using the first four
+cumulants (computed with $\max(\nu,5)$ so that they exist) and iterates Newton,
+$x\leftarrow x-\{F_{ST}(x)-u\}/f_{ST}(x)$, until the relative step is below $10^{-6}$. Iterates are
+clamped to the quantiles of the two limiting cases $\alpha\to\pm\infty$ (half-$t$):
+$T_\nu^{-1}(u/2)\le x\le T_\nu^{-1}\big((1+u)/2\big)$ in standardised units.
+
+**Cumulants** (standardised $\xi=0$, $\omega=1$; need $\nu$ larger than the order). With
+$b_\nu=\sqrt{\nu/\pi}\;\Gamma\!\big(\tfrac{\nu-1}{2}\big)/\Gamma\!\big(\tfrac{\nu}{2}\big)$ and $\mu_z=\delta\,b_\nu$:
+
+$$
+\begin{aligned}
+\kappa_1&=\mu_z,\qquad \kappa_2=\frac{\nu}{\nu-2}-\mu_z^2,\qquad
+\kappa_3=\mu_z\left[\frac{\nu(3-\delta^2)}{\nu-3}-\frac{3\nu}{\nu-2}+2\mu_z^2\right],\\
+\kappa_4&=\frac{3\nu^2}{(\nu-2)(\nu-4)}-\frac{4\mu_z^2\,\nu(3-\delta^2)}{\nu-3}+\frac{6\mu_z^2\,\nu}{\nu-2}-3\mu_z^4-3\kappa_2^2 .
+\end{aligned} \tag{5.5}
+$$
+
+For general $(\xi,\omega)$: $\kappa_1\mapsto\xi+\omega\kappa_1$ and $\kappa_r\mapsto\omega^r\kappa_r$ for
+$r\ge 2$. Reference values quoted in the [M] docstrings, usable as tests:
+`(ξ,ω,α,ν)=(10,2,−8,5.2)` → `(8.1310, 3.0070, −12.2242, 144.2662)`;
+`(0,1,0,5)` → `(0, 1.6667, 0, 16.6667)`; `(0,1,3,5)` → `(0.9003, 0.8561, 1.6846, 11.9140)`;
+`(0,1,9,5)` → `(0.9432, 0.7770, 1.7070, 11.8093)`.
+
+### 5.2 Quantile-matching fit
+
+Given probability levels $\tau_1<\dots<\tau_m$ and target quantiles $q_1,\dots,q_m$, the parameters
+$\theta=(\xi,\omega,\alpha,\nu)$ minimise the squared distance between target and fitted quantiles
+(following Adrian, Boyarchenko and Giannone, 2019):
+
+$$
+\hat\theta=\arg\min_{\theta\in\Theta}\ \sum_{k=1}^{m}\big\{q_k-Q_{ST}(\tau_k;\theta)\big\}^2. \tag{5.6}
+$$
+
+Settings in [M] (`AGLW_CreateDistributions.m`, bounded nonlinear least squares):
+
+| | $\xi$ | $\omega$ | $\alpha$ | $\nu$ |
+|---|---|---|---|---|
+| Bounds $\Theta$ | $[-20,20]$ | $[0.01,50]$ | $[-30,30]$ | $[1,50]$ |
+| Start | median $q_{(\tau=0.5)}$ | $(q_{hi}-q_{lo})/\{\Phi^{-1}(\tau_{hi})-\Phi^{-1}(\tau_{lo})\}$ | $0$ | $30$ |
+
+where $(lo,hi)$ are the percentiles on either side of the median (P25/P75 or P15/P85).
+
+| Density | Input | Free parameters |
+|---|---|---|
+| Reference | five percentiles (P10, P25, P50, P75, P90 or P5, P15, P50, P85, P95) | all four |
+| Baseline | P15, P50, P85: the Tealbook point forecast taken as the median, and the bounds of the 70% interval | $\xi,\omega,\alpha$; $\nu=50$ fixed |
+
+$\nu=50$ "allows some modest tail-weight beyond normal but effectively represents a close to normal
+distribution". With $\nu$ fixed the baseline fit has three parameters and three targets: it is exactly
+identified. For a symmetric interval the solution is closed-form *(own derivation, checked
+numerically)*: $\xi=P50$, $\alpha=0$ and
+
+$$
+\hat\omega=\frac{P85-P15}{2\,T_{50}^{-1}(0.85)},\qquad T_{50}^{-1}(0.85)=1.0473, \tag{5.7}
+$$
+
+which gives $\omega=1.146$ for Dec 2007 (published 1.1). The Dec 2018 interval is asymmetric and the
+fit is a right-skewed density (published $(1.2, 1.9, 2.1, 50)$).
+
+**Weak identification** *(own note)*. With five percentiles and four parameters the reference fit is
+nearly exact but flat in $\nu$; the Tealbook reference ends at the upper bound $\nu=50$ "as a result of
+the optimization process" ([P, §6.2]). Fitted parameters should not be expected to reproduce to
+several decimals across optimisers; replication is judged on the fitted quantiles and on downstream
+results.
+
+---
+
+## 6. Scenario densities
+
+### 6.1 Fully specified density
+
+If $p_j$ is completely specified and can be evaluated, it is used directly ([P, App. D, step 3(a)]).
+As a scenario is specified by more and more percentiles, the analysis approaches this case, which is
+also the setting where scenarios are forecast distributions from alternative models.
+
+### 6.2 Partial information: entropic tilting
+
+**Setup** ([P, §3]). The scenario provides only $m_j=E[s(y)\mid\mathcal S_j]$ for a $q$-vector of
+**scenario scores** $s(y)$; $m_j$ is the **target score**. (Scores could be scenario-specific; [P] uses
+the same $s$ and $q$ for all scenarios.) A point forecast taken as a mean constrains the expected value
+directly; taken as a median it is the expectation of an indicator; likewise for other percentiles.
+$p_j$ is the density closest to the baseline in Kullback–Leibler divergence among those satisfying the
+constraint:
+
+$$
+p_j=\arg\min_{g}\ \mathrm{KL}(g\Vert p_0)\quad\text{s.t.}\quad\int s(y)\,g(y)\,dy=m_j. \tag{6.1}
+$$
+
+**Solution** (entropic tilting, ET; [P, eqn. (2)]):
+
+$$
+p_j(y)=k_j\,\exp\{\tau_j's(y)\}\,p_0(y),\qquad k_j^{-1}=\int\exp\{\tau_j's(y)\}\,p_0(y)\,dy, \tag{6.2}
+$$
+
+with $\tau_j$ the (provably unique) **tilting vector** solving
+
+$$
+0=\int\{s(y)-m_j\}\,\exp\{\tau_j's(y)\}\,p_0(y)\,dy, \tag{6.3}
+$$
+
+"typically efficiently solved using simple Newton–Raphson".
+
+**Newton iteration** (as implemented in [M]). On a weighted sample $\{x^i,v^i\}$ from the baseline, with
+$g^i=s(x^i)-m_j$, (6.3) is the first-order condition of minimising the convex function
+$\sum_i v^i\exp(\tau'g^i)$:
+
+$$
+h(\tau)=\sum_i v^i e^{\tau'g^i}g^i,\qquad H(\tau)=\sum_i v^i e^{\tau'g^i}g^ig^{i\prime},\qquad
+\tau\leftarrow\tau-H(\tau)^{-1}h(\tau), \tag{6.4}
+$$
+
+started at $\tau=0$. [M] runs exactly 20 iterations with no convergence test.
+
+**ET weights and their ESS.** $u_j(y)\propto p_j(y)/p_0(y)=\exp\{\tau_j's(y)\}$ are the **ET weights**:
+tilting is importance sampling with the baseline as proposal and the scenario as target. The effective
+sample size of the $u_j$ measures how concordant the scenario's constraints are with the baseline, on
+an interpretable scale closely related to the minimised KL divergence. A very low value signals a
+scenario so discordant with the baseline that it "might better be considered separately and its full
+distribution directly assessed".
+
+**Percentile scores.** The two cases of the case study ([M]: `q`):
+
+| Case | Scores $s(y)$ | Targets $m_j$ |
+|---|---|---|
+| median only (`q=1`; [P, §6.3–6.4]) | $\mathbb 1\{y\le P50_j\}$ | $0.5$ |
+| three percentiles (`q=3`; [P, §6.5]) | $\mathbb 1\{y\le P15_j\}$, $\mathbb 1\{P15_j<y\le P50_j\}$, $\mathbb 1\{P50_j<y\le P85_j\}$ | $(0.15,\,0.35,\,0.35)$ |
+
+The Tealbook gives only point forecasts for scenarios. For `q=3` the scenario tails are *constructed*,
+assuming the same distances from the median as in the baseline:
+
+$$
+P15_j=P50_j-(P50_0-P15_0),\qquad P85_j=P50_j+(P85_0-P50_0). \tag{6.5}
+$$
+
+**Closed form for percentile scores** *(own derivation; checked against [P])*. Let the percentile
+targets cut the line into regions $R_1,\dots,R_{q+1}$ (the last is the remainder, with no score and
+target probability $m_{q+1}=1-\sum_{k\le q}m_k$). Since (6.2) is constant within each region, the
+constraints determine it directly:
+
+$$
+u_j(y)=\frac{p_j(y)}{p_0(y)}=\frac{m_k}{P_0(R_k)}\quad\text{for }y\in R_k,\qquad
+\tau_{j,k}=\log\frac{m_k\,P_0(R_{q+1})}{m_{q+1}\,P_0(R_k)}, \tag{6.6}
+$$
+
+$$
+\mathrm{ESS}^{ET}_j=\left[\sum_{k=1}^{q+1}\frac{m_k^2}{P_0(R_k)}\right]^{-1}
+\qquad\Big(=4F_0(P50_j)\{1-F_0(P50_j)\}\text{ for the median alone}\Big). \tag{6.7}
+$$
+
+The tilted density is the baseline rescaled piecewise so that each region carries its target
+probability. It is discontinuous at the percentile targets — the origin of the skewness and
+multimodality in [P, Fig. 2], which [P] reads as the scenario lying in a region poorly supported by
+the baseline. Its c.d.f. and quantile function follow from the baseline's: for $y\in R_k$,
+$F_j(y)=\sum_{l<k}m_l+m_k\{F_0(y)-F_0(\text{lower edge of }R_k)\}/P_0(R_k)$. No iteration and no
+baseline sample are needed when $F_0$ is known.
+
+*Check.* With the Dec-2007 baseline $\mathrm{ST}(1.3,1.146,0,50)$, (6.7) gives, for the six scenarios in
+the order of [P, Table 4], ET-ESS% of 94.3, 28.8, 92.6, 84.2, 99.5, 97.0 (`q=1`; published 94.3, 28.7,
+92.6, 84.3, 99.5, 97.1) and 92.4, 20.0, 90.1, 79.3, 99.3, 96.0 (`q=3`; published in Table 6: 92.3,
+20.0, 90.1, 79.3, 99.4, 96.0). The differences are Monte Carlo noise in the published figures. See
+also the full check of Table 4 in [§10.5](#105-check-of-table-4-by-deterministic-quadrature).
+
+**Scenario identical to the baseline.** [M] skips tilting when every target percentile is within 0.5%
+of the baseline's (`max |100·(target_j/target_0 − 1)| ≤ 0.5`) and sets $p_j=p_0$.
+
+### 6.3 Other partial information
+
+Any feature expressible as an expectation fits (6.1): means ($s(y)=y$), more percentiles, and
+multivariate scores (indicators in one or more of the univariate dimensions). Extensions mentioned in
+[P] without details: point forecasts treated as *modes* (footnote in §6.3: "new theoretical results
+(not reported here)"), and percentiles given with uncertainty (§8).
+
+*Caveat (own note).* For an **unbounded** score such as the mean, the tilt (6.2) exists only if
+$\int e^{\tau's(y)}p_0(y)\,dy<\infty$. A Student-$t$ or skew-$t$ baseline has no moment generating
+function, so a mean constraint has **no** entropic-tilting solution, although a solve on a finite
+sample returns one (driven by the largest draws). Bounded scores — indicators — are always admissible.
+
+### 6.4 Redundant scenarios
+
+[P, §6.3, footnote]: scenarios whose GDP point forecast is identical to the baseline's or to another
+scenario's are excluded; "if included in our synthesis, they would receive equal weight with either
+the baseline or one other scenario" (for $\epsilon=0$ only the sum of their weights is identified).
+
+| Tealbook | Excluded | Reason |
+|---|---|---|
+| Dec 2007 | "More room to grow" | GDP growth 1.9, same as "With better export performance" |
+| Dec 2018 | "Supply constraints", "Lower oil prices" | GDP growth 2.4, same as the baseline |
+
+[M] (`cutscen`) implements this as: drop a scenario whose point forecast is within 0.1 of the baseline
+median (rounded to one decimal), or within 0.1 of an earlier scenario's. See
+[§11](#11-the-paper-and-the-matlab-code-discrepancies-and-quirks), item 8, for a floating-point issue.
+
+---
+
+## 7. Backstop scenario
+
+BPS addresses scenario-set incompleteness by adding one more density to the mixture, a **backstop**
+"that can be expected to be supported by future data that is not so well-predicted by the initial
+model set" — in BPS applications, an over-dispersed average of the initial densities. In [P, §6.3] it
+is "located at the center of the scenarios while being relatively over-dispersed": first the
+alternative-scenario densities $p_j$ are built by entropic tilting, then their percentiles define
+
+$$
+P50_B=\operatorname*{median}_{j}P50_j,\qquad P15_B=\min_{j}P15_j,\qquad P85_B=\max_{j}P85_j, \tag{7.1}
+$$
+
+over the alternative scenarios (not the baseline), and $p_B$ is the entropic tilt of the baseline to
+these three percentiles (the `q=3` case of [§6.2](#62-partial-information-entropic-tilting), also when
+the scenarios themselves are tilted on the median only). In [M] the $P15_j$, $P50_j$, $P85_j$ are
+sample percentiles of each tilted scenario.
+
+The backstop is a "red flag when the scenario set fails to account for risks — especially tail risks —
+supported under the statistical reference": Dec 2007, weight 0.27; Dec 2018, weight 0.08. It is
+included in all results of [P]. An over-dispersed backstop has general benefits, "but in application
+other choices are possible and may be preferred"; the examples suggest backstops with more support in
+both tails of the anticipated reference.
+
+---
+
+## 8. Monte Carlo implementation
+
+### 8.1 Algorithm
+
+[P, §5.3 and App. D]. Everything is evaluated on one large **reference random sample** ($n=10^6$ in the
+case study).
+
+1. Draw $y^i\sim p$, $i=1,\dots,n$.
+2. Baseline importance weights $w_0^i\propto p_0(y^i)/p(y^i)$, normalised to sum to one. The discrete
+   distribution $\{y^i,w_0^i\}$ is the Monte Carlo representation of the baseline.
+3. Scenario weights $w_j^i$, normalised, for $j>0$:
+   - (a) *density completely specified*: $w_j^i\propto p_j(y^i)/p(y^i)$;
+   - (b) *partial information*: (i) draw $x^i\sim p_0$ and use it to evaluate the integrals that
+     deliver the tilting vector $\tau_j$ ([§6.2](#62-partial-information-entropic-tilting)); (ii)
+     tilting weights on the reference draws, $u_j^i\propto\exp\{\tau_j's(y^i)\}$; (iii) compound
+     **ET–IS weights** $w_j^i\propto w_0^i\,u_j^i$.
+4. Optimise (4.2), with the constraint (4.3) if the baseline is required to be the modal scenario,
+   evaluating EMR at each $\alpha$ by direct Monte Carlo integration.
+
+### 8.2 Estimators
+
+With synthesis weights $w_f^i(\alpha)=\sum_{j=0}^{J}\alpha_jw_j^i$ and uniform reference weights
+$w_p^i=1/n$:
+
+$$
+\hat\pi_{pf}(\alpha)=\frac1n\sum_{i=1}^{n}\frac{w_f^i(\alpha)}{w_f^i(\alpha)+w_p^i}, \tag{8.1}
+$$
+
+$$
+\mathrm{ESS}\%=\frac{100}{n\sum_{i=1}^{n}(w^i)^2}\quad\text{for any normalised weight vector }w. \tag{8.2}
+$$
+
+(8.2) is applied to: the ET weights $u_j$ on a baseline sample ("ET$_j$%"); the weights $w_j$ on the
+reference sample ("IS$_j$%"); and $w_f(\alpha)$ (ESS of the synthesis, whose complement is the
+incompleteness measure). Per-scenario EMR $\pi_j^*$ is (8.1) at $\alpha=e_j$. Since $n\,w_j^i$ estimates
+$p_j(y^i)/p(y^i)$, (8.1)–(8.2) are the sample versions of (3.2) and (3.5).
+
+**Proposal adequacy.** The reference must be a relevant importance-sampling proposal: "in particular,
+it should be heavier-tailed than $p_0$". A relatively low baseline ESS calls for a larger $n$. Two
+limits of the sample versions *(own notes)*:
+
+- *Heavier-tailed component.* By (3.5), $\mathrm{ESS}=0$ exactly when $\int p_j^2/p=\infty$, i.e. when
+  a component's tails are sufficiently heavier than the reference's (for $t$-type tails with degrees
+  of freedom $\nu_j$ and $\nu$: when $\nu_j\le\nu/2$). The Monte Carlo estimate (8.2) is then finite
+  but meaningless.
+- *Finite, but out of reach of the sample.* Short of that limit the integral $\int p_j^2/p$ exists
+  but can sit far out in the tails, where a sample of any practical size has no draws; (8.2) then
+  overstates the ESS, erratically. For Gaussians with equal means,
+  $\mathrm{ESS}=\sigma_j^2\sqrt{2/\sigma_j^2-1/\sigma^2}\,/\sigma$ for $\sigma_j^2<2\sigma^2$ and $0$
+  beyond: at $\sigma_j=1.41\,\sigma$ the integrand $p_j^2/p$ is a Gaussian kernel with standard
+  deviation $13\,\sigma$. The Dec-2018 baseline against the Tealbook reference is a case in the
+  published tables ([§10.5](#105-check-of-table-4-by-deterministic-quadrature)). The EMR has a
+  bounded integrand and is not affected.
+- *Self-normalisation.* Normalising the weights to sum to one rescales each component to the mass it
+  places where the reference has draws. Mass a component puts outside the (effective) support of the
+  reference is silently discarded: with $p=U(0,1)$ and $p_j=U(0,2)$ the true EMR is $1/3$, while
+  self-normalised weights give $0.5$. [P] assumes common support; an implementation should report the
+  captured mass $\frac1n\sum_i p_j(y^i)/p(y^i)$ alongside the results.
+
+**Reported percentiles.** P15/P50/P85 of each scenario and of the synthesis: [M] obtains them by
+resampling the relevant sample with replacement under the weights and taking sample percentiles, which
+adds noise. They are the quantiles of $p_j$ and of the mixture.
+
+### 8.3 Implementation note: one representation, two evaluators
+
+*(Own formulation.)* [P, §7] observes that every constructed scenario density has the form
+$p_j(y)=c_jw_j(y)p(y)$ with $w_j(y)\propto w_0(y)\exp\{\tau_j's_j(y)\}$ and $w_0(y)\propto p_0(y)/p(y)$,
+so that $f(y\mid\alpha)=w(y\mid\alpha)p(y)$ with $w(y\mid\alpha)=\sum_j\alpha_jc_jw_j(y)$, for any
+$\alpha$. All quantities above therefore depend on the densities only through the ratios
+$r_j(y)=p_j(y)/p(y)$ at a set of nodes. Define an **evaluation design**: nodes $y^i$, base
+probabilities $\beta_i$ with $\sum_i\beta_i=1$ approximating $p$, and component masses
+$M_{ij}=\beta_ir_j(y^i)$. With $F=M\alpha$:
+
+$$
+\pi_{pf}(\alpha)\approx\sum_i\frac{\beta_iF_i}{\beta_i+F_i},\qquad
+\nabla\pi_{pf}\approx M'\!\left[\frac{\beta^2}{(\beta+F)^2}\right],\qquad
+\nabla^2\pi_{pf}\approx-2\,M'\,\mathrm{diag}\!\left[\frac{\beta^2}{(\beta+F)^3}\right]M, \tag{8.3}
+$$
+
+$$
+\mathrm{ESS}(\alpha)\approx\frac{\big(\sum_iF_i\big)^2}{\sum_iF_i^2/\beta_i}. \tag{8.4}
+$$
+
+Storing masses rather than ratios keeps everything finite where the reference density underflows at a
+node; column sums of $M$ are the captured masses $m_j$. The denominator of (8.4) is a quadratic form
+in the weights, so the ESS of every mixture follows from a $K\times K$ matrix computed once:
+
+$$
+\mathrm{ESS}(\alpha)\approx\frac{(m'\alpha)^2}{\alpha'C\alpha},\qquad
+C_{jk}=\sum_i\frac{M_{ij}M_{ik}}{\beta_i}\approx\int\frac{p_j(y)\,p_k(y)}{p(y)}\,dy. \tag{8.5}
+$$
+
+$C_{jj}=\infty$ is the heavier-tailed case of [§8.2](#82-estimators): the ESS is then zero for every
+mixture that gives component $j$ a positive weight. Without common support the two expressions in
+(3.5) differ: (8.4)–(8.5) give $1/\int f^2/p$ when the nodes cover the support of $f$ (quadrature:
+mass of $f$ where $p$ has none makes the ESS zero) and $(E_p r)^2/E_p r^2$ when the nodes are draws
+from $p$ (Monte Carlo: that mass is not seen at all). Two ways to build the design:
+
+- **Monte Carlo** (the paper's method, any dimension): $y^i\sim p$, $\beta_i=1/n$, $M_{ij}=w_j^i$ with
+  self-normalised weights, which reproduces (8.1)–(8.2) exactly.
+- **Quadrature** (one dimension, deterministic): nodes with quadrature weights $\Delta_i$,
+  $\beta_i=\Delta_i\,p(y^i)$, $M_{ij}=\Delta_i\,p_j(y^i)$ exact. No sampling noise, so it serves as a
+  reference implementation and for tests. With the closed form (6.6) the whole analysis of [P] becomes
+  deterministic ([§10.5](#105-check-of-table-4-by-deterministic-quadrature)). $C$ is accumulated in
+  logs, $\Delta_i\exp\{\log p_j+\log p_k-\log p\}$, over a range that extends beyond the nodes kept
+  for the EMR: the integrand of $C$ can be far from negligible where all three densities underflow.
+
+---
+
+## 9. Multivariate outcomes
+
+[P] presents the method for a vector $y$ — several indicators (real growth, inflation, unemployment)
+and/or several future periods — and applies it to a scalar. What the general case requires:
+
+- joint densities $p$, $p_0$ (and $p_j$ where fully specified) that can be evaluated and, for $p$,
+  sampled;
+- scores as indicator functions "in one or more of the univariate dimensions", so that the target
+  $m_j$ is a vector of percentiles of $p_j$ in those dimensions ([M] has this code path, `m > 1`:
+  $q$ region indicators per dimension, stacked into one score vector of length $mq$);
+- the same Monte Carlo algorithm ([§8.1](#81-algorithm)).
+
+With indicators in more than one dimension the score regions overlap across dimensions, so the closed
+form (6.6) no longer applies and (6.3) is solved by Newton. The questions that arise with dimension
+are, per [P, §8], not new: "scalability of importance sampling methodology with dimension, and of
+[...] entropic tilting with increasing dimension of the [...] score functions". [P] gives no
+multivariate application and no construction of joint densities.
+
+---
+
+## 10. Case study: inputs and replication targets
+
+Outcome: one-year-ahead real GDP growth. Tealbooks prepared for the December 2007 and December 2018
+FOMC meetings, forecasting 2008 and 2019. All numbers below are transcribed from [P] and from [M]
+(`AGLW_SelectRBS.m`).
+
+**Verified against the primary sources** *(own check)*: every Tealbook number in
+[§10.1](#101-inputs-tealbook-baselines-and-scenarios) and every TVMR percentile in
+[§10.2](#102-inputs-reference-percentiles) was compared with the documents [T], for all three dates,
+and agrees. Two things the sources make explicit:
+
+- the baseline P15 and P85 are the **"FRB/US stochastic simulations"** 70 percent confidence interval
+  for Q4/Q4 real GDP growth, not the "forecast errors" interval printed on the line above it (which is
+  wider: e.g. −0.2 to 2.8 against 0.1 to 2.5 for 2008);
+- the Dec 2018 TVMR exhibit is on page 80 of that Tealbook; the comment in [M] cites page 84, which
+  is the scenario table.
+
+The Outlook-at-Risk percentiles come from the NY Fed website and have not been checked against it.
+
+### 10.1 Inputs: Tealbook baselines and scenarios
+
+Baseline percentiles (point forecast = P50; bounds of the 70% FRB/US stochastic-simulation interval =
+P15, P85):
+
+| Tealbook | Forecast year | P15 | P50 | P85 | Source page |
+|---|---|---|---|---|---|
+| Dec 2007 | 2008 | 0.10 | 1.30 | 2.50 | I-21 |
+| Dec 2018 | 2019 | 1.20 | 2.40 | 3.90 | p. 88 |
+| Dec 2019 (Tealbook of 26 Nov 2019; in [M] only) | 2020 | 0.80 | 2.10 | 3.60 | p. 98 |
+
+Scenario point forecasts for GDP growth, treated as medians. For Dec 2007 the value is the average of
+2008:H1 and 2008:H2 and [M] **uses it unrounded**; [P, Table 2] prints it to one decimal.
+
+| Dec 2007 (p. I-17) | H1 | H2 | Value in [M] | [P, Table 2] | Used |
+|---|---|---|---|---|---|
+| Greater housing correction | 0.7 | 1.2 | 0.95 | 1.0 | $\mathcal S_1$ |
+| Credit crunch | −1.3 | 0.6 | −0.35 | −0.4 | $\mathcal S_2$ |
+| Stronger domestic demand | 1.5 | 1.9 | 1.70 | 1.7 | $\mathcal S_3$ |
+| With better export performance | 1.7 | 2.1 | 1.90 | 1.9 | $\mathcal S_4$ |
+| More room to grow | 1.5 | 2.3 | 1.90 | — | excluded |
+| Greater cost pressure | 1.0 | 1.4 | 1.20 | 1.2 | $\mathcal S_5$ |
+| Market-based federal funds rate | 1.1 | 2.0 | 1.55 | 1.6 | $\mathcal S_6$ |
+
+| Dec 2018 (p. 84) | GDP | Used |
+|---|---|---|
+| Financial-based recession | −0.7 | $\mathcal S_1$ |
+| Stronger supply side | 3.1 | $\mathcal S_2$ |
+| Supply constraints | 2.4 | excluded |
+| Greater interest rate sensitivity | 1.5 | $\mathcal S_3$ |
+| Foreign slowdown | 1.6 | $\mathcal S_4$ |
+| Lower oil prices | 2.4 | excluded |
+
+| Dec 2019 (p. 90; in [M] only, not in [P]) | GDP |
+|---|---|
+| Weaker labor demand | 1.8 |
+| Positive hysteresis | 2.3 |
+| Lower long-run equilibrium federal funds rate | 1.9 |
+| Stronger demand | 3.1 |
+| Foreign slowdown | 1.4 |
+| Easing of trade tensions | 2.5 |
+
+### 10.2 Inputs: reference percentiles
+
+NY Fed Outlook-at-Risk (OaR), one-year-ahead GDP growth ([M] values; [P, Table 1] prints them to one
+decimal):
+
+| | P10 | P25 | P50 | P75 | P90 |
+|---|---|---|---|---|---|
+| Dec 2007 | −1.69 | 0.23 | 1.84 | 3.31 | 4.80 |
+| Dec 2018 | −0.03 | 1.14 | 2.12 | 3.03 | 4.01 |
+| Dec 2019 (in [M] only) | −0.62 | 0.58 | 1.57 | 2.49 | 3.47 |
+
+Tealbook Time-Varying Macroeconomic Risk (TVMR): percentiles of the one-year-ahead Tealbook forecast
+*error*, to which the baseline point forecast is added:
+
+| | P5 | P15 | P50 | P85 | P95 | + baseline P50 |
+|---|---|---|---|---|---|---|
+| Dec 2018 (p. 80) | −1.7 | −1.1 | 0.1 | 1.2 | 1.9 | 2.4 → (0.7, 1.3, 2.5, 3.6, 4.3) |
+| Dec 2019 (p. 86; in [M] only) | −1.5 | −0.9 | 0.2 | 1.4 | 2.1 | 2.1 → (0.6, 1.2, 2.3, 3.5, 4.2) |
+
+TVMR is not available for 2007 (produced since 2017, no past values); OaR has past values from 1989.
+
+### 10.3 Published skew-t parameters ([P, Table 3])
+
+(lc, sc, sk, df) = $(\xi,\omega,\alpha,\nu)$, one decimal as published.
+
+| Tealbook | Density | lc | sc | sk | df |
+|---|---|---|---|---|---|
+| Dec 2007 | Reference, NY Fed | 2.7 | 2.2 | −0.5 | 3.4 |
+| Dec 2007 | Baseline | 1.3 | 1.1 | 0.0 | 50.0 |
+| Dec 2018 | Reference, NY Fed | 2.5 | 1.3 | −0.3 | 3.0 |
+| Dec 2018 | Reference, Tealbook | 2.1 | 1.1 | 0.5 | 50.0 |
+| Dec 2018 | Baseline | 1.2 | 1.9 | 2.1 | 50.0 |
+
+### 10.4 Published results
+
+Columns: P15$_j$, P50$_j$, P85$_j$ (P50 of an alternative scenario is the input; its P15 and P85 are
+those of the tilted density; for the baseline all three are inputs); ET$_j$% = ESS of the tilt relative
+to the baseline; IS$_j$% = ESS of the ET–IS weights relative to the reference; $\pi_j^*$ = EMR of the
+scenario alone; $\hat\alpha_j$ = maximum-likelihood weights; $\alpha_j^*$ = posterior-mode weights. The
+constraint $\alpha_0\ge\alpha_j$ applies throughout, and the backstop is included.
+
+**[P, Table 4] — synthesis based on P50 information, NY Fed reference.**
+
+| Dec 2007 | P15 | P50 | P85 | ET% | IS% | $\pi_j^*$ | $\hat\alpha_j$ | $\alpha_j^*$ |
+|---|---|---|---|---|---|---|---|---|
+| 0 Baseline | 0.1 | 1.3 | 2.5 | 100.0 | 62.6 | 0.41 | 0.31 | 0.27 |
+| 1 Greater housing correction | −0.1 | 0.9 | 2.3 | 94.3 | 57.4 | 0.40 | 0.00 | 0.02 |
+| 2 Credit crunch | −1.0 | −0.4 | 2.0 | 28.7 | 30.9 | 0.36 | 0.08 | 0.08 |
+| 3 Stronger domestic demand | 0.3 | 1.7 | 2.7 | 92.6 | 65.4 | 0.42 | 0.00 | 0.04 |
+| 4 Better export performance | 0.4 | 1.9 | 2.9 | 84.3 | 65.2 | 0.42 | 0.31 | 0.27 |
+| 5 Greater cost pressure | 0.0 | 1.2 | 2.5 | 99.5 | 61.3 | 0.41 | 0.00 | 0.02 |
+| 6 Market-based Fed Funds rate | 0.2 | 1.6 | 2.6 | 97.1 | 64.8 | 0.41 | 0.00 | 0.03 |
+| 7 Backstop | −1.0 | 1.4 | 2.9 | 56.4 | 67.2 | 0.43 | 0.31 | 0.27 |
+| $f(y\mid\hat\alpha)$ | −0.2 | 1.4 | 2.7 | | 71.5 | 0.43 | | |
+| $f(y\mid\alpha^*)$ | −0.2 | 1.4 | 2.7 | | 71.2 | 0.43 | | |
+
+| Dec 2018 | P15 | P50 | P85 | ET% | IS% | $\pi_j^*$ | $\hat\alpha_j$ | $\alpha_j^*$ |
+|---|---|---|---|---|---|---|---|---|
+| 0 Baseline | 1.2 | 2.4 | 3.9 | 100.0 | 88.5 | 0.47 | 0.74 | 0.64 |
+| 1 Financial-based recession | −1.0 | −0.6 | 3.1 | 0.6 | 8.4 | 0.35 | 0.04 | 0.04 |
+| 2 Stronger supply side | 1.4 | 3.1 | 4.4 | 84.6 | 67.5 | 0.45 | 0.00 | 0.04 |
+| 3 Greater interest rate sensitivity | 0.7 | 1.5 | 3.4 | 69.4 | 70.3 | 0.45 | 0.13 | 0.11 |
+| 4 Foreign slowdown | 0.8 | 1.6 | 3.5 | 75.3 | 74.5 | 0.46 | 0.02 | 0.10 |
+| 5 Backstop | −1.0 | 1.6 | 4.4 | 2.1 | 37.9 | 0.43 | 0.07 | 0.08 |
+| $f(y\mid\hat\alpha)$ | 0.9 | 2.2 | 3.8 | | 91.4 | 0.48 | | |
+| $f(y\mid\alpha^*)$ | 0.9 | 2.2 | 3.8 | | 90.9 | 0.48 | | |
+
+**[P, Table 5] — synthesis based on P50 information, Dec 2018, Tealbook reference.**
+
+| Dec 2018 | P15 | P50 | P85 | ET% | IS% | $\pi_j^*$ | $\hat\alpha_j$ | $\alpha_j^*$ |
+|---|---|---|---|---|---|---|---|---|
+| 0 Baseline | 1.2 | 2.4 | 3.9 | 100.0 | 77.7 | 0.49 | 1.00 | 0.89 |
+| 1 Financial-based recession | −1.0 | −0.6 | 3.1 | 0.6 | 0.8 | 0.33 | 0.00 | 0.01 |
+| 2 Stronger supply side | 1.4 | 3.1 | 4.4 | 84.7 | 51.0 | 0.47 | 0.00 | 0.05 |
+| 3 Greater interest rate sensitivity | 0.7 | 1.5 | 3.4 | 69.6 | 56.3 | 0.44 | 0.00 | 0.02 |
+| 4 Foreign slowdown | 0.8 | 1.6 | 3.5 | 75.4 | 61.3 | 0.45 | 0.00 | 0.02 |
+| 5 Backstop | −1.0 | 1.6 | 4.4 | 2.1 | 3.2 | 0.40 | 0.00 | 0.01 |
+| $f(y\mid\hat\alpha)$ | 1.2 | 2.4 | 3.9 | | 77.7 | 0.49 | | |
+| $f(y\mid\alpha^*)$ | 1.2 | 2.4 | 3.9 | | 76.1 | 0.49 | | |
+
+**[P, Table 6] — synthesis based on P15, P50 and P85 information, Dec 2007, NY Fed reference.**
+
+| Dec 2007 | P15 | P50 | P85 | ET% | IS% | $\pi_j^*$ | $\hat\alpha_j$ | $\alpha_j^*$ |
+|---|---|---|---|---|---|---|---|---|
+| 0 Baseline | 0.1 | 1.3 | 2.5 | 100.0 | 62.6 | 0.41 | 0.30 | 0.26 |
+| 1 Greater housing correction | −0.2 | 1.0 | 2.2 | 92.3 | 57.2 | 0.39 | 0.00 | 0.01 |
+| 2 Credit crunch | −1.5 | −0.3 | 0.9 | 20.0 | 31.6 | 0.32 | 0.10 | 0.11 |
+| 3 Stronger domestic demand | 0.5 | 1.7 | 2.9 | 90.1 | 65.9 | 0.42 | 0.00 | 0.07 |
+| 4 Better export performance | 0.7 | 1.9 | 3.1 | 79.3 | 66.1 | 0.42 | 0.30 | 0.26 |
+| 5 Greater cost pressure | 0.0 | 1.2 | 2.4 | 99.4 | 61.2 | 0.40 | 0.00 | 0.01 |
+| 6 Market-based Fed Funds rate | 0.4 | 1.6 | 2.8 | 96.0 | 65.0 | 0.42 | 0.00 | 0.03 |
+| 7 Backstop | −1.5 | 1.4 | 3.1 | 27.7 | 62.4 | 0.43 | 0.30 | 0.26 |
+| $f(y\mid\hat\alpha)$ | −0.3 | 1.4 | 2.8 | | 73.0 | 0.44 | | |
+| $f(y\mid\alpha^*)$ | −0.3 | 1.4 | 2.8 | | 72.7 | 0.44 | | |
+
+Tied weights (0.31 / 0.27 three times in Table 4; 0.30 / 0.26 in Table 6) are components at the
+modal-baseline bound $\alpha_j=\alpha_0$.
+
+Headline readings in [P]: EMR 0.43 and synthesis ESS of 71–72% for Dec 2007 ("the scenario set is
+about 28–29% incomplete"), against EMR 0.48 and ESS of about 91% for Dec 2018; with the Tealbook
+reference in 2018 the baseline dominates and the scenarios add almost nothing.
+
+Figures to reproduce: Fig. 1 (reference and baseline densities with scenario point forecasts), Fig. 2
+(tilted scenario densities against the baseline), Fig. 3 and 4 (density and c.d.f. of the synthesis
+against the reference and the baseline, for $\hat\alpha$ and $\alpha^*$), Fig. 5 (EMR, ESS and the
+KL-based bound in the Gaussian example).
+
+### 10.5 Check of Table 4 by deterministic quadrature
+
+*(Own check.)* The Dec-2007 panel of Table 4 was recomputed from this specification alone — no Monte
+Carlo, no MATLAB: reference $\mathrm{ST}(2.7,2.2,-0.5,3.4)$ (published one-decimal parameters),
+baseline $\mathrm{ST}(1.3,1.146,0,50)$, scenario medians of [§10.1](#101-inputs-tealbook-baselines-and-scenarios)
+unrounded, closed-form tilts (6.6), backstop (7.1), quadrature design (8.3), weights from (4.2)–(4.3)
+with $\epsilon=0$ and $\epsilon=0.005/8$.
+
+| Dec 2007 | P15 | P50 | P85 | ET% | IS% | $\pi_j^*$ | $\hat\alpha_j$ | $\alpha_j^*$ |
+|---|---|---|---|---|---|---|---|---|
+| 0 Baseline | 0.1 | 1.3 | 2.5 | 100.0 | 61.5 | 0.41 | 0.31 | 0.27 |
+| 1 Greater housing correction | −0.1 | 0.9 | 2.3 | 94.3 | 56.5 | 0.40 | 0.00 | 0.02 |
+| 2 Credit crunch | −1.0 | −0.4 | 2.0 | 28.8 | 30.7 | 0.36 | 0.08 | 0.09 |
+| 3 Stronger domestic demand | 0.3 | 1.7 | 2.7 | 92.6 | 64.3 | 0.41 | 0.00 | 0.04 |
+| 4 Better export performance | 0.4 | 1.9 | 2.9 | 84.2 | 64.2 | 0.42 | 0.31 | 0.27 |
+| 5 Greater cost pressure | 0.0 | 1.2 | 2.4 | 99.5 | 60.3 | 0.40 | 0.00 | 0.02 |
+| 6 Market-based Fed Funds rate | 0.2 | 1.5 | 2.6 | 97.0 | 63.7 | 0.41 | 0.00 | 0.03 |
+| 7 Backstop | −1.0 | 1.4 | 2.9 | 56.4 | 66.3 | 0.43 | 0.31 | 0.27 |
+| $f(y\mid\hat\alpha)$ | | | | | 70.4 | 0.43 | | |
+| $f(y\mid\alpha^*)$ | | | | | 70.1 | 0.43 | | |
+
+Backstop targets computed: $(P15,P50,P85)=(-1.04,\,1.375,\,2.85)$. Against the published panel: the
+maximum-likelihood weights match exactly, the posterior-mode weights within 0.01, the percentiles and
+ET-ESS within the last digit, EMR within 0.01. IS-ESS is about one point lower throughout, as expected
+from a reference entered with one-decimal parameters rather than the fitted ones. The specification
+therefore reproduces the paper's main table. The package now produces this table in one call
+(`synthesize`), and the comparison with the published panel is a test.
+
+**Table 6, from the package** *(own check)*. Same reference and baseline; each scenario tilted to
+three percentiles placed by (6.5); backstop targets $(-1.55,\,1.375,\,3.10)$.
+
+| Dec 2007 | P15 | P50 | P85 | ET% | IS% | $\pi_j^*$ | $\hat\alpha_j$ | $\alpha_j^*$ |
+|---|---|---|---|---|---|---|---|---|
+| 0 Baseline | 0.1 | 1.3 | 2.5 | 100.0 | 61.5 | 0.41 | 0.30 | 0.26 |
+| 1 Greater housing correction | −0.2 | 0.9 | 2.2 | 92.4 | 56.3 | 0.39 | 0.00 | 0.01 |
+| 2 Credit crunch | −1.5 | −0.4 | 0.9 | 20.0 | 31.5 | 0.32 | 0.10 | 0.11 |
+| 3 Stronger domestic demand | 0.5 | 1.7 | 2.9 | 90.1 | 64.8 | 0.41 | 0.00 | 0.07 |
+| 4 Better export performance | 0.7 | 1.9 | 3.1 | 79.3 | 65.1 | 0.42 | 0.30 | 0.26 |
+| 5 Greater cost pressure | 0.0 | 1.2 | 2.4 | 99.3 | 60.2 | 0.40 | 0.00 | 0.01 |
+| 6 Market-based Fed Funds rate | 0.3 | 1.5 | 2.7 | 96.0 | 64.0 | 0.41 | 0.00 | 0.03 |
+| 7 Backstop | −1.5 | 1.4 | 3.1 | 27.3 | 61.6 | 0.43 | 0.30 | 0.26 |
+| $f(y\mid\hat\alpha)$ | −0.3 | 1.4 | 2.8 | | 71.9 | 0.43 | | |
+| $f(y\mid\alpha^*)$ | −0.3 | 1.4 | 2.8 | | 71.7 | 0.43 | | |
+
+Against the published Table 6: the maximum-likelihood weights are identical, the posterior-mode
+weights within 0.005, the ET-ESS within 0.1 except for the backstop (27.3 against 27.7; in [M] its
+targets are sample percentiles), IS-ESS about one point lower as in Table 4, EMR within 0.01 (the
+synthesis EMR is 0.435 and 0.434, published as 0.44). Where a printed percentile differs by 0.1
+(scenarios 1, 2 and 6) the unrounded median is 0.95, −0.35 or 1.55 and sits on a rounding boundary.
+The Dec-2018 panel and Table 5 are compared below for weights and EMR; their percentiles and ET-ESS
+wait for the fitted skewed baseline, since the published one-decimal parameters give baseline
+percentiles $(1.24, 2.46, 3.98)$ instead of $(1.2, 2.4, 3.9)$.
+
+**Baseline rows, from the package's quadrature evaluator** *(own check)*. With the published
+one-decimal parameters of [§10.3](#103-published-skew-t-parameters-p-table-3); no tilting is involved:
+
+| Baseline against | IS% computed | IS% published | $\pi_0^*$ computed | $\pi_0^*$ published |
+|---|---|---|---|---|
+| Dec 2007, NY Fed reference (Table 4) | 61.5 | 62.6 | 0.405 | 0.41 |
+| Dec 2018, NY Fed reference (Table 4) | 88.5 | 88.5 | 0.475 | 0.47 |
+| Dec 2018, Tealbook reference (Table 5) | **40.4** | **77.7** | 0.486 | 0.49 |
+
+The first two rows agree. In the third the EMR agrees and the ESS does not. There the reference
+$\mathrm{ST}(2.1,1.1,0.5,50)$ has a lighter right tail than the baseline $\mathrm{ST}(1.2,1.9,2.1,50)$:
+of $\int p_0^2/p$, 49% lies beyond the reference's $1-10^{-4}$ quantile, 36% beyond its $1-10^{-6}$
+quantile and 11% beyond $1-10^{-10}$. A reference sample of $n=10^6$ has about one draw in the region
+that carries a third of the integral, so (8.2) overstates the ESS: eight replications of the paper's
+estimator with these parameters gave 58–65% in seven cases and 37% in one. The value 40.4% is
+confirmed by an independent numerical integration. How much of the remaining distance to 77.7 comes
+from the rounding of the published parameters is not known. The IS% column of Table 5 is therefore
+not a replication target for the deterministic evaluator; its EMR and weight columns are.
+
+**Weights, from the package's optimiser** *(own check)*. Same inputs, with the tilted densities and
+the backstop built from the closed form (6.6) and (7.1); published values in parentheses.
+
+| | $\hat\alpha$ | $\alpha^*$ | EMR, ESS% of $f(y\mid\hat\alpha)$ |
+|---|---|---|---|
+| Table 4, Dec 2007 | .31 .00 .08 .00 .31 .00 .00 .31 (identical) | .27 .02 .09 .04 .27 .02 .03 .27 (.27 .02 .08 .04 .27 .02 .03 .27) | 0.428, 70.4 (0.43, 71.5) |
+| Table 4, Dec 2018 | .74 .04 .00 .13 .01 .08 (.74 .04 .00 .13 .02 .07) | .63 .04 .05 .10 .09 .08 (.64 .04 .04 .11 .10 .08) | 0.483, 91.5 (0.48, 91.4) |
+| Table 5, Dec 2018 | 1 0 0 0 0 0 (identical) | .91 .00 .04 .02 .02 .01 (.89 .01 .05 .02 .02 .01) | 0.486, 40.4 (0.49, 77.7) |
+
+The structure is as published: in Dec 2007 "Better export performance" and the backstop are held at
+the baseline's weight in both columns and four scenarios have $\hat\alpha_j=0$ exactly; in Dec 2018
+no constraint binds and only "Stronger supply side" is at zero; with the Tealbook reference the
+baseline takes everything. Two remarks. In Dec 2007 the modal-baseline constraint costs concordance:
+the backstop on its own has EMR 0.429, above the 0.428 of the constrained synthesis; without the
+constraint the maximum-likelihood synthesis does better than any single component. And the Dec 2018
+backstop targets are $(-1.06,\,1.55,\,4.42)$.
+
+### 10.6 Limits to exact replication
+
+| Item | Cause | Consequence |
+|---|---|---|
+| Last digit of the published tables | Monte Carlo noise ($n=10^6$, no seed), resampled percentiles | tolerances of the order of the last published digit |
+| Fitted skew-$t$ parameters to several decimals | weakly identified fit, optimiser at default tolerances | compare fitted quantiles and downstream tables, not parameters |
+| Weights to more than two decimals | `fmincon` run at default tolerances with numerical derivatives; flat objective | compare to two decimals and assert the structure (ties, zeros) |
+| IS% in Table 5 (Tealbook reference) | reference lighter-tailed than the baseline on the right: the Monte Carlo ESS (8.2) is biased upwards ([§10.5](#105-check-of-table-4-by-deterministic-quadrature)) | compare EMR and weights; IS% only loosely, and with the Monte Carlo evaluator |
+| Dec 2019 data | present in [M], absent from [P] | no published target |
+
+---
+
+## 11. The paper and the MATLAB code: discrepancies and quirks
+
+**Within the paper.**
+
+| # | Item | Position taken |
+|---|---|---|
+| a | The note under Table 4 describes the last two columns as weights "with and without the backstop"; the column headers ($\hat\alpha_j$, $\alpha_j^*$), the figure captions and [M] (`alphaH`, `alphaS`) show they are the maximum-likelihood and posterior-mode weights, both with the backstop. The note is left over from an earlier draft. | columns are $\hat\alpha$ and $\alpha^*$ |
+| b | Indexing: §2.2 has alternatives $j=1{:}J-1$ and the backstop $j=J$; §3.1 and §6.3 write $j=1{:}J$ for the alternatives. | §1 convention; the backstop is built from the alternatives only |
+| c | Table 2 prints "Greater housing correction" as 1.0 and Table 4 as 0.9; "Credit crunch" is −0.4 in Table 4 and −0.3 in Table 6. All are roundings of the unrounded 0.95 and −0.35. | use unrounded values |
+| d | Table 1 prints the reference percentiles to one decimal; [M] uses two decimals. | use [M]'s values |
+| e | The Dec 2018 "Financial-based recession" row prints P50 = −0.6 for a scenario tilted to median −0.7. | resampling noise at ET-ESS 0.6% (item 7 below) |
+
+**In the MATLAB code** — features the implementation does not copy.
+
+| # | In [M] | Note |
+|---|---|---|
+| 1 | Optimiser options (`optimoptions`, tolerances $10^{-15}$) are defined but not passed to `fmincon` | results are at MATLAB's default tolerances |
+| 2 | The baseline's shape is meant to be fixed at 0 when the interval is symmetric, but the test `TBd==TBu` compares a negative with a positive distance and never fires | harmless: a symmetric input yields shape ≈ 0 anyway |
+| 3 | The shipped `qsn.m` is a *split-normal* quantile with a different signature; `psn`, `sn_cumulants` are missing | the skew-normal branch ($\nu=\infty$) of the skew-$t$ functions does not run; not used, since $\nu\le 50$ |
+| 4 | Sampling by c.d.f. inversion of $10^6$ uniforms (`parfor`) | (5.2) is exact and fast |
+| 5 | $\tau_j$ is estimated on an independent sample from the baseline, then applied to the reference sample | two sources of Monte Carlo noise; (6.6) removes both |
+| 6 | Newton for $\tau_j$ runs 20 iterations without a convergence test | a convergence criterion and safeguards are needed for general scores |
+| 7 | Scenario, backstop and synthesis percentiles come from resampled draws | noisy when the ESS is low |
+| 8 | Redundancy test `abs(Δ) < 0.1` on one-decimal data is decided by floating point: $\vert 1.3-1.2\vert$ and $\vert 1.6-1.5\vert$ evaluate to $0.10000000000000009$ (both kept), but $\vert 1.9-1.8\vert$ evaluates to $0.09999999999999987$, so in the Dec 2019 set "Lower long-run equilibrium federal funds rate" (1.9) would be dropped against "Weaker labor demand" (1.8) | redundancy is reported as a diagnostic with an explicit tolerance; exclusions are listed explicitly, never applied silently |
+| 9 | "Scenario equals baseline" is tested as a *relative* difference of percentile values against sample percentiles of the baseline | ill-behaved when a percentile is near zero (Dec 2007 P15 = 0.1); a probability-scale test is better |
+| 10 | Baseline fit: residuals wrapped in `abs()`, three residuals for four variables, $\nu$ pinned by equal bounds with a start (30) outside them | the fit is exactly identified once $\nu$ is fixed; formulate it that way |
+| 11 | Dirichlet penalty uses $\epsilon=0.005/J$ with `J` = total number of components | equals (4.4) |
+| 12 | No random seed is set anywhere | published digits are not reproducible bit-for-bit |
+
+---
+
+## 12. References
+
+- Adrian, T., Boyarchenko, N. and Giannone, D. (2019). Vulnerable growth. *American Economic Review* 109(4).
+- Adrian, T., Giannone, D., Luciani, M. and West, M. (2025). Scenario Synthesis and Macroeconomic Risk.
+  arXiv:2505.05193; Finance and Economics Discussion Series 2025-036, Board of Governors of the Federal
+  Reserve System, doi:10.17016/FEDS.2025.036. — **[P]**
+- Azzalini, A. and Capitanio, A. (2003). Distributions generated by perturbation of symmetry with
+  emphasis on a multivariate skew *t* distribution. *JRSS B* 65, 367–389.
+- Chernis, T., Koop, G., Tallman, E. and West, M. (2024). Decision synthesis in monetary policy.
+  Bank of Canada Staff Working Paper 2024-30; arXiv:2406.03321.
+- Johnson, M. C. and West, M. (2025). Bayesian predictive synthesis with outcome-dependent pools.
+  *Statistical Science* 40(1), 109–127.
+- McAlinn, K. and West, M. (2019). Dynamic Bayesian predictive synthesis in time series forecasting.
+  *Journal of Econometrics* 210(1), 155–169.
+- Robertson, J. C., Tallman, E. W. and Whiteman, C. H. (2005). Forecasting using relative entropy.
+  *Journal of Money, Credit, and Banking* 37(3), 383–401.
+- Tallman, E. and West, M. (2022). On entropic tilting and predictive conditioning. Supporting
+  material for Tallman and West (2023); arXiv:2207.10013.
+- Tallman, E. and West, M. (2023). Bayesian predictive decision synthesis. *JRSS B* 86(2), 340–363.

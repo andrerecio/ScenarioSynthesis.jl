@@ -1,0 +1,290 @@
+#! format: off
+# Skew-t distribution: docs/method/methodology.md §5.1.
+
+@testsnippet SkewTSetup begin
+    using Distributions
+    using QuadGK
+
+    # A spread of shapes and tail weights, including the fitted densities of the paper (Table 3),
+    # heavy tails (ν ≤ 1.5), strong skewness and the skew-normal limit.
+    CASES = [(0.0, 3.0), (-0.5, 3.4), (-0.3, 3.0), (2.1, 50.0), (0.5, 50.0), (3.0, 5.0),
+               (-8.0, 5.2), (30.0, 1.0), (-30.0, 1.5), (1.0, Inf), (-4.0, Inf)]
+    POINTS = [-25.0, -6.0, -2.0, -0.5, 0.0, 0.3, 1.7, 5.0, 30.0]
+end
+
+@testitem "SkewT: construction and parameters" tags = [:skewt] setup = [SkewTSetup] begin
+    d = SkewT(2.7, 2.2, -0.5, 3.4)
+    @test d isa ContinuousUnivariateDistribution
+    @test params(d) == (2.7, 2.2, -0.5, 3.4)
+    @test (location(d), scale(d), shape(d), dof(d)) == (2.7, 2.2, -0.5, 3.4)
+    @test partype(d) == Float64
+    @test (minimum(d), maximum(d)) == (-Inf, Inf)
+    @test insupport(d, 1.0e10) && !insupport(d, NaN)
+
+    # Integers and mixed types are promoted to floats; three arguments give the skew-normal.
+    @test SkewT(1, 2, 3, 5) === SkewT(1.0, 2.0, 3.0, 5.0)
+    @test SkewT(1, 2.0f0, 3, 5) isa SkewT{Float32}
+    @test SkewT(1, 2, 3) === SkewT(1.0, 2.0, 3.0, Inf)
+
+    @test_throws DomainError SkewT(0, 0, 0, 5)
+    @test_throws DomainError SkewT(0, -1, 0, 5)
+    @test_throws DomainError SkewT(0, Inf, 0, 5)
+    @test_throws DomainError SkewT(0, 1, 0, 0)
+    @test_throws DomainError SkewT(0, 1, 0, NaN)
+    @test_throws DomainError SkewT(0, 1, Inf, 5)
+    @test_throws DomainError SkewT(NaN, 1, 0, 5)
+    @test SkewT(0, -1, 0, 5; check_args = false).ω == -1
+
+    @test occursin("SkewT", sprint(show, d))
+end
+
+@testitem "SkewT: density" tags = [:skewt] setup = [SkewTSetup] begin
+    # Definition (methodology eq. 5.1), written out independently.
+    for (α, ν) in CASES, z in POINTS
+        isinf(ν) && continue
+        ref = 2 * pdf(TDist(ν), z) * cdf(TDist(ν + 1), α * z * sqrt((ν + 1) / (ν + z^2)))
+        @test pdf(SkewT(0, 1, α, ν), z) ≈ ref rtol = 1e-12
+    end
+    # α = 0 is the Student-t, ν = Inf the skew-normal 2ϕ(z)Φ(αz).
+    for z in POINTS
+        @test pdf(SkewT(0, 1, 0, 7.3), z) ≈ pdf(TDist(7.3), z) rtol = 1e-13
+        @test pdf(SkewT(0, 1, 0), z) ≈ pdf(Normal(), z) rtol = 1e-13
+        @test pdf(SkewT(0, 1, -4), z) ≈ 2 * pdf(Normal(), z) * cdf(Normal(), -4z) rtol = 1e-12
+    end
+    # Location and scale, and consistency of the log density.
+    d = SkewT(2.7, 2.2, -0.5, 3.4)
+    for x in (-9.0, 0.0, 2.7, 11.0)
+        @test pdf(d, x) ≈ pdf(SkewT(0, 1, -0.5, 3.4), (x - 2.7) / 2.2) / 2.2 rtol = 1e-13
+        @test logpdf(d, x) ≈ log(pdf(d, x)) rtol = 1e-13
+    end
+    # Integrates to one.
+    for (α, ν) in CASES
+        shaped = SkewT(0.4, 1.3, α, ν)
+        @test quadgk(x -> pdf(shaped, x), -Inf, 0.4, Inf; rtol = 1e-11)[1] ≈ 1 rtol = 1e-8
+    end
+    # Edges.
+    @test pdf(d, Inf) == 0 && pdf(d, -Inf) == 0
+    @test logpdf(d, Inf) == -Inf
+    @test isnan(pdf(d, NaN))
+    @test isfinite(logpdf(SkewT(0, 1, 2, 50), -1.0e150))
+end
+
+@testitem "SkewT: distribution function" tags = [:skewt] setup = [SkewTSetup] begin
+    # Against quadrature of the density, in both tails.
+    for (α, ν) in CASES, z in POINTS
+        d = SkewT(0, 1, α, ν)
+        lower = quadgk(x -> pdf(d, x), -Inf, z; rtol = 1e-12)[1]
+        upper = quadgk(x -> pdf(d, x), z, Inf; rtol = 1e-12)[1]
+        @test cdf(d, z) ≈ lower rtol = 1e-8
+        @test ccdf(d, z) ≈ upper rtol = 1e-8
+    end
+
+    # Closed forms.
+    for z in -8:0.7:8
+        @test cdf(SkewT(0, 1, 0, 7.3), z) ≈ cdf(TDist(7.3), z) atol = 1e-14       # Student-t
+        @test cdf(SkewT(0, 1, 0), z) ≈ cdf(Normal(), z) atol = 1e-14              # normal
+        @test cdf(SkewT(0, 1, 1), z) ≈ cdf(Normal(), z)^2 atol = 1e-14            # max of two normals
+    end
+    # Skew-Cauchy (ν = 1): F(x) = atan(x)/π + acos(λ/√((1+λ²)(1+x²)))/π.
+    skewcauchy(x, λ) = atan(x) / π + acos(λ / sqrt((1 + λ^2) * (1 + x^2))) / π
+    for λ in (-3.0, 0.4, 2.0), x in -20:1.3:20
+        @test cdf(SkewT(0, 1, λ, 1), x) ≈ skewcauchy(x, λ) atol = 1e-14
+    end
+
+    for (α, ν) in CASES
+        d = SkewT(0.4, 1.3, α, ν)
+        # Mass below the location: 1/2 − atan(α)/π.
+        @test cdf(d, 0.4) ≈ 1 / 2 - atan(α) / π atol = 1e-15
+        # Reflection: F(x; α) = 1 − F(−x; −α), i.e. −X has shape −α.
+        r = SkewT(-0.4, 1.3, -α, ν)
+        for x in (-7.0, -0.2, 0.4, 3.1, 40.0)
+            @test cdf(d, x) ≈ ccdf(r, -x) rtol = 1e-14
+            @test cdf(d, x) + ccdf(d, x) ≈ 1 atol = 1e-13
+            # log(F) through whichever of F and 1 − F is the small one.
+            logF = cdf(d, x) <= 0.5 ? log(cdf(d, x)) : log1p(-ccdf(d, x))
+            logS = ccdf(d, x) <= 0.5 ? log(ccdf(d, x)) : log1p(-cdf(d, x))
+            @test logcdf(d, x) ≈ logF rtol = 1e-11
+            @test logccdf(d, x) ≈ logS rtol = 1e-11
+        end
+        # Monotone.
+        xs = range(-30, 30; length = 61)
+        @test issorted(cdf.(d, xs))
+        @test (cdf(d, -Inf), cdf(d, Inf), ccdf(d, -Inf), ccdf(d, Inf)) == (0, 1, 1, 0)
+    end
+
+    # Far tails stay positive and finite in logs, and match the power-law tail of the Student-t:
+    # for a skew-t the lower tail is 2 T_{ν+1}(−α√(ν+1)) times the Student-t tail, asymptotically.
+    d = SkewT(0, 1, 2, 50)
+    @test isfinite(logcdf(d, -60.0)) && logcdf(d, -60.0) < -100
+    @test isfinite(logccdf(d, 60.0)) && logccdf(d, 60.0) < -100
+    @test cdf(d, -1.0e200) == 0
+    # (The Student-t c.d.f. of StatsFuns loses relative accuracy this far out, about eps·z²/ν, so
+    # the exact t₃ tail is written out: 1/2 + (atan(x) + x/(1+x²))/π with x = z/√3, expanded.)
+    ν, α = 3.0, -0.5
+    for z in (-1.0e4, -1.0e6)
+        t3tail = 2 * sqrt(3) / (π * abs(z)^3) * (1 - 18 / (5 * z^2))
+        @test cdf(SkewT(0, 1, 0, ν), z) ≈ t3tail rtol = 1e-10
+        ratio = cdf(SkewT(0, 1, α, ν), z) / cdf(SkewT(0, 1, 0, ν), z)
+        @test ratio ≈ 2 * cdf(TDist(ν + 1), -α * sqrt(ν + 1)) rtol = 1e-7
+        # Direct integral of the density over the tail, mapped to a finite interval.
+        standard = SkewT(0, 1, α, ν)
+        @test cdf(standard, z) ≈ quadgk(u -> pdf(standard, -1 / u) / u^2, 0, -1 / z; rtol = 1e-13)[1] rtol = 1e-12
+    end
+
+    # Published parameters of the paper (Table 3): the NY Fed reference for December 2007 puts
+    # about a quarter of its mass on negative growth, far more than the baseline.
+    @test 0.20 < cdf(SkewT(2.7, 2.2, -0.5, 3.4), 0.0) < 0.30
+    @test cdf(SkewT(1.3, 1.1, 0.0, 50.0), 0.0) < 0.13
+end
+
+@testitem "SkewT: quantiles" tags = [:skewt] setup = [SkewTSetup] begin
+    probs = (1e-12, 1e-6, 0.01, 0.15, 0.25, 0.5, 0.75, 0.85, 0.99, 1 - 1e-9)
+    for (α, ν) in CASES
+        d = SkewT(1.0, 2.0, α, ν)
+        for p in probs
+            x = quantile(d, p)
+            # Round trip, to a tolerance relative to the smaller tail probability.
+            @test cdf(d, x) ≈ p rtol = 1e-11 * max(1, p / (1 - p))
+            # (1 − p is not representable accurately enough for the extreme p.)
+            0.01 <= p <= 0.99 && @test cquantile(d, 1 - p) ≈ x rtol = 1e-9
+            # Bracket given by the two limiting half-t distributions.
+            if p <= 0.99
+                t = ν == Inf ? Normal() : TDist(ν)
+                @test quantile(t, p / 2) - 1e-9 <= (x - 1.0) / 2.0 <= quantile(t, (1 + p) / 2) + 1e-9
+            end
+        end
+        @test issorted(quantile.(d, collect(probs)))
+        # Upper tail through the survival function, without loss of accuracy.
+        for q in (1e-14, 1e-9)
+            @test ccdf(d, cquantile(d, q)) ≈ q rtol = 1e-10
+        end
+        @test (quantile(d, 0), quantile(d, 1)) == (-Inf, Inf)
+        @test (cquantile(d, 0), cquantile(d, 1)) == (Inf, -Inf)
+    end
+
+    # α = 0: Student-t quantiles; the median is the location.
+    @test quantile(SkewT(1.3, 1.1, 0, 50), 0.5) ≈ 1.3 atol = 1e-14
+    @test quantile(SkewT(0, 1, 0, 50), 0.85) ≈ quantile(TDist(50), 0.85) rtol = 1e-12
+    @test median(SkewT(0, 1, 3, 5)) ≈ quantile(SkewT(0, 1, 3, 5), 0.5)
+
+    # The round trip quoted in the documentation of the MATLAB routines (shape 3, 5 d.o.f.).
+    d = SkewT(0, 1, 3, 5)
+    q = quantile.(d, [0.25, 0.5, 0.75])
+    @test cdf.(d, q) ≈ [0.25, 0.5, 0.75] rtol = 1e-13
+    @test all(q .> 0)
+
+    # The paper's fitted densities (Table 3, parameters published to one decimal) give back the
+    # percentiles they were fitted to (methodology §10.1-10.2), up to that rounding. This pins
+    # down the parameterisation: order of the parameters and sign of the shape.
+    near(d, probs, target) = all(abs.(quantile.(d, probs) .- target) .<= 0.15)
+    oar = [0.10, 0.25, 0.50, 0.75, 0.90]
+    @test near(SkewT(2.7, 2.2, -0.5, 3.4), oar, [-1.69, 0.23, 1.84, 3.31, 4.80])   # NY Fed, Dec 2007
+    @test near(SkewT(2.5, 1.3, -0.3, 3.0), oar, [-0.03, 1.14, 2.12, 3.03, 4.01])   # NY Fed, Dec 2018
+    @test near(SkewT(2.1, 1.1, 0.5, 50.0), [0.05, 0.15, 0.50, 0.85, 0.95], [0.7, 1.3, 2.5, 3.6, 4.3])
+    @test near(SkewT(1.3, 1.1, 0.0, 50.0), [0.15, 0.50, 0.85], [0.1, 1.3, 2.5])    # baseline, Dec 2007
+    @test near(SkewT(1.2, 1.9, 2.1, 50.0), [0.15, 0.50, 0.85], [1.2, 2.4, 3.9])    # baseline, Dec 2018
+    @test !near(SkewT(2.7, 2.2, 0.5, 3.4), oar, [-1.69, 0.23, 1.84, 3.31, 4.80])   # wrong sign of the shape
+
+    # The solver recovers when the bracket it is given does not contain the root (the bracket
+    # comes from library Student-t quantiles, which can be off at extreme probabilities).
+    S = ScenarioSynthesis
+    for (α, ν, p) in ((3.0, 5.0, 0.3), (-0.5, 3.4, 0.02), (1.0, Inf, 0.45))
+        exact = S._std_quantile(p, α, ν)
+        @test S._solve_quantile(log(p), α, ν, exact + 2.0, exact + 3.0) ≈ exact rtol = 1e-11
+        @test S._solve_quantile(log(p), α, ν, exact - 9.0, exact - 0.5) ≈ exact rtol = 1e-11
+    end
+
+    @test_throws DomainError quantile(d, -0.1)
+    @test_throws DomainError quantile(d, 1.1)
+    @test_throws DomainError quantile(d, NaN)
+    @test_throws DomainError cquantile(d, 2)
+end
+
+@testitem "SkewT: moments" tags = [:skewt] setup = [SkewTSetup] begin
+    # Cumulants κ₁..κ₄ quoted in the documentation of the MATLAB routines (four decimals).
+    cumulants(d) = (m = mean(d); v = var(d); [m, v, skewness(d) * v^1.5, kurtosis(d) * v^2])
+    matches(d, ref) = all(abs.(cumulants(d) .- ref) .<= 5e-5)        # each to four decimals
+    @test matches(SkewT(10, 2, -8, 5.2), [8.1310, 3.0070, -12.2242, 144.2662])
+    @test matches(SkewT(0, 1, 0, 5), [0, 1.6667, 0, 16.6667])
+    @test matches(SkewT(0, 1, 3, 5), [0.9003, 0.8561, 1.6846, 11.9140])
+    @test matches(SkewT(0, 1, 9, 5), [0.9432, 0.7770, 1.7070, 11.8093])
+
+    # Against numerical integration of the density.
+    for d in (SkewT(1.0, 2.0, -3.0, 12.0), SkewT(-0.5, 0.7, 1.5, 9.0), SkewT(0.3, 1.2, -2.0))
+        mom(k, c) = quadgk(x -> (x - c)^k * pdf(d, x), -Inf, location(d), Inf; rtol = 1e-11)[1]
+        m = mom(1, 0.0)
+        v = mom(2, m)
+        @test mean(d) ≈ m rtol = 1e-9
+        @test var(d) ≈ v rtol = 1e-9
+        @test std(d) ≈ sqrt(v) rtol = 1e-9
+        @test skewness(d) ≈ mom(3, m) / v^1.5 rtol = 1e-8
+        @test kurtosis(d) ≈ mom(4, m) / v^2 - 3 rtol = 1e-8
+    end
+
+    # α = 0 reduces to the Student-t, ν = Inf to the skew-normal.
+    t = SkewT(0, 1, 0, 9)
+    @test mean(t) == 0 && skewness(t) == 0
+    @test var(t) ≈ var(TDist(9)) && kurtosis(t) ≈ kurtosis(TDist(9))
+    δ = 2 / sqrt(5)
+    μ = δ * sqrt(2 / π)
+    sn = SkewT(0, 1, 2)
+    @test mean(sn) ≈ μ
+    @test var(sn) ≈ 1 - μ^2
+    @test skewness(sn) ≈ (4 - π) / 2 * μ^3 / (1 - μ^2)^1.5
+    @test kurtosis(sn) ≈ 2 * (π - 3) * μ^4 / (1 - μ^2)^2
+
+    # Moments that do not exist, with the conventions of TDist.
+    @test isnan(mean(SkewT(0, 1, 1, 1))) && isfinite(mean(SkewT(0, 1, 1, 1.01)))
+    @test isnan(var(SkewT(0, 1, 1, 1))) && var(SkewT(0, 1, 1, 2)) == Inf
+    @test isnan(skewness(SkewT(0, 1, 1, 3))) && isfinite(skewness(SkewT(0, 1, 1, 3.01)))
+    @test isnan(kurtosis(SkewT(0, 1, 1, 2))) && kurtosis(SkewT(0, 1, 1, 4)) == Inf
+    @test var(TDist(1.5)) == var(SkewT(0, 1, 0, 1.5)) && isnan(var(TDist(1.0)))
+end
+
+@testitem "SkewT: sampling" tags = [:skewt] setup = [SkewTSetup] begin
+    using StableRNGs
+    n = 200_000
+    for (ξ, ω, α, ν) in ((2.7, 2.2, -0.5, 3.4), (1.2, 1.9, 2.1, 50.0), (0.0, 1.0, 3.0, Inf),
+                         (-1.0, 0.5, -6.0, 8.0))
+        d = SkewT(ξ, ω, α, ν)
+        x = rand(StableRNG(20250509), d, n)
+        @test eltype(x) == Float64 && all(isfinite, x)
+        # Empirical c.d.f. within five binomial standard errors at several quantiles.
+        for p in (0.02, 0.15, 0.5, 0.85, 0.98)
+            q = quantile(d, p)
+            @test abs(count(<=(q), x) / n - p) < 5 * sqrt(p * (1 - p) / n)
+        end
+        if ν > 4
+            @test mean(x) ≈ mean(d) atol = 5 * std(d) / sqrt(n)
+            @test var(x) ≈ var(d) rtol = 0.03
+        end
+    end
+    # Reproducible, scalar and array draws agree in type.
+    d = SkewT(2.7, 2.2, -0.5, 3.4)
+    @test rand(StableRNG(1), d, 5) == rand(StableRNG(1), d, 5)
+    @test rand(StableRNG(1), d) isa Float64
+    @test rand(StableRNG(1), SkewT(0.0f0, 1.0f0, 1.0f0, 5.0f0)) isa Float32
+end
+
+@testitem "SkewT: location and scale changes" tags = [:skewt] setup = [SkewTSetup] begin
+    d = SkewT(1.25, 1.5, 2.0, 50.0)
+    @test d + 0.5 === SkewT(1.75, 1.5, 2.0, 50.0)
+    @test 0.5 + d === d + 0.5
+    @test d - 0.5 === SkewT(0.75, 1.5, 2.0, 50.0)
+    @test 2 * d === SkewT(2.5, 3.0, 2.0, 50.0)
+    @test d * 2 === 2 * d
+    @test d / 2 === SkewT(0.625, 0.75, 2.0, 50.0)
+    @test -d === SkewT(-1.25, 1.5, -2.0, 50.0)
+    @test -2 * d === SkewT(-2.5, 3.0, -2.0, 50.0)
+    @test_throws ArgumentError 0 * d
+
+    # The transformed distribution is the distribution of the transformed variable.
+    for x in (-3.0, 0.5, 2.0, 6.0)
+        @test cdf(d + 0.5, x) ≈ cdf(d, x - 0.5) rtol = 1e-13
+        @test cdf(3 * d, x) ≈ cdf(d, x / 3) rtol = 1e-13
+        @test cdf(-d, x) ≈ ccdf(d, -x) rtol = 1e-13
+        @test pdf(-2 * d, x) ≈ pdf(d, -x / 2) / 2 rtol = 1e-13
+    end
+    # A shift moves every quantile by the same amount.
+    @test quantile(d + 1.5, 0.15) ≈ quantile(d, 0.15) + 1.5 rtol = 1e-12
+end
