@@ -514,7 +514,10 @@ h(\tau)=\sum_i v^i e^{\tau'g^i}g^i,\qquad H(\tau)=\sum_i v^i e^{\tau'g^i}g^ig^{i
 \tau\leftarrow\tau-H(\tau)^{-1}h(\tau), \tag{6.4}
 $$
 
-started at $\tau=0$. [M] runs exactly 20 iterations with no convergence test.
+started at $\tau=0$. [M] runs exactly 20 iterations with no convergence test. *(Own check.)* With
+indicator scores the minimiser on the sample is (6.6) with the share of the baseline draws in each
+region in place of $P_0(R_k)$; twenty iterations reach it to $10^{-14}$ in the hardest cases of
+[P] (the tilt with ET-ESS 0.6% and a three-percentile backstop, Dec 2018).
 
 **ET weights and their ESS.** $u_j(y)\propto p_j(y)/p_0(y)=\exp\{\tau_j's(y)\}$ are the **ET weights**:
 tilting is importance sampling with the baseline as proposal and the scenario as target. The effective
@@ -684,6 +687,23 @@ limits of the sample versions *(own notes)*:
 **Reported percentiles.** P15/P50/P85 of each scenario and of the synthesis: [M] obtains them by
 resampling the relevant sample with replacement under the weights and taking sample percentiles, which
 adds noise. They are the quantiles of $p_j$ and of the mixture.
+
+*(Own note.)* For a scenario tilted on its median the resampled median is not centred on the
+target. The tilted density jumps at the target, and when the target is in the baseline's tail the
+density just above it is thin. About half the time a resample has slightly fewer than half of its
+points below the target, and its median is then the first point above — further above the lower the
+ET-ESS. For "Financial-based recession" in Dec 2018 (target $-0.7$, ET-ESS 0.6%) the resampled
+median at $n=10^6$ was $-0.70$ in four runs of eight and $-0.65$, $-0.55$, $-0.54$ and $-0.47$ in
+the others; [P, Table 4] prints $-0.6$. For "Credit crunch" in Dec 2007 (ET-ESS 29%) the effect is
+in the third decimal.
+
+**Where the sampling error comes from** *(own note; numbers in
+[§10.5](#105-check-of-table-4-by-deterministic-quadrature))*. Three steps of the algorithm use a
+sample, and they can be separated. (i) The importance sampling itself, with exact tilts: at
+$n=10^6$ its error is at most one unit of the last printed digit (0.1 points of ESS, less for the
+EMR and the weights), except for an ESS whose integral is out of reach of the sample (above). (ii) Estimating the tilts on a baseline sample, and the
+backstop's targets from resampled percentiles: this is what moves the backstop's rows. (iii)
+Resampling for the reported percentiles.
 
 ### 8.3 Implementation note: one representation, two evaluators
 
@@ -1061,15 +1081,57 @@ percentile, 22% beyond $1-10^{-4}$ and 13% beyond $1-10^{-6}$. This ESS is also 
 reference scale — 49% at $\omega=1.10$, 68% at the fitted $1.146$, 82% at $1.20$ — which is why the
 one-decimal parameters gave 40–50%.
 
+**The authors' procedure, repeated** *(own check; `scripts/replicate_paper.jl`)*. The algorithm of
+[§8.1](#81-algorithm) as coded in [M] — tilts estimated on a baseline sample, ET–IS weights on the
+reference sample, backstop targets and all percentiles by resampling — was run eight times at
+$n=10^6$ on the fitted densities, with the package's optimiser in place of `fmincon`. Next to it,
+the package's Monte Carlo evaluator on one sample of the same size, with tilts in closed form.
+
+*Every published entry of Tables 4, 5 and 6 lies within three standard deviations of the eight
+runs*, allowing half a unit of the last printed digit. The entries that the exact computation
+does not match are all accounted for by the procedure:
+
+| Entry | Published | Exact | Monte Carlo evaluator | Authors' procedure: average (range) |
+|---|---|---|---|---|
+| Table 4, Dec 2018: backstop IS% | 37.9 | 39.8 | 39.8 | 39.8 (38.0 – 42.2) |
+| Table 4, Dec 2018: "Financial-based recession" P50 | −0.6 | −0.70 | −0.70 | −0.63 (−0.70 – −0.47) |
+| Table 6: backstop ET% | 27.7 | 27.3 | 27.3 | 27.4 (27.1 – 27.7) |
+| Table 6: backstop IS% | 62.4 | 62.1 | 62.1 | 62.3 (61.6 – 62.6) |
+| Table 5: baseline IS% | 77.7 | 67.8 | 75.4 | 73.9 (60.2 – 78.7) |
+| Table 5: "Stronger supply side" IS% | 51.0 | 40.5 | 48.4 | 47.0 (33.7 – 52.2) |
+| Table 5: synthesis IS%, $\hat\alpha$ and $\alpha^*$ | 77.7, 76.1 | 67.8, 66.3 | 75.5, 73.9 | 73.9, 72.3 (60.3 – 78.7, 58.7 – 77.2) |
+
+What this shows:
+
+- The backstop entries are sampling error in its targets (step (ii) of
+  [§8.2](#82-estimators)): the exact value is the centre of the runs, and the published one a
+  draw from them. The Monte Carlo evaluator, whose tilts are exact, gives the exact value.
+- The printed median $-0.6$ of a scenario defined by a median of $-0.7$ is the resampling effect
+  described in [§8.2](#82-estimators).
+- In Table 5 the runs are centred six points above the exact effective sample size and spread
+  over eighteen. This is the importance sampling itself — the Monte Carlo evaluator shows it too —
+  and not the tilting: the estimator is biased upwards because the draws that carry the integral
+  are missing from the sample.
+- Everything else is stable. Across the runs the EMR moves by at most 0.006 and the weights by at
+  most 0.005 (0.001 in Table 4 for Dec 2007), with the same components tied to the baseline and
+  the same ones at exactly zero in every run, as in the exact solution. The published weights are
+  within 0.006 of all three computations; one entry prints differently, the maximum-likelihood
+  weight of the Dec-2018 backstop (0.07 published; 0.076 exact; 0.074–0.079 in the runs). The
+  default tolerances of `fmincon` in [M] therefore did not matter.
+- With exact tilts, sampling adds almost nothing: for Dec 2007 the Monte Carlo evaluator at
+  $n=2\times10^5$ is within $4\times10^{-4}$ of quadrature in EMR, 0.2 points in ESS and 0.001 in
+  the weights, over twelve samples.
+
 ### 10.6 Limits to exact replication
 
 | Item | Cause | Consequence |
 |---|---|---|
 | Last digit of the published tables | Monte Carlo noise ($n=10^6$, no seed), resampled percentiles | tolerances of the order of the last published digit |
 | Fitted skew-$t$ parameters to several decimals | optimiser at default tolerances; the Tealbook reference is weakly identified in $\nu$ | compare fitted quantiles and downstream tables; parameters only to the printed decimal |
-| Weights to more than two decimals | `fmincon` run at default tolerances with numerical derivatives; flat objective | compare to two decimals and assert the structure (ties, zeros) |
-| IS% in Table 5 (Tealbook reference) | reference lighter-tailed than the baseline on the right: the Monte Carlo ESS (8.2) is biased upwards, by ten points for the baseline ([§10.5](#105-check-of-table-4-by-deterministic-quadrature)) | compare EMR and weights; IS% is reproduced only by the Monte Carlo evaluator, within its large noise |
-| IS% of the Dec-2018 backstop; ET% of the Table 6 backstop | backstop targets are resampled percentiles in [M], of a tilt with ET-ESS 0.6% in Dec 2018 | compare within 2 points and 0.5 points |
+| Weights to more than two decimals | `fmincon` run at default tolerances with numerical derivatives; flat objective | compare to two decimals and assert the structure (ties, zeros). In the event the published two decimals are reproduced exactly or within 0.006 |
+| IS% in Table 5 (Tealbook reference) | reference lighter-tailed than the baseline on the right: the Monte Carlo ESS (8.2) is biased upwards, by ten points for the baseline ([§10.5](#105-check-of-table-4-by-deterministic-quadrature)) | compare EMR and weights; IS% is reproduced only on draws, within a spread of eighteen points across runs |
+| IS% of the Dec-2018 backstop; ET% of the Table 6 backstop | backstop targets are resampled percentiles in [M], of a tilt with ET-ESS 0.6% in Dec 2018 | compare within 2 points and 0.5 points; the published values are within the range of the authors' procedure |
+| P50 of a scenario with a low ET-ESS | resampled median lands above the target about half the time ([§8.2](#82-estimators)) | the exact median is the input; published $-0.6$ for an input of $-0.7$ |
 | Dec 2019 data | present in [M], absent from [P] | no published target |
 
 ---

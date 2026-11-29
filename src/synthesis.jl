@@ -51,7 +51,9 @@ by a point forecast or a few percentiles become densities by entropic tilting of
 
 - `backstop`: `true` adds the backstop scenario built by [`backstop`](@ref); `false` adds none; a
   distribution is used as the backstop.
-- `method`: how the densities are evaluated; see [`discretize`](@ref).
+- `method`: how the densities are evaluated: [`Quadrature`](@ref), exact and the default, or
+  [`MonteCarlo`](@ref), on draws from the reference as in the paper. The percentiles in the
+  results and the distance of each scenario from the baseline are exact in both cases.
 - `epsilon`: strength of the prior for the posterior-mode weights; by default `0.005 / K` with
   `K` the number of components, backstop included. See [`synthesis_weights`](@ref).
 - `modal_baseline`: require that no component outweighs the baseline.

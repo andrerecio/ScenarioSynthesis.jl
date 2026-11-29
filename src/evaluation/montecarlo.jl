@@ -1,0 +1,125 @@
+# Monte Carlo evaluation design, the method of the paper: docs/method/methodology.md §8.1–8.3.
+
+"""
+    MonteCarlo(n; rng = Random.default_rng(), normalize = true)
+
+Evaluation of the densities on a random sample of `n` draws from the reference, with importance
+weights for the components: the method of the paper, and a method for [`discretize`](@ref).
+
+Every draw is a node with base probability `1/n`, and component `j` has weight proportional to
+`p_j(y) / p(y)` on it. The expected misclassification rate and the effective sample size computed
+on such a design are the sample estimators of the paper, with sampling error of order `1/√n`
+(about `5e-4` on the expected misclassification rate at `n = 10^6`).
+[`Quadrature`](@ref), the default for one variable, has no sampling error.
+
+# Keywords
+
+- `rng`: the random number generator. It is advanced by every use, so that two designs built with
+  the same `MonteCarlo` object are based on different samples; pass a freshly seeded generator
+  (`rng = Xoshiro(1)`) for a reproducible one.
+- `normalize`: `true` scales the weights of each component to sum to one, as in the paper. This
+  is the choice for densities known up to a constant, but it also hides any mass a component has
+  where the reference has none; [`captured_mass`](@ref) reports it. `false` keeps the weights
+  `p_j(y) / (n p(y))` as they are, for properly normalised densities.
+
+The reference needs `rand` and `logpdf`, the components `logpdf`.
+
+Two limits of the sample estimators, neither of which shows in the numbers themselves: the
+effective sample size of a component with heavier tails than the reference is overstated,
+erratically, because the draws that matter are too rare to be in the sample; and a component with
+mass outside the support of the reference looks more concordant than it is when the weights are
+normalised. Quadrature has neither limit.
+
+# Examples
+
+```julia
+using Random
+method = MonteCarlo(100_000; rng = Xoshiro(1))
+design = discretize(Normal(), [Normal(0.5, 1), Normal(-0.3, 0.8)], method)
+emr(design, [0.4, 0.6])
+```
+"""
+struct MonteCarlo{R<:AbstractRNG} <: EvaluationMethod
+    n::Int
+    rng::R
+    normalize::Bool
+
+    function MonteCarlo(n::Integer; rng::AbstractRNG = default_rng(), normalize::Bool = true)
+        n >= 2 || throw(ArgumentError("the number of draws must be at least 2; got $n"))
+        return new{typeof(rng)}(Int(n), rng, normalize)
+    end
+end
+
+function Base.show(io::IO, method::MonteCarlo)
+    return print(io, "MonteCarlo(", method.n, " draws, ",
+                 method.normalize ? "self-normalised weights" : "weights not normalised", ")")
+end
+
+# Log density of `d` at the draws, computed once for each distinct distribution. A tilt on
+# percentiles is its baseline rescaled piecewise, so the baseline shared by the scenarios — whose
+# density is the expensive part — is evaluated a single time.
+function _log_density!(cache::IdDict{Any,Vector{Float64}}, d, y::Vector{Float64})
+    haskey(cache, d) && return cache[d]
+    values = _log_density(cache, d, y)
+    cache[d] = values
+    return values
+end
+
+_log_density(cache, d, y::Vector{Float64}) = Float64[logpdf(d, x) for x in y]
+
+function _log_density(cache, d::PercentileTilt, y::Vector{Float64})
+    base = _log_density!(cache, d.baseline, y)
+    logscale = log.(d.scale)
+    return Float64[base[i] + logscale[_interval(d, y[i])] for i in eachindex(y)]
+end
+
+function discretize(reference::ContinuousUnivariateDistribution,
+                    components::Union{AbstractVector,Tuple}, method::MonteCarlo)
+    K = length(components)
+    K >= 1 || throw(ArgumentError("at least one component is needed"))
+    n = method.n
+    y = convert(Vector{Float64}, rand(method.rng, reference, n))
+    cache = IdDict{Any,Vector{Float64}}()
+    logp = _log_density!(cache, reference, y)
+    all(isfinite, logp) ||
+        throw(ArgumentError("the log density of the reference is not finite at one of its own draws"))
+
+    M = Matrix{Float64}(undef, n, K)
+    captured = Vector{Float64}(undef, K)
+    for (j, d) in enumerate(components)
+        logd = _log_density!(cache, d, y)
+        # Ratios relative to the largest one, so that nothing overflows before the normalisation.
+        top = -Inf
+        @inbounds for i in 1:n
+            r = logd[i] - logp[i]
+            isnan(r) && throw(ArgumentError("the log density of component $j is not a number at a draw of the reference"))
+            top = max(top, r)
+        end
+        top < Inf ||
+            throw(ArgumentError("the density of component $j is infinite at a draw of the reference"))
+        if top == -Inf
+            method.normalize &&
+                throw(ArgumentError("component $j has no density at any of the $n draws of the reference, so its weights cannot be normalised"))
+            captured[j] = 0.0
+            fill!(view(M, :, j), 0.0)
+            continue
+        end
+        total = 0.0
+        @inbounds for i in 1:n
+            r = exp(logd[i] - logp[i] - top)
+            M[i, j] = r
+            total += r
+        end
+        captured[j] = exp(top) * (total / n)
+        factor = method.normalize ? inv(total) : exp(top) / n
+        isfinite(factor) ||
+            throw(ArgumentError("the weights of component $j overflow; use `normalize = true`"))
+        @inbounds for i in 1:n
+            M[i, j] *= factor
+        end
+    end
+
+    β = fill(1 / n, n)
+    mass = vec(sum(M; dims = 1))
+    return EvaluationDesign(y, β, M, mass, captured, 1.0, _cross_moments(β, M), true)
+end

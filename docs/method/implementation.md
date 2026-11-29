@@ -7,10 +7,12 @@ Risk* (arXiv:2505.05193 / FEDS 2025-036) and the authors' MATLAB replication fil
 
 **Status: milestones M1 (the skew-$t$ distribution), M2 (evaluation design, quadrature evaluator,
 EMR and ESS), M3 (the weight optimiser) and M4 (entropic tilting on percentiles, backstop, scenario
-interface, one-call synthesis and result table, case-study inputs) and M5 (skew-$t$ fit to
-percentiles; [P] Tables 3–6 from the raw inputs) are implemented and tested; the method of [P] runs
-end to end in one dimension, from published percentiles to the result table. M6–M9 are not
-started.** API names for the remaining milestones are *planned* and may change.
+interface, one-call synthesis and result table, case-study inputs), M5 (skew-$t$ fit to
+percentiles; [P] Tables 3–6 from the raw inputs) and M6 (Monte Carlo evaluator; the authors'
+sample-based procedure as a replication script) are implemented and tested; the method of [P] runs
+end to end in one dimension, from published percentiles to the result table, by quadrature or on
+draws. M7–M9 are not started.** API names for the remaining milestones are *planned* and may
+change.
 
 This plan merges two independent designs: the one drafted while writing the methodology, and a separate
 design review. Where they disagreed, the choice and the reason are in
@@ -91,10 +93,11 @@ backstop(baseline, scenarios; probs = (0.15, 0.5, 0.85))
 Scenario(name; score, target)                       # general scores            -> entropic tilt by Newton
 redundant(baseline, scenarios; atol)                # diagnostic: reports pairs, never drops
 
-# C5–C6  evaluation, concordance                    (built, M2)
+# C5–C6  evaluation, concordance                    (built, M2 and M6)
 Quadrature(; rtol = 1e-10, order = 12, breakpoints = [])   # 1-D, deterministic
+MonteCarlo(n; rng = default_rng(), normalize = true)       # draws from the reference: the paper's method
 design = discretize(reference, components, method)  # nodes, base probabilities β, mass matrix M, cross moments C
-EvaluationDesign(nodes, β, M)                       # a design from masses computed elsewhere
+EvaluationDesign(nodes, β, M; captured)             # a design from masses computed elsewhere
 emr(design, α);  ess(design, α)                     # a mixture with weights α
 emr(design, j);  ess(design, j)                     # component j alone;  emr(design), ess(design): all of them
 emr(p, f);       ess(p, f)                          # two densities
@@ -105,9 +108,6 @@ synthesis_weights(design; epsilon = default_epsilon(design), modal_baseline = tr
                                                     # -> SynthesisWeights: weights, emr, ess, tied, zero,
                                                     #    multiplier, residual, iterations, converged, unique
 default_epsilon(K)                                  # 0.005 / K
-
-# C5  still planned
-MonteCarlo(n; rng, normalize = true)                # the paper's method
 
 # C8  front end                                     (built, M4)
 result = synthesize(reference, baseline, scenarios;
@@ -238,6 +238,7 @@ constraint on/off cost nothing once the masses exist.
   a number.
 - An opt-in "sample" mode reproduces [M]'s procedure ($\tau$ from a baseline sample, applied on the
   reference sample; percentiles by resampling) for like-for-like comparison with the published digits.
+  As built (M6) it is a script rather than an option of the package: see §4.4.
 
 **As built (M4): percentile regions only; general scores are M7.**
 
@@ -328,6 +329,51 @@ $\beta_i$, mass matrix $M$; $\pi_{pf}(\alpha)=\sum_i\beta_iF_i/(\beta_i+F_i)$ wi
   the tail masses have not died out.
 - Not covered: densities without `quantile` (planned for general scenario objects in M4/M7:
   breakpoints from the reference and the user only); element types other than `Float64`.
+
+**As built (M6, `src/evaluation/montecarlo.jl`, `scripts/replicate_paper.jl`).**
+
+- `MonteCarlo(n; rng, normalize = true)` is a second method for `discretize`: the nodes are $n$
+  draws from the reference, in the order drawn, $\beta_i=1/n$, and column $j$ of $M$ holds the
+  importance weights of component $j$, self-normalised by default. EMR and ESS on that design are
+  (8.1) and (8.2) exactly. Nothing else in the package changes, so
+  `synthesize(...; method = MonteCarlo(10^6; rng))` is the whole analysis on draws.
+- **Captured mass.** The design has a new field `captured`, the average density ratio
+  $\frac1n\sum_ip_j(y^i)/p(y^i)$ of each component before normalisation; `captured_mass` returns
+  it (for a quadrature design it equals `mass`). `mass` remains the column sums of $M$, which is
+  what the ESS formula needs. `normalize = false` keeps the weights $p_j(y^i)/(n\,p(y^i))$.
+- **Logs.** Ratios are formed in logs and scaled by the largest before exponentiating, so a
+  component far heavier-tailed than the reference at one draw does not overflow.
+- **Shared baseline.** A tilt on percentiles is its baseline rescaled piecewise, so the log
+  density of each distinct distribution is computed once per sample: with eight components that
+  are the baseline or tilts of it, one skew-$t$ evaluation per draw instead of eight. A component
+  with no density at any draw is an error under normalisation and a column of zeros without it.
+- Cost at $n=10^6$ with the eight components of Dec 2007: 0.36 s for the design, 0.25 s for each
+  set of weights (11–14 Newton iterations over $10^6$ rows), about 1 s for `synthesize`.
+- Accuracy against quadrature, Dec 2007: at $n=2\times10^5$, over twelve samples, the EMR is within
+  $4\times10^{-4}$, the ESS within 0.2 points, the weights within 0.001, and the same components
+  are tied or at zero. That is far less noise than in the published tables, because the tilts
+  are exact: most of the sampling error of [P]'s procedure comes from estimating the tilts and
+  the percentiles on samples, not from the importance sampling.
+- **The authors' procedure is a script, not a mode of the package**
+  (`scripts/replicate_paper.jl`, function `authors_procedure`): a baseline sample for the tilts,
+  ET–IS weights on the reference sample, the backstop from resampled percentiles, the percentiles
+  of every row by resampling. It builds its design with `EvaluationDesign(nodes, β, M)` and uses
+  the package's optimiser. Inside the package it would have needed a result type with
+  sample-based percentiles and components known only through their weights — a second code path
+  serving replication alone. The script prints each table of [P] four ways (published, exact,
+  Monte Carlo evaluator, authors' procedure averaged over several runs) and lists the published
+  entries that the runs do not account for. It is loaded and run on a small sample in the tests.
+- With indicator scores the tilting vector that [M] finds by twenty Newton steps on the sample
+  has a closed form — the target probability of each interval over the share of the sample in
+  it — and the two agree to $10^{-14}$ in the hardest cases of [P] (checked for the tilt with
+  ET-ESS 0.6% and for a three-percentile backstop). The script uses the closed form.
+- **A limit of the quadrature evaluator found here.** When $\int p_j^2/p$ diverges at a *finite*
+  end of the support (a gamma density against a log-normal reference, near zero), the design
+  returns an astronomically large cross moment ($10^{283}$) rather than `Inf`, with
+  `converged = true`: the ESS is $10^{-283}$ instead of exactly 0. The divergence test of M2
+  covers infinite tails only. Harmless in use; noted for anyone testing `ess(...) == 0`.
+- Not done: standard errors of the estimates (the tests compute that of the EMR themselves);
+  several variables (M9), for which this evaluator is the only one.
 
 ### 4.5 Weight optimiser (C7)
 
@@ -422,7 +468,8 @@ so they add nothing to the install. Each is added to `[deps]` in the milestone t
 (Aqua flags unused dependencies). In `[deps]` so far: Distributions, StatsFuns, SpecialFunctions,
 QuadGK, Random, LinearAlgebra, Printf (M2 added none: it uses the Gauss nodes of QuadGK; M3 added
 LinearAlgebra for the Cholesky factorisation; M4 added Printf, a standard library, for the result
-table). The Student-$t$ functions of StatsFuns work for non-integer and infinite $\nu$; see
+table; M6 added none, and the test environment gained Random and Printf, which the replication
+script loads). The Student-$t$ functions of StatsFuns work for non-integer and infinite $\nu$; see
 §4.1 for their far-tail accuracy.
 
 Not used: Optim/JuMP/Ipopt (in-house optimiser), Roots, LsqFit, Tables.jl.
@@ -439,7 +486,7 @@ src/distributions/   skewt.jl  quantile_fit.jl  tilted.jl
 src/scenarios/       scenario.jl  tilting.jl  backstop.jl  redundancy.jl
 src/evaluation/      design.jl  quadrature.jl  montecarlo.jl  concordance.jl
 src/optimize/        objective.jl  barrier.jl
-src/synthesis.jl     results.jl  show.jl  plots.jl (stubs)
+src/synthesis.jl     (results and their display are in it; plot stubs come with M8)
 src/data/tealbook.jl
 ext/ScenarioSynthesisMakieExt.jl
 test/                test_*.jl (TestItems, tagged)   fixtures/published_tables.toml
@@ -478,7 +525,7 @@ TestItems with tags; `StableRNG` wherever random numbers are drawn.
 | Tilting | closed form vs Newton; tilted quantiles hit targets; ESS formula (6.7); mean score on a Gaussian baseline equals a location shift; mean score on a $t$ baseline is refused |
 | EMR / ESS | identical densities → 0.5 and 100%; $N(0,1)$ vs $N(a,1)$: ESS $=e^{-a^2}$, KL $=a^2/2$, bounds (3.4), $\pi_{pf}(a=1)=0.398$; $U(0,1)$ vs $U(0,2)$: $1/3$ by quadrature, $0.5$ with self-normalised weights (documents the pitfall) |
 | Optimiser | reference built as a known mixture returns the mixing probabilities with $\pi_{pf}=0.5$; brute-force grid for $K\le3$; KKT residuals and multiplier signs; identity $\lambda_0=\sum\alpha_jg_j+K\epsilon$; floor (4.8); exact ties under the modal constraint; duplicate columns |
-| Evaluators | Monte Carlo within a few standard errors of quadrature |
+| Evaluators | Monte Carlo within a few standard errors of quadrature; the sample formulas (8.1)–(8.2) reproduced exactly on the draws; what a sample cannot see (mass outside the support, a divergent $\int p_j^2/p$) |
 
 **Replication of [P]**
 
@@ -496,8 +543,9 @@ exactly, $\alpha^*$ within 0.01, IS% about one point low. The ET% columns of Tab
 reproduced to 0.1 by (6.7).
 
 Tolerances reflect the limits listed in methodology §10.6 (Monte Carlo noise, no seed, default
-optimiser tolerances in [M]). A paper-faithful Monte Carlo run with $n=10^6$ lives in `scripts/`, not
-in the default test run. Once validated, our own quadrature values are pinned as golden values at
+optimiser tolerances in [M]). A paper-faithful Monte Carlo run with $n=10^6$ lives in `scripts/`
+(`replicate_paper.jl`, about two minutes; its results are in methodology §10.5), not in the
+default test run, which runs the same script on $5\times10^4$ draws. Once validated, our own quadrature values are pinned as golden values at
 tight tolerance to catch regressions.
 
 ## 9. Design choices and alternatives considered
@@ -507,7 +555,9 @@ tight tolerance to catch regressions.
 | Skew-$t$ c.d.f. | one-dimensional integral (5.4) | bivariate-$t$ c.d.f. as in [M] (needs a bivariate $t$ c.d.f. routine); integrating the density (cancellation in the upper tail) |
 | Default evaluator, 1-D | quadrature | Monte Carlo only, as in [P]: noise of about $5\times10^{-4}$ in EMR at $n=10^6$ and more in the weights, because the objective is flat |
 | Internal representation | masses $(\beta, M)$ | ratios $p_j/p$: overflow where the reference underflows |
-| Tilting on percentiles | closed form | Newton on a baseline sample as in [M]: two extra sources of noise; kept as an opt-in mode |
+| Tilting on percentiles | closed form | Newton on a baseline sample as in [M]: two extra sources of noise; kept in the replication script |
+| [M]'s sample-based procedure | a script on the public API (`scripts/replicate_paper.jl`) | an option of `synthesize`: a second result type and code path that only replication would use |
+| Captured mass under normalisation | a field of its own in the design | reusing `mass`: the ESS formula needs the column sums of $M$ |
 | Scenario percentiles in tables | exact quantiles of the tilted density | resampling as in [M]: noisy at low ESS |
 | Optimiser | in-house active-set Newton (§4.5, as built) | Optim.jl / JuMP+Ipopt: heavy for a 5–20 variable concave problem with analytic derivatives. Barrier Newton with an active-set polish (the original plan): two stages and a barrier parameter to reach the same exact ties and zeros |
 | Keyword for $\epsilon$ | ASCII `epsilon` | `ε`: in the Julia REPL `\epsilon` completes to the lunate `ϵ`, a different character, so a Greek keyword would fail for most users who type it |
@@ -528,7 +578,7 @@ Each is independently testable. Risk: L / M / H.
 | M3 | Weight optimiser on synthetic mass matrices | optimiser tests pass, including $\epsilon=0$ and ties — **done** | M–H |
 | M4 | Entropic tilting (closed form), backstop, scenario API, results and table; [P] Table 4 (Dec 2007) and Table 6 from published parameters | replication within tolerance — **done** | L (already prototyped) |
 | M5 | Quantile fit; [P] Table 3, then Tables 4–6 from raw percentiles, including the skewed Dec-2018 baseline | fitted quantiles match; tables within tolerance — **done** | H (weak identification) |
-| M6 | Monte Carlo evaluator; [M]-style sample mode; agreement with quadrature | evaluator tests pass; $n=10^6$ script reproduces the tables | L |
+| M6 | Monte Carlo evaluator; [M]-style sample mode; agreement with quadrature | evaluator tests pass; $n=10^6$ script reproduces the tables — **done** | L |
 | M7 | Newton tilting for general scores; redundancy diagnostic | tilting tests pass | M |
 | M8 | Makie extension, figures of [P], Documenter site, CI, README examples | docs build; CI green on 1.10 and current | L |
 | M9 | Multivariate tilting on per-dimension percentiles | tests on synthetic joint densities | M (no published target) |
