@@ -11,7 +11,8 @@ baseline and a list of [`Scenario`](@ref)s. Its parts can be used on their own: 
 distribution [`SkewT`](@ref) and its fit to published percentiles, [`fit_skewt`](@ref);
 entropic tilting, [`tilt`](@ref), and the [`backstop`](@ref)
 scenario; the concordance measures [`emr`](@ref) and [`ess`](@ref), evaluated on an
-[`EvaluationDesign`](@ref) built by [`discretize`](@ref); and the optimal weights,
+[`EvaluationDesign`](@ref) built by [`discretize`](@ref), by quadrature or on draws
+([`MonteCarlo`](@ref)); and the optimal weights,
 [`synthesis_weights`](@ref). The inputs of the paper's case study are in
 [`ScenarioSynthesis.Tealbook`](@ref).
 
@@ -24,7 +25,7 @@ using Distributions: Distributions, ContinuousUnivariateDistribution, Chisq, Mix
 using LinearAlgebra: I, Symmetric, cholesky, diag, dot, issuccess
 using Printf: @sprintf
 using QuadGK: gauss, quadgk
-using Random: AbstractRNG
+using Random: AbstractRNG, default_rng
 using SpecialFunctions: loggamma
 using StatsFuns: logtwo, normlogcdf, normlogpdf, tdistinvcdf, tdistlogcdf, tdistlogpdf
 
@@ -37,6 +38,7 @@ include("distributions/quantile_fit.jl")
 include("evaluation/design.jl")
 include("evaluation/concordance.jl")
 include("evaluation/quadrature.jl")
+include("evaluation/montecarlo.jl")
 include("optimize/objective.jl")
 include("optimize/weights.jl")
 include("scenarios/scenario.jl")
@@ -44,7 +46,7 @@ include("synthesis.jl")
 include("data/tealbook.jl")
 
 export SkewT, SkewTFit, fit_skewt, PercentileTilt, tilt, tilting_ess
-export EvaluationDesign, EvaluationMethod, Quadrature, captured_mass, discretize, emr, ess
+export EvaluationDesign, EvaluationMethod, Quadrature, MonteCarlo, captured_mass, discretize, emr, ess
 export SynthesisWeights, default_epsilon, synthesis_weights
 export Scenario, scenario_density, backstop
 export SynthesisResult, synthesize, summary_table, mixture

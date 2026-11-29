@@ -4,7 +4,8 @@
     EvaluationMethod
 
 Supertype of the ways to build an [`EvaluationDesign`](@ref) with [`discretize`](@ref).
-[`Quadrature`](@ref) is the one available so far.
+[`Quadrature`](@ref) is deterministic and for one variable; [`MonteCarlo`](@ref) is the sampling
+method of the paper.
 """
 abstract type EvaluationMethod end
 
@@ -19,8 +20,9 @@ a common set of `n` nodes — everything the concordance measures and the weight
 - `nodes`: the `n` evaluation points.
 - `β`: base probabilities, the mass of the reference at each node.
 - `M`: `n × K` matrix of component masses, `M[i, j]` being the mass of component `j` at node `i`.
-- `mass`: mass of each component captured by the design (about 1 for a density that the design
-  covers; see [`captured_mass`](@ref)).
+- `mass`: total mass of each component in `M`, the sum of its column.
+- `captured`: mass of each component found on the nodes before any normalisation of `M`; see
+  [`captured_mass`](@ref). The same as `mass` unless the weights were normalised.
 - `refmass`: mass of the reference captured by the design.
 - `C`: `K × K` matrix of cross moments `∫ p_j p_k / p`, from which the effective sample size of any
   mixture follows. An entry is `Inf` when the integral diverges.
@@ -33,43 +35,48 @@ With weights `α` and `F = M α`, the expected misclassification rate of the mix
 Designs are normally built by [`discretize`](@ref). The three-argument constructor takes masses
 computed elsewhere — a reference sample with importance weights, say, with `β = fill(1/n, n)` and
 the weights of component `j` in column `j` of `M` — and derives `mass`, `refmass` and `C` from
-them.
+them. If the columns of `M` were normalised, the masses they had before can be recorded with the
+keyword `captured`.
 """
 struct EvaluationDesign{T<:AbstractFloat,N<:AbstractVector}
     nodes::N
     β::Vector{T}
     M::Matrix{T}
     mass::Vector{T}
+    captured::Vector{T}
     refmass::T
     C::Matrix{T}
     converged::Bool
 
-    function EvaluationDesign(nodes::N, β::Vector{T}, M::Matrix{T}, mass::Vector{T}, refmass::T,
-                              C::Matrix{T}, converged::Bool) where {T<:AbstractFloat,N<:AbstractVector}
+    function EvaluationDesign(nodes::N, β::Vector{T}, M::Matrix{T}, mass::Vector{T},
+                              captured::Vector{T}, refmass::T, C::Matrix{T},
+                              converged::Bool) where {T<:AbstractFloat,N<:AbstractVector}
         n, K = size(M)
         K >= 1 || throw(ArgumentError("an evaluation design needs at least one component"))
         length(nodes) == n ||
             throw(DimensionMismatch("$(length(nodes)) nodes but $n rows of component masses"))
         length(β) == n ||
             throw(DimensionMismatch("$(length(β)) base probabilities but $n rows of component masses"))
-        length(mass) == K && size(C) == (K, K) ||
+        length(mass) == K && length(captured) == K && size(C) == (K, K) ||
             throw(DimensionMismatch("captured masses and cross moments must match the $K components"))
         all(x -> isfinite(x) && x >= 0, β) ||
             throw(ArgumentError("base probabilities must be finite and non-negative"))
         all(x -> isfinite(x) && x >= 0, M) ||
             throw(ArgumentError("component masses must be finite and non-negative"))
-        return new{T,N}(nodes, β, M, mass, refmass, C, converged)
+        return new{T,N}(nodes, β, M, mass, captured, refmass, C, converged)
     end
 end
 
-function EvaluationDesign(nodes::AbstractVector, β::AbstractVector{<:Real}, M::AbstractMatrix{<:Real})
+function EvaluationDesign(nodes::AbstractVector, β::AbstractVector{<:Real}, M::AbstractMatrix{<:Real};
+                          captured::Union{Nothing,AbstractVector{<:Real}} = nothing)
     T = float(promote_type(eltype(β), eltype(M)))
     βv = Vector{T}(β)
     Mm = Matrix{T}(M)
     length(βv) == size(Mm, 1) ||
         throw(DimensionMismatch("$(length(βv)) base probabilities but $(size(Mm, 1)) rows of component masses"))
     mass = vec(sum(Mm; dims = 1))
-    return EvaluationDesign(nodes, βv, Mm, mass, sum(βv), _cross_moments(βv, Mm), true)
+    found = captured === nothing ? copy(mass) : Vector{T}(captured)
+    return EvaluationDesign(nodes, βv, Mm, mass, found, sum(βv), _cross_moments(βv, Mm), true)
 end
 
 # C[j, k] = Σ_i M[i, j] M[i, k] / β[i]. Mass placed by two components where the reference has
@@ -93,14 +100,16 @@ _ncomponents(design::EvaluationDesign) = size(design.M, 2)
 """
     captured_mass(design)
 
-Mass of each component that falls on the nodes of `design`.
+Mass of each component that falls on the nodes of `design`, before any normalisation.
 
 For a design built by quadrature this is the integral of each component density, so it is 1 up to
 the tolerance for a proper density; a different value means the density is not normalised or was
-not resolved. For a design built from importance weights it is the mass the component places where
-the reference has draws, which self-normalised weights hide (methodology §8.2).
+not resolved. For a design built by [`MonteCarlo`](@ref) it is the average of the density ratio
+over the draws: an estimate of the mass the component places where the reference has mass. A
+value well below 1 means that part of the component lies outside the reach of the reference, which
+self-normalised weights hide (methodology §8.2).
 """
-captured_mass(design::EvaluationDesign) = copy(design.mass)
+captured_mass(design::EvaluationDesign) = copy(design.captured)
 
 function Base.show(io::IO, design::EvaluationDesign)
     return print(io, "EvaluationDesign(", length(design.β), " nodes, ", _ncomponents(design),
@@ -112,7 +121,7 @@ function Base.show(io::IO, ::MIME"text/plain", design::EvaluationDesign)
     println(io, "EvaluationDesign with ", length(design.β), " nodes and ", K,
             K == 1 ? " component" : " components")
     println(io, "  reference mass captured: ", round(design.refmass; sigdigits = 10))
-    print(io, "  component mass captured: ", round.(design.mass; sigdigits = 10))
+    print(io, "  component mass captured: ", round.(design.captured; sigdigits = 10))
     design.converged || print(io, "\n  tolerance not reached")
     return nothing
 end

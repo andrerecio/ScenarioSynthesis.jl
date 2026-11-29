@@ -10,24 +10,29 @@ predictive density, a baseline forecast and a set of alternative scenarios, find
 that make the scenario mixture best match the reference, with concordance measured by the expected
 misclassification rate (EMR).
 
-**Status: milestone M5 of nine — the method runs end to end in one dimension, from published
-percentiles to the result table, and reproduces the paper's Tables 3–6.** Implemented:
+**Status: milestone M6 of nine — the method runs end to end in one dimension, from published
+percentiles to the result table, by quadrature or on draws, and reproduces the paper's
+Tables 3–6.** Implemented:
 
 - `SkewT` (`src/distributions/skewt.jl`; `test/test_skewt.jl`) and its fit to percentiles,
   `fit_skewt` → `SkewTFit` (`src/distributions/quantile_fit.jl`; `test/test_fit.jl`);
 - entropic tilting on percentiles, `tilt` → `PercentileTilt`, `tilting_ess`
   (`src/distributions/tilted.jl`), `Scenario`, `scenario_density`, `backstop`
   (`src/scenarios/scenario.jl`; `test/test_tilting.jl`);
-- the evaluation layer, `EvaluationDesign`, `discretize` with `Quadrature`, `emr`, `ess`
-  (`src/evaluation/`; `test/test_evaluation.jl`);
+- the evaluation layer, `EvaluationDesign`, `discretize` with `Quadrature` (deterministic, the
+  default) or `MonteCarlo` (draws from the reference, the paper's method), `emr`, `ess`,
+  `captured_mass` (`src/evaluation/`; `test/test_evaluation.jl`, `test/test_montecarlo.jl`);
 - the weight optimiser, `synthesis_weights` → `SynthesisWeights`, `default_epsilon`
   (`src/optimize/`; `test/test_weights.jl`);
 - the front end, `synthesize` → `SynthesisResult`, `summary_table`, `mixture` (`src/synthesis.jl`),
   and the case-study inputs `ScenarioSynthesis.Tealbook` (`src/data/tealbook.jl`), with the
   replication of the paper's Tables 4, 5 and 6 from the raw percentiles in
-  `test/test_synthesis.jl`.
+  `test/test_synthesis.jl`;
+- `scripts/replicate_paper.jl`: the paper's tables next to three computations of them — exact,
+  on draws, and by the authors' own sampling procedure (`authors_procedure`) repeated several
+  times. Not part of the package; a test loads it and runs it on a small sample.
 
-Not yet: the Monte Carlo evaluator (M6), tilting on general
+Not yet: tilting on general
 scores and the redundancy diagnostic (M7), plots/docs/CI (M8), several variables (M9). The milestone
 table in `docs/method/implementation.md` is the source of truth for what is done.
 
@@ -35,8 +40,9 @@ table in `docs/method/implementation.md` is the source of truth for what is done
 
 ```bash
 julia --project=. -e 'using Pkg; Pkg.test()'                 # whole suite
-TI_TAGS=evaluation julia --project=. -e 'using Pkg; Pkg.test()'   # items with a tag (comma-separated list; tags so far: core, aqua, skewt, fit, tilting, evaluation, weights, synthesis, replication)
+TI_TAGS=evaluation julia --project=. -e 'using Pkg; Pkg.test()'   # items with a tag (comma-separated list; tags so far: core, aqua, skewt, fit, tilting, evaluation, montecarlo, weights, synthesis, replication)
 TI_NAME=Aqua julia --project=. -e 'using Pkg; Pkg.test()'    # items whose name contains the text
+julia --project=. scripts/replicate_paper.jl [draws] [runs]  # the paper's tables four ways; 10^6 and 8 by default, about two minutes
 ```
 
 Tests are `@testitem`s (TestItems + TestItemRunner) in `test/test_*.jl`; `test/runtests.jl` applies the
@@ -144,6 +150,26 @@ Facts that are easy to get wrong:
   `Tealbook.*.published` carry the paper's one-decimal parameters and do **not** reproduce the
   tables (the Dec-2007 baseline scale is 1.146, printed as 1.1; effective sample sizes come out a
   point or two low). Use them only to compare with Table 3.
+- An `EvaluationDesign` has two mass vectors: `mass`, the column sums of `M` (what the ESS formula
+  uses), and `captured`, the mass found on the nodes before any normalisation (what
+  `captured_mass` returns). They differ only for `MonteCarlo` with `normalize = true`, where
+  `mass` is 1 by construction.
+- `MonteCarlo` holds its random number generator and advances it: the same object gives a new
+  sample at every `discretize`. Tests build it with a fresh `StableRNG` each time.
+- The Monte Carlo evaluator with the package's exact tilts is far less noisy than the published
+  tables (weights within 0.001 of quadrature at 2×10⁵ draws). The noise in the paper comes from
+  the authors' procedure — tilts estimated on a baseline sample, percentiles by resampling —
+  which exists only in `scripts/replicate_paper.jl`, on purpose: do not move it into
+  `synthesize`. With indicator scores its twenty Newton steps equal a closed form, which the
+  script uses.
+- The script needs `Printf` and `Random` in `test/Project.toml` because a test includes it; it
+  must stay loadable into a bare module (no top-level side effects beyond the `main()` guard).
+- Sample estimates of the ESS look fine when they are wrong: a component heavier-tailed than
+  the reference, or with mass outside its support, gives a plausible number. The tests in
+  `test/test_montecarlo.jl` ("what a sample cannot see") pin these cases; they are documented
+  pitfalls, not bugs to fix in the evaluator.
+- Quadrature returns a huge finite cross moment (ESS about 1e-283), not `Inf`, when `∫ p_j²/p`
+  diverges at a finite end of the support; only divergence in an infinite tail gives exactly 0.
 - A new distribution type with jumps or a nested baseline needs a `_mesh_points!` method in
   `src/evaluation/quadrature.jl` (see the one for `PercentileTilt`), or quadrature will find the
   jumps the slow way.

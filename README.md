@@ -8,8 +8,9 @@ statistical *predictive distributions*, which come without narratives.
 > **Status: work in progress.** The method of the paper works end to end for one outcome variable,
 > from published percentiles to the result table: skew-$t$ densities fitted to percentiles, scenario
 > densities from point forecasts, the backstop scenario, the concordance measures and the optimal
-> weights, all by deterministic quadrature. The tables of the paper are reproduced from its raw
-> inputs. Not implemented yet: the Monte Carlo evaluator, plots, and several variables at once. The
+> weights, by deterministic quadrature or, as in the paper, on draws from the reference. The tables
+> of the paper are reproduced from its raw inputs. Not implemented yet: scenarios defined by
+> general features rather than percentiles, plots, and several variables at once. The
 > methodology is fully specified in [`docs/method/methodology.md`](docs/method/methodology.md) and
 > the build plan, with what is done and what is not, is in
 > [`docs/method/implementation.md`](docs/method/implementation.md).
@@ -133,6 +134,21 @@ emr(design)                              # each density on its own
 emr(design, [0.7, 0.3])                  # a mixture of them
 ```
 
+**Monte Carlo.** The paper evaluates everything on a large sample from the reference, with
+importance weights. `MonteCarlo` does the same, wherever a `method` is accepted. It is there to
+compare with the paper and for problems quadrature cannot handle; for one variable, quadrature is
+exact and faster.
+
+```julia
+using Random
+draws = MonteCarlo(10^6; rng = Xoshiro(1))
+emr(reference, baseline; method = draws)                 # about 0.4086; 0.4085 by quadrature
+result = synthesize(reference, baseline, tb.scenarios; method = MonteCarlo(10^6; rng = Xoshiro(1)))
+
+# What a sample cannot see: mass a density has where the reference has none.
+captured_mass(discretize(Uniform(0, 1), [Uniform(0, 2)], MonteCarlo(10^4)))    # [0.5]
+```
+
 **Weights.** `synthesis_weights` finds the weights that make the mixture as close as possible to the
 reference, on any design.
 
@@ -179,7 +195,7 @@ and the effective sample size of the synthesis measures how incomplete the set i
 ## Roadmap
 
 Done: the skew-$t$ distribution and its fit to published percentiles; EMR and effective sample size
-by deterministic quadrature; optimal weights (maximum likelihood and posterior mode, with or without
+by deterministic quadrature and by Monte Carlo importance sampling; optimal weights (maximum likelihood and posterior mode, with or without
 the constraint that no scenario outweighs the baseline); scenario densities from medians or sets of
 percentiles by entropic tilting; the backstop; the one-call synthesis and its table; the inputs of
 the paper's case study; and the replication of the paper's Tables 3 to 6 from those inputs. One
@@ -188,7 +204,6 @@ Carlo estimate overstates (by ten points for the baseline; see the methodology, 
 
 Still to come:
 
-- Monte Carlo importance sampling, the paper's own evaluator (any dimension).
 - Entropic tilting on general scores, and a diagnostic for redundant scenarios.
 - Plots as a Makie extension; documentation site.
 - Several outcome variables at once.
@@ -204,6 +219,13 @@ Requires Julia 1.10 or later.
 julia --project=. -e 'using Pkg; Pkg.test()'                 # whole suite
 TI_TAGS=skewt julia --project=. -e 'using Pkg; Pkg.test()'   # test items with a given tag
 TI_NAME=Aqua julia --project=. -e 'using Pkg; Pkg.test()'    # test items whose name matches
+```
+
+`scripts/replicate_paper.jl` prints the paper's Tables 4 to 6 next to three computations of them:
+exact, on draws, and by the authors' own sampling procedure repeated several times.
+
+```bash
+julia --project=. scripts/replicate_paper.jl                 # 10^6 draws, 8 runs: about two minutes
 ```
 
 ## Reference

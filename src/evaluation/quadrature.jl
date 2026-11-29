@@ -344,6 +344,7 @@ function discretize(reference::ContinuousUnivariateDistribution,
     for k in 1:K, j in 1:(k - 1)
         C[k, j] = C[j, k]
     end
-    return EvaluationDesign(acc.x[order], acc.β[order], M, acc.q[2:(K + 1)], acc.q[1], C,
+    mass = acc.q[2:(K + 1)]
+    return EvaluationDesign(acc.x[order], acc.β[order], M, mass, copy(mass), acc.q[1], C,
                             acc.converged)
 end
