@@ -82,6 +82,16 @@ function _mesh_points!(points::Vector{Float64}, d::PercentileTilt, levels::Vecto
     return points
 end
 
+# A tilt on scores follows its baseline too; its knots hold the jumps of the scores.
+function _mesh_points!(points::Vector{Float64}, d::ScoreTilt, levels::Vector{Float64})
+    _mesh_points!(points, d.baseline, levels)
+    append!(points, d.knots)
+    for u in levels
+        push!(points, quantile(d, u), cquantile(d, u))
+    end
+    return points
+end
+
 function _mesh(reference, components, method::Quadrature)
     levels = _mesh_levels(method.rtol)
     points = Float64[]

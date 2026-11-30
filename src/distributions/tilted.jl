@@ -36,14 +36,27 @@ end
 """
     tilt(baseline, prob => value)
     tilt(baseline, probs => values)
+    tilt(baseline, score => target; breakpoints = [])
+    tilt(baseline, scores => targets; breakpoints = [])
 
-Entropic tilt of `baseline` to the given percentiles: the distribution closest to `baseline` in
-Kullback–Leibler divergence whose `probs[k]` quantile is `values[k]`. Returns a
-[`PercentileTilt`](@ref).
+Entropic tilt of `baseline`: the distribution closest to it in Kullback–Leibler divergence among
+those that satisfy the targets.
 
-This is how a scenario that comes only as a point forecast becomes a density: the point forecast
-is taken as its median, `tilt(baseline, 0.5 => forecast)`; with more information,
-`tilt(baseline, [0.15, 0.5, 0.85] => [low, forecast, high])`.
+**Percentiles.** With probabilities on the left, the `probs[k]` quantile of the tilt is
+`values[k]`. This is how a scenario that comes only as a point forecast becomes a density: the
+point forecast is taken as its median, `tilt(baseline, 0.5 => forecast)`; with more information,
+`tilt(baseline, [0.15, 0.5, 0.85] => [low, forecast, high])`. The result is a
+[`PercentileTilt`](@ref), in closed form.
+
+**Scores.** With functions of the outcome on the left, the expected value of `scores[k]` under
+the tilt is `targets[k]`: `tilt(baseline, identity => m)` gives the tilt with mean `m`,
+`tilt(baseline, (identity, abs2) => (m, v + m^2))` the one with mean `m` and variance `v`. The
+result is a [`ScoreTilt`](@ref), found by Newton's method on integrals of the baseline density.
+Points where a score jumps or has a kink go in `breakpoints`.
+
+A tilt on an unbounded score does not always exist. The integral of `exp(τ's(y))` against the
+baseline must be finite, and for a baseline with Student-t tails it is not for a mean: there is
+then no tilt, and an error says so. Bounded scores always work.
 
 [`tilting_ess`](@ref) measures how far the tilt had to move the baseline.
 
@@ -55,12 +68,30 @@ scenario = tilt(baseline, 0.5 => -0.35)
 median(scenario)              # -0.35
 quantile(scenario, 0.85)      # 2.0: the upper half keeps the shape of the baseline
 tilting_ess(scenario)         # 0.25: a scenario far from the baseline
+
+shifted = tilt(Normal(1.3, 1.1), identity => 0.5)    # the same as Normal(0.5, 1.1)
+tilting_ess(shifted)          # 0.59
 ```
 """
 tilt(baseline::ContinuousUnivariateDistribution, target::Pair{<:Real,<:Real}) =
-    tilt(baseline, [first(target)] => [last(target)])
+    _percentile_tilt(baseline, [first(target)] => [last(target)])
 
-function tilt(baseline::ContinuousUnivariateDistribution, targets::Pair)
+# Percentiles when the left-hand side is made of numbers, scores when it is made of functions.
+function tilt(baseline::ContinuousUnivariateDistribution, @nospecialize(targets::Pair);
+              breakpoints = Float64[])
+    what, values = targets
+    several = what isa Union{AbstractVector,Tuple}
+    if several && all(x -> x isa Real, what)
+        isempty(breakpoints) ||
+            throw(ArgumentError("`breakpoints` are for tilting on scores; percentiles need none"))
+        return _percentile_tilt(baseline, targets)
+    end
+    scores = several ? collect(Any, what) : Any[what]
+    return _score_tilt(baseline, scores, values isa Real ? [Float64(values)] : collect(Float64, values),
+                       breakpoints)
+end
+
+function _percentile_tilt(baseline::ContinuousUnivariateDistribution, targets::Pair)
     probs = collect(Float64, first(targets))
     values = collect(Float64, last(targets))
     m = length(probs)
@@ -82,12 +113,13 @@ function tilt(baseline::ContinuousUnivariateDistribution, targets::Pair)
 end
 
 """
-    tilting_ess(d::PercentileTilt)
+    tilting_ess(d)
 
-Effective sample size of the tilt relative to its baseline, as a fraction in `(0, 1]`: 1 when the
-baseline already has the target percentiles, small when the targets are far from what the baseline
-supports. It equals `ess(d.baseline, d)`, in closed form. A very low value marks a scenario so
-discordant with the baseline that it may deserve a density of its own.
+Effective sample size of a tilt — a [`PercentileTilt`](@ref) or a [`ScoreTilt`](@ref) — relative
+to its baseline, as a fraction in `[0, 1]`: 1 when the baseline already meets the targets, small
+when the targets are far from what the baseline supports. It equals `ess(d.baseline, d)`, in
+closed form for percentiles. A very low value marks a scenario so discordant with the baseline
+that it may deserve a density of its own.
 """
 tilting_ess(d::PercentileTilt) = inv(sum(d.target .^ 2 ./ d.mass))
 

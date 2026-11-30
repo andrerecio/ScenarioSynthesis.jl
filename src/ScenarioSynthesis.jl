@@ -9,8 +9,9 @@ rate (EMR).
 [`synthesize`](@ref) does the whole analysis in one call, from a reference distribution, a
 baseline and a list of [`Scenario`](@ref)s. Its parts can be used on their own: the skew-t
 distribution [`SkewT`](@ref) and its fit to published percentiles, [`fit_skewt`](@ref);
-entropic tilting, [`tilt`](@ref), and the [`backstop`](@ref)
-scenario; the concordance measures [`emr`](@ref) and [`ess`](@ref), evaluated on an
+entropic tilting on percentiles or on other expected values, [`tilt`](@ref), the
+[`backstop`](@ref) scenario and the check for scenarios that cannot be told apart,
+[`redundant`](@ref); the concordance measures [`emr`](@ref) and [`ess`](@ref), evaluated on an
 [`EvaluationDesign`](@ref) built by [`discretize`](@ref), by quadrature or on draws
 ([`MonteCarlo`](@ref)); and the optimal weights,
 [`synthesis_weights`](@ref). The inputs of the paper's case study are in
@@ -34,6 +35,7 @@ import Distributions: ccdf, cdf, cquantile, dof, insupport, kurtosis, location, 
 
 include("distributions/skewt.jl")
 include("distributions/tilted.jl")
+include("distributions/score_tilt.jl")
 include("distributions/quantile_fit.jl")
 include("evaluation/design.jl")
 include("evaluation/concordance.jl")
@@ -42,13 +44,14 @@ include("evaluation/montecarlo.jl")
 include("optimize/objective.jl")
 include("optimize/weights.jl")
 include("scenarios/scenario.jl")
+include("scenarios/redundancy.jl")
 include("synthesis.jl")
 include("data/tealbook.jl")
 
-export SkewT, SkewTFit, fit_skewt, PercentileTilt, tilt, tilting_ess
+export SkewT, SkewTFit, fit_skewt, PercentileTilt, ScoreTilt, tilt, tilting_ess
 export EvaluationDesign, EvaluationMethod, Quadrature, MonteCarlo, captured_mass, discretize, emr, ess
 export SynthesisWeights, default_epsilon, synthesis_weights
-export Scenario, scenario_density, backstop
+export Scenario, scenario_density, backstop, redundant
 export SynthesisResult, synthesize, summary_table, mixture
 
 end # module ScenarioSynthesis

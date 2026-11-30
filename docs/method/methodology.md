@@ -519,6 +519,24 @@ indicator scores the minimiser on the sample is (6.6) with the share of the base
 region in place of $P_0(R_k)$; twenty iterations reach it to $10^{-14}$ in the hardest cases of
 [P] (the tilt with ET-ESS 0.6% and a three-percentile backstop, Dec 2018).
 
+**The same iteration on integrals** *(own derivation; as built)*. When the baseline density is
+known, no sample is needed. With $g(y)=s(y)-m_j$, (6.3) is the first-order condition of minimising
+
+$$
+K(\tau)=\log\int e^{\tau'g(y)}\,p_0(y)\,dy,\qquad
+\nabla K(\tau)=E_\tau[g],\qquad \nabla^2K(\tau)=\operatorname{Cov}_\tau(s), \tag{6.4a}
+$$
+
+where $E_\tau$ is the expectation under the density tilted by $\tau$. $K$ is the cumulant generating
+function of $g$ under the baseline: convex, and strictly so unless the scores are linearly
+dependent, which is why $\tau_j$ is unique. Newton's method on $K$ — rather than on its exponential,
+as in (6.4) — has the covariance of the scores as its Hessian, and the minimum is the divergence
+itself: $\mathrm{KL}(p_j\Vert p_0)=-K(\tau_j)$. The integrals are computed by adaptive quadrature of
+the baseline density; the step is halved until $K$ decreases and the candidate lies where $K$ is
+finite (see [§6.3](#63-other-partial-information)); the iteration stops when every target is met
+to $10^{-10}$ standard deviations of its score. For indicator scores the result is (6.6) to
+rounding error; for a mean on a normal baseline it is the location shift $\tau=(m_j-\mu_0)/\sigma_0^2$.
+
 **ET weights and their ESS.** $u_j(y)\propto p_j(y)/p_0(y)=\exp\{\tau_j's(y)\}$ are the **ET weights**:
 tilting is importance sampling with the baseline as proposal and the scenario as target. The effective
 sample size of the $u_j$ measures how concordant the scenario's constraints are with the baseline, on
@@ -583,6 +601,28 @@ $\int e^{\tau's(y)}p_0(y)\,dy<\infty$. A Student-$t$ or skew-$t$ baseline has no
 function, so a mean constraint has **no** entropic-tilting solution, although a solve on a finite
 sample returns one (driven by the largest draws). Bounded scores — indicators — are always admissible.
 
+*When a tilt exists (own note; as built).* Let $D=\{\tau: K(\tau)<\infty\}$ be the set on which the
+integral in (6.4a) is finite; it is convex and contains 0. A tilt exists when the minimum of $K$
+is attained inside $D$. Three ways in which it is not:
+
+| Case | Example | What happens |
+|---|---|---|
+| $D=\{0\}$ in the direction needed | a mean on a Student-$t$, skew-$t$ or (upwards) log-normal baseline; $y^4$ raised on a normal baseline | every step away from 0 leaves $D$: refused, with the reason |
+| target outside the range of the score | an indicator with target above 1; a mean beyond the support | $K$ decreases without bound: refused |
+| target on the edge of that range | an indicator with target exactly 1 | the minimum is approached but not attained (the limit has no density): refused |
+
+Inside $D$ the search may still have to stay away from its border: for a gamma baseline with scale
+$\theta$, $D=(-\infty,1/\theta)$ and the tilt on the mean is the gamma distribution with the same
+shape; for a Laplace baseline with scale $b$, $D=(-1/b,1/b)$ and the tilted mean is
+$2\tau b^2/(1-\tau^2b^2)$, so every mean can be reached. Membership of $D$ is decided by the tail of
+the integrand: $\tau's(y)+\log p_0(y)+\log|y|$ must be decreasing far out on each unbounded side of
+the support.
+
+The effective sample size of the tilt is $e^{2K_0(\tau)}/e^{K_0(2\tau)}$, with $K_0$ the function
+$K$ for $m=0$: it is zero when $2\tau\notin D$, as for the gamma and Laplace tilts above once the
+tilt is strong enough. Such a scenario has a density, but a baseline sample could not be reweighted
+into it with finite variance.
+
 ### 6.4 Redundant scenarios
 
 [P, §6.3, footnote]: scenarios whose GDP point forecast is identical to the baseline's or to another
@@ -597,6 +637,33 @@ the baseline or one other scenario" (for $\epsilon=0$ only the sum of their weig
 [M] (`cutscen`) implements this as: drop a scenario whose point forecast is within 0.1 of the baseline
 median (rounded to one decimal), or within 0.1 of an earlier scenario's. See
 [§11](#11-the-paper-and-the-matlab-code-discrepancies-and-quirks), item 8, for a floating-point issue.
+
+**A diagnostic on the densities** *(own note; as built)*. Equal point forecasts matter because they
+give equal densities. The same condition can be stated for any pair of components, however they
+were built: components $j$ and $k$ are redundant when the EMR between them,
+$\pi_{jk}=\int p_jp_k/(p_j+p_k)$, is 0.5. The package reports the pairs with
+$0.5-\pi_{jk}\le\text{atol}$ and leaves the choice of what to drop to the user.
+
+The EMR is flat near 0.5, so the tolerance is on a quadratic scale. For a tilt on the median
+against its baseline, with $\delta=F_0(P50_j)-\tfrac12$,
+
+$$
+0.5-\pi_{0j}=\frac{\delta^2}{2(1-\delta^2)}, \tag{6.8}
+$$
+
+which is $10^{-6}$ for a median 0.004 baseline standard deviations away and $6\times10^{-4}$
+for the Dec-2007 "Greater cost pressure" (1.2 against a baseline of 1.3). The default
+tolerance, $10^{-6}$, flags densities that are equal for practical purposes; $10^{-3}$ is close to
+the rule of [M].
+
+*Check.* With the excluded scenarios put back, the pairs reported at the default tolerance are
+exactly those of the table above: "With better export performance" and "More room to grow" in
+Dec 2007; the baseline, "Supply constraints" and "Lower oil prices", pairwise, in Dec 2018. No pair
+is reported among the scenarios [P] keeps, at any of the three dates. At $10^{-3}$ the Dec-2007
+baseline and "Greater cost pressure" are reported as well. In the Dec-2018 synthesis with all eight
+components, the posterior mode gives the two excluded scenarios the weight of the baseline (0.21
+each, against 0.64 for the baseline alone in [P, Table 4]) — "equal weight", as [P] says — and the
+maximum-likelihood weights are not unique.
 
 ---
 

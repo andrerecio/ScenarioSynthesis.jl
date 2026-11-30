@@ -73,6 +73,12 @@ function _log_density(cache, d::PercentileTilt, y::Vector{Float64})
     return Float64[base[i] + logscale[_interval(d, y[i])] for i in eachindex(y)]
 end
 
+function _log_density(cache, d::ScoreTilt, y::Vector{Float64})
+    base = _log_density!(cache, d.baseline, y)
+    return Float64[base[i] == -Inf ? -Inf : base[i] + _score_exponent(d.scores, d.tilting, y[i]) - d.lognorm
+                   for i in eachindex(y)]
+end
+
 function discretize(reference::ContinuousUnivariateDistribution,
                     components::Union{AbstractVector,Tuple}, method::MonteCarlo)
     K = length(components)

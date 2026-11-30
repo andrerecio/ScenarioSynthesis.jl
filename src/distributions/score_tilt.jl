@@ -1,0 +1,377 @@
+# Entropic tilting of a baseline on general scores: docs/method/methodology.md §6.2–6.3.
+
+const _TILT_RTOL = 1.0e-11        # relative tolerance of the tilting integrals
+const _TILT_TOL = 1.0e-10         # residual of each target, in standard deviations of its score
+const _TILT_MAXITER = 100
+const _TILT_MAXEVALS = 200_000
+const _TILT_FARTHEST = 500.0      # largest Kullback–Leibler divergence from the baseline accepted
+
+"""
+    ScoreTilt
+
+The distribution closest to a baseline, in Kullback–Leibler divergence, among those under which
+given functions of the outcome — the scores — have given expected values: the entropic tilt of
+the baseline on general scores. Built by [`tilt`](@ref).
+
+Its density is the baseline's times `exp(τ's(y))`, normalised, with the tilting vector `τ` found
+by Newton's method. Density, distribution function and quantiles are computed by quadrature of
+the baseline density; sampling inverts the distribution function and is slow.
+
+# Fields
+
+- `baseline`: the distribution that was tilted.
+- `scores`: the score functions.
+- `targets`: the expected value of each score under the tilt.
+- `tilting`: the tilting vector `τ`.
+- `lognorm`: logarithm of the integral of `exp(τ's(y))` against the baseline.
+"""
+struct ScoreTilt{D<:ContinuousUnivariateDistribution} <: ContinuousUnivariateDistribution
+    baseline::D
+    scores::Vector{Any}         # not a tuple: nothing is compiled anew for each new score
+    targets::Vector{Float64}
+    tilting::Vector{Float64}
+    lognorm::Float64
+    ess::Float64
+    knots::Vector{Float64}      # points cutting the support, increasing
+    below::Vector{Float64}      # probability at or below each knot
+    above::Vector{Float64}      # probability above each knot
+end
+
+_score(s, y::Real) = Float64(s(y))::Float64
+
+function _score_exponent(scores::Vector{Any}, τ::Vector{Float64}, y::Real)
+    total = 0.0
+    for k in eachindex(τ)
+        # A score may be infinite where its coefficient is zero.
+        τ[k] == 0 || (total += τ[k] * _score(scores[k], y))
+    end
+    return total
+end
+
+# The integrals behind a Newton step, at the tilting vector τ: with g = s − m,
+#   K = log ∫ exp(τ'g) p0,   and the mean and covariance of g under the tilt.
+# K is convex in τ, its gradient is that mean and its Hessian that covariance, so the tilt is its
+# minimiser. `nothing` when the integrals are not finite or do not reach their tolerance.
+function _tilt_integrals(baseline, scores::Vector{Any}, m::Vector{Float64}, τ::Vector{Float64},
+                         cuts::Vector{Float64})
+    q = length(m)
+    function integrand(y)
+        out = zeros(1 + q + (q * (q + 1)) ÷ 2)
+        lp = logpdf(baseline, y)
+        lp == -Inf && return out
+        g = Float64[_score(scores[k], y) - m[k] for k in 1:q]
+        w = exp(dot(τ, g) + lp)
+        w == 0 && return out
+        out[1] = w
+        at = q + 1
+        for k in 1:q
+            out[1 + k] = w * g[k]
+            for l in k:q
+                out[at += 1] = w * g[k] * g[l]
+            end
+        end
+        return out
+    end
+    value, err = try
+        quadgk(integrand, cuts...; rtol = _TILT_RTOL, maxevals = _TILT_MAXEVALS)
+    catch e
+        e isa DomainError || rethrow()
+        return nothing
+    end
+    (all(isfinite, value) && value[1] > 0 && err <= 1.0e-7 * maximum(abs, value)) || return nothing
+    Z = value[1]
+    gradient = value[2:(q + 1)] ./ Z
+    hessian = zeros(q, q)
+    at = q + 1
+    for k in 1:q, l in k:q
+        hessian[k, l] = hessian[l, k] = value[at += 1] / Z - gradient[k] * gradient[l]
+    end
+    return (K = log(Z), gradient = gradient, hessian = hessian)
+end
+
+# Whether exp(τ's) p0 can be integrated out to an infinite end of the support: its logarithm,
+# plus that of the distance, must be falling far out. Looked at very far out first, and nearer
+# when the scores cannot be evaluated there.
+function _integrable_end(baseline, scores::Vector{Any}, τ::Vector{Float64}, centre::Float64,
+                         spread::Float64, direction::Int)
+    height(distance) = _score_exponent(scores, τ, centre + direction * distance * spread) +
+                       logpdf(baseline, centre + direction * distance * spread) + log(distance)
+    for (near, far) in ((1.0e50, 1.0e100), (1.0e12, 1.0e24), (1.0e4, 1.0e8))
+        a, b = height(near), height(far)
+        (isnan(a) || isnan(b)) && continue
+        return b == -Inf || b < a
+    end
+    return false
+end
+
+function _integrable(baseline, scores::Vector{Any}, τ::Vector{Float64}, cuts::Vector{Float64})
+    centre = cuts[(length(cuts) + 1) ÷ 2]
+    spread = cuts[end - 1] > cuts[2] ? cuts[end - 1] - cuts[2] : 1.0
+    return (cuts[1] > -Inf || _integrable_end(baseline, scores, τ, centre, spread, -1)) &&
+           (cuts[end] < Inf || _integrable_end(baseline, scores, τ, centre, spread, 1))
+end
+
+# Points between the knots at which a score jumps. Wherever a score changes across a stretch, the
+# stretch is halved, keeping the half with the larger change, down to two neighbouring numbers: a
+# change that has not shrunk with the stretch is a jump. One jump is found in each eighth of the
+# gap between two knots; others need `breakpoints`.
+function _jumps(scores::Vector{Any}, knots::Vector{Float64})
+    found = Float64[]
+    for s in scores, i in 1:(length(knots) - 1)
+        grid = range(knots[i], knots[i + 1]; length = 9)
+        for j in 1:8
+            lo, hi = grid[j], grid[j + 1]
+            flo, fhi = _score(s, lo), _score(s, hi)
+            change = abs(fhi - flo)
+            (isfinite(change) && change > 0) || continue
+            while true
+                mid = (lo + hi) / 2
+                lo < mid < hi || break
+                fmid = _score(s, mid)
+                if abs(fmid - flo) >= abs(fhi - fmid)
+                    hi, fhi = mid, fmid
+                else
+                    lo, flo = mid, fmid
+                end
+            end
+            abs(fhi - flo) > 1.0e-6 * change && push!(found, lo)
+        end
+    end
+    return found
+end
+
+_no_tilt(reason::String) = throw(ArgumentError("no entropic tilt of the baseline has these targets: " * reason))
+
+# Tilting vector by Newton's method with step halving on the convex function K, started at zero.
+function _solve_tilt(baseline, scores::Vector{Any}, m::Vector{Float64}, cuts::Vector{Float64})
+    τ = zeros(length(m))
+    state = _tilt_integrals(baseline, scores, m, τ, cuts)
+    state === nothing &&
+        _no_tilt("a score has no finite variance under the baseline. Tilting on an unbounded score, such as a mean, needs a baseline with light tails; bounded scores, such as percentiles, always work")
+    spread = sqrt.(max.(diag(state.hessian), 0.0))      # of each score under the baseline
+    any(<=(1.0e-150), spread) && throw(ArgumentError("a score is constant under the baseline"))
+    for iteration in 1:_TILT_MAXITER
+        K, g, H = state.K, state.gradient, state.hessian
+        K < -_TILT_FARTHEST && _no_tilt("they are out of reach of the baseline")
+        deviation = sqrt.(max.(diag(H), 0.0))
+        # A score that no longer varies under the tilt: the target is the largest or smallest value
+        # the score takes, which only a distribution with no density would meet.
+        any(deviation .<= 1.0e-6 .* spread) &&
+            _no_tilt("they are at the edge of what the scores can take, or beyond it")
+        maximum(abs.(g) ./ deviation) <= _TILT_TOL && return τ, K
+
+        # In units of each score's standard deviation, so that the test for dependence is one of
+        # correlation.
+        factor = cholesky(Symmetric(H ./ (deviation * deviation')); check = false)
+        if !issuccess(factor) || minimum(diag(factor.U)) < 1.0e-6
+            iteration == 1 &&
+                throw(ArgumentError("the scores are linearly dependent under the baseline: drop one of them"))
+            _no_tilt("they are at the edge of what the scores can take, or beyond it")
+        end
+        step = -((factor \ (g ./ deviation)) ./ deviation)
+        slope = dot(g, step)
+
+        # A candidate is taken when the integral exists there and K falls as predicted, up to the
+        # accuracy to which K is known.
+        t = 1.0
+        next = nothing
+        outside = false
+        while t > 1.0e-12
+            candidate = τ .+ t .* step
+            if _integrable(baseline, scores, candidate, cuts)
+                trial = _tilt_integrals(baseline, scores, m, candidate, cuts)
+                if trial !== nothing && trial.K <= K + 1.0e-4 * t * slope + 1.0e-10
+                    τ, next = candidate, trial
+                    break
+                end
+                trial === nothing && (outside = true)
+            else
+                outside = true
+            end
+            t /= 2
+        end
+        if next === nothing
+            outside &&
+                _no_tilt("the integral of exp(τ's) against the baseline is infinite for every tilting vector on the way to them. The tails of the baseline are too heavy for an unbounded score (a mean, for a Student-t-type baseline); bounded scores, such as percentiles, always work")
+            _no_tilt("the search for the tilting vector stalled")
+        end
+        state = next
+    end
+    return _no_tilt("the search for the tilting vector did not converge in $_TILT_MAXITER iterations; the targets are probably out of reach")
+end
+
+# Mass of the tilt on (a, b): the baseline density times exp(τ's − log normaliser).
+function _tilt_mass(baseline, scores::Vector{Any}, τ::Vector{Float64}, lognorm::Float64, a::Float64, b::Float64)
+    a < b || return 0.0
+    value, _ = quadgk(a, b; rtol = 1.0e-10) do y
+        lp = logpdf(baseline, y)
+        lp == -Inf ? 0.0 : exp(_score_exponent(scores, τ, y) - lognorm + lp)
+    end
+    return value
+end
+
+# Effective sample size of the tilt relative to its baseline: 1 / ∫ p_j² / p_0, zero when the
+# integral is infinite.
+function _tilt_ess(baseline, scores::Vector{Any}, τ::Vector{Float64}, lognorm::Float64, cuts::Vector{Float64})
+    _integrable(baseline, scores, 2 .* τ, cuts) || return 0.0
+    value, err = try
+        quadgk(cuts...; rtol = 1.0e-10, maxevals = _TILT_MAXEVALS) do y
+            lp = logpdf(baseline, y)
+            lp == -Inf ? 0.0 : exp(2 * (_score_exponent(scores, τ, y) - lognorm) + lp)
+        end
+    catch e
+        e isa DomainError || rethrow()
+        return 0.0
+    end
+    (isfinite(value) && err <= 1.0e-6 * value) || return 0.0
+    return min(inv(value), 1.0)
+end
+
+function _score_tilt(baseline::ContinuousUnivariateDistribution, @nospecialize(functions),
+                     targets::Vector{Float64}, breakpoints)
+    scores = collect(Any, functions)
+    q = length(scores)
+    q >= 1 || throw(ArgumentError("at least one score is needed"))
+    length(targets) == q || throw(DimensionMismatch("$q scores but $(length(targets)) targets"))
+    all(isfinite, targets) || throw(ArgumentError("targets must be finite; got $targets"))
+    all(s -> !isempty(methods(s)), scores) ||
+        throw(ArgumentError("scores must be functions of the outcome"))
+
+    lo, hi = Float64(minimum(baseline)), Float64(maximum(baseline))
+    knots = Float64[]
+    _mesh_points!(knots, baseline, _mesh_levels(1.0e-10))
+    append!(knots, collect(Float64, breakpoints))
+    filter!(x -> lo < x < hi, knots)
+    unique!(sort!(knots))
+    isempty(knots) && throw(ArgumentError("the baseline has no spread to tilt"))
+    append!(knots, _jumps(scores, knots))
+    unique!(sort!(knots))
+    cuts = [lo; knots; hi]
+
+    τ, K = _solve_tilt(baseline, scores, targets, cuts)
+    lognorm = K + dot(τ, targets)
+    mass = [_tilt_mass(baseline, scores, τ, lognorm, cuts[i], cuts[i + 1]) for i in 1:(length(cuts) - 1)]
+    total = sum(mass)
+    abs(total - 1) <= 1.0e-6 ||
+        error("the tilted density integrates to $total instead of 1; the scores may have jumps or spikes that were not found and need `breakpoints`")
+    # The pieces are integrated one by one here and together in the search: made consistent.
+    mass ./= total
+    lognorm += log(total)
+    below = cumsum(mass)[1:(end - 1)]
+    above = reverse(cumsum(reverse(mass)))[2:end]
+    ess = _tilt_ess(baseline, scores, τ, lognorm, cuts)
+    return ScoreTilt(baseline, scores, targets, τ, lognorm, ess, knots, below, above)
+end
+
+tilting_ess(d::ScoreTilt) = d.ess
+
+Base.minimum(d::ScoreTilt) = minimum(d.baseline)
+Base.maximum(d::ScoreTilt) = maximum(d.baseline)
+insupport(d::ScoreTilt, y::Real) = insupport(d.baseline, y)
+partype(d::ScoreTilt) = Float64
+
+function logpdf(d::ScoreTilt, y::Real)
+    isnan(y) && return oftype(float(y), NaN)
+    lp = logpdf(d.baseline, y)
+    lp == -Inf && return lp
+    return lp + _score_exponent(d.scores, d.tilting, y) - d.lognorm
+end
+
+pdf(d::ScoreTilt, y::Real) = exp(logpdf(d, y))
+
+_piece(d::ScoreTilt, a::Float64, b::Float64) =
+    _tilt_mass(d.baseline, d.scores, d.tilting, d.lognorm, a, b)
+
+# Probability at or below y, counted from the lower end, and above y, counted from the upper end:
+# from the nearest knot, so that both tails keep their relative accuracy.
+function _lower(d::ScoreTilt, y::Float64)
+    k = searchsortedlast(d.knots, y)
+    k == 0 && return _piece(d, Float64(minimum(d)), y)
+    return d.below[k] + _piece(d, d.knots[k], y)
+end
+
+function _upper(d::ScoreTilt, y::Float64)
+    k = searchsortedfirst(d.knots, y)
+    k > length(d.knots) && return _piece(d, y, Float64(maximum(d)))
+    return d.above[k] + _piece(d, y, d.knots[k])
+end
+
+# The knot that splits the tilt most evenly decides which end a probability is counted from.
+_low_side(d::ScoreTilt, y::Float64) =
+    y <= d.knots[min(searchsortedfirst(d.below, 0.5), length(d.knots))]
+
+function cdf(d::ScoreTilt, y::Real)
+    isnan(y) && return oftype(float(y), NaN)
+    y <= minimum(d) && return 0.0
+    y >= maximum(d) && return 1.0
+    x = Float64(y)
+    return _low_side(d, x) ? _lower(d, x) : 1 - _upper(d, x)
+end
+
+function ccdf(d::ScoreTilt, y::Real)
+    isnan(y) && return oftype(float(y), NaN)
+    y <= minimum(d) && return 1.0
+    y >= maximum(d) && return 0.0
+    x = Float64(y)
+    return _low_side(d, x) ? 1 - _lower(d, x) : _upper(d, x)
+end
+
+logcdf(d::ScoreTilt, y::Real) = log(cdf(d, y))
+logccdf(d::ScoreTilt, y::Real) = log(ccdf(d, y))
+
+# The point at which the mass of the tilt between `anchor` and it equals `need`, looked for from
+# `anchor` towards `limit`, which may be infinite. Newton steps inside a bracket, halving otherwise.
+function _mass_point(d::ScoreTilt, anchor::Float64, limit::Float64, need::Float64)
+    need > 0 || return anchor
+    direction = limit > anchor ? 1.0 : -1.0
+    near, far = anchor, limit            # the mass up to `near` is short of `need`, up to `far` not
+    y, found = anchor, 0.0               # `found` is the mass between the anchor and y
+    width = d.knots[end] > d.knots[1] ? d.knots[end] - d.knots[1] : 1.0
+    for iteration in 1:400
+        # With no far end yet, no further than twice as far from the anchor as already searched.
+        reach = isfinite(far) ? far : near + direction * max(width, 2 * abs(near - anchor))
+        candidate = y + direction * (need - found) / pdf(d, y)
+        inside = isfinite(candidate) && direction * (candidate - near) > 0 && direction * (reach - candidate) > 0
+        if !inside || iteration % 4 == 0
+            candidate = isfinite(far) ? (near + far) / 2 : reach
+        end
+        found += direction * (candidate > y ? _piece(d, y, candidate) : -_piece(d, candidate, y))
+        y = candidate
+        found > need ? (far = y) : (near = y)
+        abs(found - need) <= 1.0e-10 * need && return y
+        isfinite(far) && abs(far - near) <= 4 * eps(max(abs(near), abs(far))) && return y
+    end
+    return y
+end
+
+function quantile(d::ScoreTilt, u::Real)
+    0 <= u <= 1 || throw(DomainError(u, "a probability must be between 0 and 1"))
+    u == 0 && return Float64(minimum(d))
+    u == 1 && return Float64(maximum(d))
+    u > 0.5 && return cquantile(d, 1 - u)
+    n = length(d.knots)
+    k = searchsortedfirst(d.below, u)      # first knot with at least u below it
+    k == 1 && return _mass_point(d, d.knots[1], Float64(minimum(d)), d.below[1] - u)
+    k > n && return _mass_point(d, d.knots[n], Float64(maximum(d)), u - d.below[n])
+    return _mass_point(d, d.knots[k - 1], d.knots[k], u - d.below[k - 1])
+end
+
+function cquantile(d::ScoreTilt, v::Real)
+    0 <= v <= 1 || throw(DomainError(v, "a probability must be between 0 and 1"))
+    v == 0 && return Float64(maximum(d))
+    v == 1 && return Float64(minimum(d))
+    v > 0.5 && return quantile(d, 1 - v)
+    n = length(d.knots)
+    k = searchsortedfirst(d.above, v; rev = true)      # first knot with at most v above it
+    k == 1 && return _mass_point(d, d.knots[1], Float64(minimum(d)), v - d.above[1])
+    k > n && return _mass_point(d, d.knots[n], Float64(maximum(d)), d.above[n] - v)
+    return _mass_point(d, d.knots[k], d.knots[k - 1], v - d.above[k])
+end
+
+Base.rand(rng::AbstractRNG, d::ScoreTilt) = quantile(d, rand(rng))
+
+function Base.show(io::IO, d::ScoreTilt)
+    q = length(d.scores)
+    return print(io, "ScoreTilt(", d.baseline, "; ", q, q == 1 ? " score, target = " : " scores, targets = ",
+                 q == 1 ? d.targets[1] : d.targets, ")")
+end

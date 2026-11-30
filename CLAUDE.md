@@ -10,7 +10,7 @@ predictive density, a baseline forecast and a set of alternative scenarios, find
 that make the scenario mixture best match the reference, with concordance measured by the expected
 misclassification rate (EMR).
 
-**Status: milestone M6 of nine — the method runs end to end in one dimension, from published
+**Status: milestone M7 of nine — the method runs end to end in one dimension, from published
 percentiles to the result table, by quadrature or on draws, and reproduces the paper's
 Tables 3–6.** Implemented:
 
@@ -19,6 +19,11 @@ Tables 3–6.** Implemented:
 - entropic tilting on percentiles, `tilt` → `PercentileTilt`, `tilting_ess`
   (`src/distributions/tilted.jl`), `Scenario`, `scenario_density`, `backstop`
   (`src/scenarios/scenario.jl`; `test/test_tilting.jl`);
+- entropic tilting on general scores (a mean, a probability, any expected value),
+  `tilt(baseline, score => target)` → `ScoreTilt` (`src/distributions/score_tilt.jl`),
+  `Scenario(name; mean)` and `Scenario(name; score, target)`, and the diagnostic for scenarios
+  that cannot be told apart, `redundant` (`src/scenarios/redundancy.jl`; both in
+  `test/test_scores.jl`);
 - the evaluation layer, `EvaluationDesign`, `discretize` with `Quadrature` (deterministic, the
   default) or `MonteCarlo` (draws from the reference, the paper's method), `emr`, `ess`,
   `captured_mass` (`src/evaluation/`; `test/test_evaluation.jl`, `test/test_montecarlo.jl`);
@@ -32,15 +37,14 @@ Tables 3–6.** Implemented:
   on draws, and by the authors' own sampling procedure (`authors_procedure`) repeated several
   times. Not part of the package; a test loads it and runs it on a small sample.
 
-Not yet: tilting on general
-scores and the redundancy diagnostic (M7), plots/docs/CI (M8), several variables (M9). The milestone
+Not yet: plots/docs/CI (M8), several variables (M9). The milestone
 table in `docs/method/implementation.md` is the source of truth for what is done.
 
 ## Commands
 
 ```bash
 julia --project=. -e 'using Pkg; Pkg.test()'                 # whole suite
-TI_TAGS=evaluation julia --project=. -e 'using Pkg; Pkg.test()'   # items with a tag (comma-separated list; tags so far: core, aqua, skewt, fit, tilting, evaluation, montecarlo, weights, synthesis, replication)
+TI_TAGS=evaluation julia --project=. -e 'using Pkg; Pkg.test()'   # items with a tag (comma-separated list; tags so far: core, aqua, skewt, fit, tilting, scores, evaluation, montecarlo, weights, synthesis, replication)
 TI_NAME=Aqua julia --project=. -e 'using Pkg; Pkg.test()'    # items whose name contains the text
 julia --project=. scripts/replicate_paper.jl [draws] [runs]  # the paper's tables four ways; 10^6 and 8 by default, about two minutes
 ```
@@ -123,7 +127,23 @@ Facts that are easy to get wrong:
 - `fit_skewt` names its parameters in ASCII (`location`, `scale`, `shape`, `dof`) and returns a
   `SkewTFit`; the distribution is `.distribution`.
 - Entropic tilting of an unbounded score (a mean) does not exist for a Student-t-type baseline.
-- Redundant scenarios are reported as a diagnostic, never dropped automatically.
+  `tilt` refuses it with an explanation; there is deliberately no option to force it. The check
+  is on the tail of the integrand (`_integrable_end` in `score_tilt.jl`), not on whether a
+  quadrature returns a number: for a small tilting vector the divergence is too far out to see.
+- Redundant scenarios are reported as a diagnostic, never dropped automatically. The measure is
+  the EMR between two components, which is quadratic near 0.5: the default `atol = 1e-6` means
+  "the same density", and `1e-3` is about the authors' rule (forecasts within 0.1).
+- `tilt` picks its method by the left-hand side of the pair: numbers give a `PercentileTilt`
+  (closed form), functions a `ScoreTilt` (Newton on quadrature). Scores are stored as
+  `Vector{Any}` so that a new anonymous function compiles nothing anew; keep it that way.
+- Adaptive quadrature does not see a jump that falls between its nodes. `ScoreTilt` locates the
+  jumps of its scores itself (`_jumps`) and makes them knots; a tilt on an indicator had its
+  median wrong by 2e-4 before that. Kinks, and two jumps very close together, still need
+  `breakpoints`.
+- A `ScoreTilt` can have a tilting ESS of exactly 0 and still be a proper density (a gamma or
+  Laplace baseline tilted far enough): the square of the density ratio is not integrable.
+- The shell guard also blocks long heredocs that append Julia code to a file; write test files
+  with the file tool.
 - `cdf(TDist(ν), x)` from Distributions/StatsFuns loses relative accuracy in far tails (about
   eps·x²/ν). Do not use it as a reference in tail tests; `SkewT(0, 1, 0, ν)` is accurate there.
 - The spec already reproduces the Dec-2007 panel of the paper's Table 4 by quadrature (methodology

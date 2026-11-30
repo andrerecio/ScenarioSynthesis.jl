@@ -1,0 +1,285 @@
+#! format: off
+# Entropic tilting on general scores, and redundant scenarios: docs/method/methodology.md §6.2–6.4.
+
+@testsnippet ScoresSetup begin
+    using Distributions
+    using QuadGK
+
+    # December 2007 baseline, from the closed form (5.7).
+    BASELINE = SkewT(1.3, 1.2 / quantile(TDist(50), 0.85), 0.0, 50.0)
+
+    within(a, b, tol) = size(a) == size(b) && all(abs.(a .- b) .<= tol)
+end
+
+@testitem "Tilting on scores: cases with a known answer" tags = [:tilting, :scores] setup = [ScoresSetup] begin
+    # A mean on a normal baseline is a shift of its location; τ = δ / σ², ESS = exp(-δ² / σ²).
+    shifted = tilt(Normal(1.3, 1.1), identity => 0.5)
+    known = Normal(0.5, 1.1)
+    @test shifted isa ScoreTilt && shifted.baseline === Normal(1.3, 1.1) && shifted.targets == [0.5]
+    @test shifted.tilting ≈ [-0.8 / 1.1^2] rtol = 1e-10
+    @test within([pdf(shifted, y) for y in -4:0.5:5], [pdf(known, y) for y in -4:0.5:5], 1e-12)
+    @test within([cdf(shifted, y) for y in -4:0.5:5], [cdf(known, y) for y in -4:0.5:5], 1e-12)
+    @test within([quantile(shifted, u) for u in 0.05:0.05:0.95], [quantile(known, u) for u in 0.05:0.05:0.95], 1e-9)
+    @test tilting_ess(shifted) ≈ exp(-0.8^2 / 1.1^2) rtol = 1e-9
+    # Far tails keep their relative accuracy from either end.
+    @test cdf(shifted, -6.0) ≈ cdf(known, -6.0) rtol = 1e-8
+    @test ccdf(shifted, 8.0) ≈ ccdf(known, 8.0) rtol = 1e-8
+    @test quantile(shifted, 1e-9) ≈ quantile(known, 1e-9) atol = 1e-8
+    @test cquantile(shifted, 1e-11) ≈ cquantile(known, 1e-11) atol = 1e-8
+
+    # Mean and second moment: the normal distribution with those moments.
+    both = tilt(Normal(), (identity, abs2) => (0.3, 0.09 + 0.25))
+    @test both.tilting ≈ [0.3 / 0.25, 0.5 - 0.5 / 0.25] rtol = 1e-9
+    @test within([quantile(both, u) for u in 0.1:0.1:0.9], [quantile(Normal(0.3, 0.5), u) for u in 0.1:0.1:0.9], 1e-9)
+    # Also when the tilt is a hundred times narrower than the baseline.
+    narrow = tilt(Normal(), [identity, abs2] => [0.3, 0.09 + 1e-4])
+    @test quantile(narrow, 0.975) ≈ quantile(Normal(0.3, 0.01), 0.975) atol = 1e-9
+    # Or thirty standard deviations away from it.
+    far = tilt(Normal(), identity => 30.0)
+    @test median(far) ≈ 30 atol = 1e-8
+    @test quantile(far, 0.975) ≈ 30 + quantile(Normal(), 0.975) atol = 1e-8
+
+    # A gamma baseline keeps its shape; the search has to stay where the integral exists (τ < 1/θ).
+    gamma = tilt(Gamma(3.0, 0.4), identity => 1.5)
+    @test gamma.tilting ≈ [1 / 0.4 - 1 / 0.5] rtol = 1e-9
+    @test within([cdf(gamma, y) for y in 0.2:0.4:4], [cdf(Gamma(3.0, 0.5), y) for y in 0.2:0.4:4], 1e-11)
+    @test tilting_ess(gamma) ≈ ess(Gamma(3.0, 0.4), Gamma(3.0, 0.5)) rtol = 1e-8
+    @test minimum(gamma) == 0 && cdf(gamma, -1.0) == 0 && pdf(gamma, -1.0) == 0 && !insupport(gamma, -1.0)
+    # Laplace: mean 2τ / (1 - τ²) for |τ| < 1, and the first Newton step lands outside.
+    laplace = tilt(Laplace(0, 1), identity => 3.0)
+    @test laplace.tilting ≈ [(sqrt(10) - 1) / 3] rtol = 1e-9
+    @test quadgk(y -> y * pdf(laplace, y), -Inf, 0, Inf)[1] ≈ 3 atol = 1e-8
+    # Its ESS is zero: the square of the tilted density over the baseline's cannot be integrated.
+    @test tilting_ess(laplace) == 0
+    mild = tilt(Laplace(0, 1), identity => 0.5)
+    @test tilting_ess(mild) ≈ ess(Laplace(0, 1), mild) rtol = 1e-7
+
+    # Targets the baseline already meets: nothing to do.
+    same = tilt(Normal(1.3, 1.1), identity => 1.3)
+    @test same.tilting == [0.0]
+    @test tilting_ess(same) ≈ 1 atol = 1e-12
+end
+
+@testitem "Tilting on scores: indicators give the tilt on percentiles" tags = [:tilting, :scores] setup = [ScoresSetup] begin
+    # One region: the closed form (6.6)–(6.7), whether or not the jump is pointed out.
+    exact = tilt(BASELINE, 0.5 => -0.35)
+    below = cdf(BASELINE, -0.35)
+    for d in (tilt(BASELINE, (y -> y <= -0.35) => 0.5), tilt(BASELINE, (y -> y <= -0.35) => 0.5; breakpoints = [-0.35]))
+        @test d.tilting ≈ [log((1 - below) / below)] rtol = 1e-9
+        @test tilting_ess(d) ≈ tilting_ess(exact) rtol = 1e-9
+        @test median(d) ≈ -0.35 atol = 1e-12
+        @test within([quantile(d, u) for u in 0.05:0.05:0.95], [quantile(exact, u) for u in 0.05:0.05:0.95], 1e-9)
+        @test within([cdf(d, y) for y in -3:0.25:5], [cdf(exact, y) for y in -3:0.25:5], 1e-11)
+        @test within([pdf(d, y) for y in -3:0.25:5], [pdf(exact, y) for y in -3:0.25:5], 1e-11)
+        @test cquantile(d, 1e-9) ≈ cquantile(exact, 1e-9) atol = 1e-8
+        @test any(k -> abs(k + 0.35) < 1e-14, d.knots)
+    end
+
+    # Three regions, the scores of the paper's three-percentile case.
+    values = [-1.6, -0.35, 0.9]
+    exact3 = tilt(BASELINE, [0.15, 0.5, 0.85] => values)
+    d3 = tilt(BASELINE, (y -> y <= values[1], y -> values[1] < y <= values[2], y -> values[2] < y <= values[3]) =>
+                        (0.15, 0.35, 0.35))
+    regions = diff([0.0; cdf.(BASELINE, values); 1.0])
+    @test d3.tilting ≈ [log(m * regions[4] / (0.15 * regions[k])) for (k, m) in enumerate((0.15, 0.35, 0.35))] rtol = 1e-8
+    @test tilting_ess(d3) ≈ tilting_ess(exact3) rtol = 1e-9
+    @test within([quantile(d3, u) for u in 0.05:0.05:0.95], [quantile(exact3, u) for u in 0.05:0.05:0.95], 1e-9)
+    @test within(quantile.(d3, [0.15, 0.5, 0.85]), values, 1e-9)
+
+    # A probability rather than a percentile: four chances in five of a contraction.
+    recession = tilt(BASELINE, (y -> y < 0) => 0.8)
+    @test cdf(recession, 0.0) ≈ 0.8 atol = 1e-12
+    @test tilting_ess(recession) ≈ tilting_ess(tilt(BASELINE, 0.8 => 0.0)) rtol = 1e-9
+end
+
+@testitem "Tilting on scores: the tilted distribution" tags = [:tilting, :scores] setup = [ScoresSetup] begin
+    using StableRNGs
+
+    # A bounded score on the heavy-tailed baseline of the paper.
+    d = tilt(BASELINE, tanh => -0.2)
+    @test quadgk(y -> tanh(y) * pdf(d, y), -Inf, d.knots..., Inf)[1] ≈ -0.2 atol = 1e-9
+    @test quadgk(y -> pdf(d, y), -Inf, d.knots..., Inf)[1] ≈ 1 atol = 1e-10
+    @test logpdf(d, 0.4) ≈ logpdf(BASELINE, 0.4) + d.tilting[1] * tanh(0.4) - d.lognorm
+    @test tilting_ess(d) ≈ ess(BASELINE, d) rtol = 1e-8
+    @test 0 < tilting_ess(d) < 1
+    ys = -6:0.4:8
+    @test all(cdf(d, y) + ccdf(d, y) ≈ 1 for y in ys)
+    @test issorted([cdf(d, y) for y in ys])
+    @test within([cdf(d, quantile(d, u)) for u in 0.01:0.07:0.99], collect(0.01:0.07:0.99), 1e-10)
+    @test cdf(d, quantile(d, 1e-9)) ≈ 1e-9 rtol = 1e-7
+    @test ccdf(d, cquantile(d, 1e-9)) ≈ 1e-9 rtol = 1e-7
+    @test logcdf(d, -5.0) ≈ log(cdf(d, -5.0))
+    @test logccdf(d, 6.0) ≈ log(ccdf(d, 6.0))
+    @test quantile(d, 0) == -Inf && quantile(d, 1) == Inf && cquantile(d, 0) == Inf
+    @test cdf(d, -Inf) == 0 && cdf(d, Inf) == 1 && isnan(cdf(d, NaN)) && isnan(pdf(d, NaN))
+    @test_throws DomainError quantile(d, 1.2)
+    @test minimum(d) == -Inf && maximum(d) == Inf && insupport(d, 0.0)
+    @test sprint(show, d) == "ScoreTilt($(BASELINE); 1 score, target = -0.2)"
+    @test occursin("2 scores, targets = [0.3, 0.34]", sprint(show, tilt(Normal(), (identity, abs2) => (0.3, 0.34))))
+
+    # Draws follow the distribution function.
+    draws = sort(rand(StableRNG(11), d, 1500))
+    @test maximum(abs.([cdf(d, y) for y in draws] .- (1:1500) ./ 1500)) < 1.63 / sqrt(1500)
+
+    # A kink instead of a jump, and a score with a mean of its own on Student-t tails.
+    hinge = tilt(BASELINE, (y -> max(y, 0.0)) => 1.0; breakpoints = [0.0])
+    @test quadgk(y -> max(y, 0.0) * pdf(hinge, y), -Inf, 0, Inf)[1] ≈ 1.0 atol = 1e-8
+    squashed = tilt(TDist(3), (y -> y / sqrt(1 + y^2)) => 0.4)
+    @test quadgk(y -> y / sqrt(1 + y^2) * pdf(squashed, y), -Inf, 0, Inf)[1] ≈ 0.4 atol = 1e-9
+    @test tilting_ess(squashed) ≈ ess(TDist(3), squashed) rtol = 1e-8
+
+    # Tilts of tilts.
+    inner = tilt(BASELINE, 0.5 => 0.9)
+    onjumps = tilt(inner, tanh => 0.3)
+    @test quadgk(y -> tanh(y) * pdf(onjumps, y), -Inf, 0.9, Inf)[1] ≈ 0.3 atol = 1e-9
+    outer = tilt(onjumps, 0.5 => 0.2)
+    @test median(outer) == 0.2
+    @test cdf(outer, 0.2) ≈ 0.5
+
+    # In the two evaluators.
+    reference = SkewT(2.7, 2.2, -0.5, 3.4)
+    step = tilt(BASELINE, (y -> y <= -0.35) => 0.5)
+    design = discretize(reference, [BASELINE, d, step, tilt(BASELINE, 0.5 => -0.35)])
+    @test within(captured_mass(design), ones(4), 1e-9)
+    @test emr(design, 3) ≈ emr(design, 4) atol = 1e-9
+    @test ess(design, 3) ≈ ess(design, 4) rtol = 1e-8
+    sampled = discretize(reference, [BASELINE, d], MonteCarlo(500; rng = StableRNG(5)))
+    w = [exp(logpdf(d, y) - logpdf(reference, y)) for y in sampled.nodes]
+    @test sampled.M[:, 2] ≈ w ./ sum(w)
+end
+
+@testitem "Tilting on scores: when there is no tilt" tags = [:tilting, :scores] setup = [ScoresSetup] begin
+    message(f) = try f(); "" catch e; e isa ArgumentError ? e.msg : rethrow() end
+
+    # A mean on Student-t tails: exp(τy) cannot be integrated against the baseline for any τ ≠ 0.
+    for baseline in (TDist(5), BASELINE, SkewT(2.7, 2.2, -0.5, 3.4))
+        @test occursin("too heavy", message(() -> tilt(baseline, identity => 0.5)))
+    end
+    @test occursin("no finite variance", message(() -> tilt(TDist(1.5), identity => 0.5)))
+    # One-sided: a log-normal mean can be lowered, not raised.
+    @test occursin("too heavy", message(() -> tilt(LogNormal(0, 0.5), identity => 2.0)))
+    lower = tilt(LogNormal(0, 0.5), identity => 0.8)
+    @test quadgk(y -> y * pdf(lower, y), 0, 1, Inf)[1] ≈ 0.8 atol = 1e-9
+    # The quartic of a normal outcome cannot be raised either, however light the tails.
+    @test occursin("too heavy", message(() -> tilt(Normal(), (y -> y^4) => 6.0)))
+    @test tilt(Normal(), (y -> y^4) => 1.5).tilting[1] < 0
+
+    # Targets no distribution on the support can have, or only one without a density.
+    @test occursin("edge", message(() -> tilt(BASELINE, (y -> y <= 0.0) => 1.2)))
+    @test occursin("edge", message(() -> tilt(BASELINE, (y -> y <= 0.0) => 1.0)))
+    @test_throws ArgumentError tilt(Uniform(0, 1), identity => 1.5)
+    @test_throws ArgumentError tilt(Normal(), identity => 40.0)          # eight hundred nats away
+
+    # Scores that carry no information of their own.
+    @test occursin("linearly dependent", message(() -> tilt(Normal(), (identity, y -> 2y + 1) => (0.3, 1.6))))
+    @test occursin("constant", message(() -> tilt(Normal(), (y -> 1.0) => 1.0)))
+
+    @test_throws ArgumentError tilt(BASELINE, "median" => 1.0)
+    @test_throws DimensionMismatch tilt(BASELINE, (tanh, atan) => (0.1,))
+    @test_throws ArgumentError tilt(BASELINE, tanh => NaN)
+    @test_throws ArgumentError tilt(BASELINE, [0.5] => [1.0]; breakpoints = [1.0])   # percentiles take none
+end
+
+@testitem "Scenarios given by scores" tags = [:tilting, :scores] setup = [ScoresSetup] begin
+    baseline = Normal(1.3, 1.1)
+
+    # A point forecast taken as the mean.
+    s = Scenario("Credit crunch"; mean = -0.35)
+    d = scenario_density(baseline, s)
+    @test d isa ScoreTilt && d.targets == [-0.35]
+    @test within([cdf(d, y) for y in -3:0.5:3], [cdf(Normal(-0.35, 1.1), y) for y in -3:0.5:3], 1e-12)
+    @test sprint(show, s) == "Scenario(\"Credit crunch\", mean = -0.35)"
+    # The paper's baselines have Student-t tails, for which there is no such density.
+    @test_throws ArgumentError scenario_density(BASELINE, s)
+
+    # Any expected value: here the probability of a contraction.
+    risk = Scenario("Deep recession"; score = y -> y < 0, target = 0.8)
+    @test cdf(scenario_density(BASELINE, risk), 0.0) ≈ 0.8 atol = 1e-12
+    @test sprint(show, risk) == "Scenario(\"Deep recession\", 1 score, target = 0.8)"
+    two = Scenario("Mean and spread"; score = (identity, abs2), target = (0.5, 0.25 + 0.64))
+    @test quantile(scenario_density(baseline, two), 0.85) ≈ quantile(Normal(0.5, 0.8), 0.85) atol = 1e-9
+    @test occursin("2 scores", sprint(show, two))
+    hinge = Scenario("Upside"; score = y -> max(y, 2.0), target = 2.6, breakpoints = [2.0])
+    @test 2.0 in scenario_density(baseline, hinge).knots
+
+    @test_throws ArgumentError Scenario("x"; mean = 1.0, median = 1.0)
+    @test_throws ArgumentError Scenario("x"; mean = 1.0, score = identity, target = 1.0)
+    @test_throws ArgumentError Scenario("x"; score = identity)
+    @test_throws ArgumentError Scenario("x"; target = 1.0)
+    @test_throws ArgumentError Scenario("x"; mean = Inf)
+    @test_throws DimensionMismatch Scenario("x"; score = (identity, abs2), target = 1.0)
+    @test_throws ArgumentError Scenario("x"; median = 1.0, breakpoints = [0.0])
+
+    # In a synthesis they are the densities they stand for, and the backstop is built from them.
+    reference = Normal(0.8, 1.6)
+    means = [-0.35, 1.9, 0.6]
+    result = synthesize(reference, baseline, [Scenario("S$j"; mean = m) for (j, m) in enumerate(means)])
+    direct = synthesize(reference, baseline, [Scenario("S$j", Normal(m, 1.1)) for (j, m) in enumerate(means)])
+    @test within(result.mode.weights, direct.mode.weights, 1e-7)
+    @test result.mode.emr ≈ direct.mode.emr atol = 1e-9
+    @test within(result.tilting_ess[2:4], [exp(-(m - 1.3)^2 / 1.1^2) for m in means], 1e-9)
+    @test result.densities[5] isa PercentileTilt
+    @test within(result.densities[5].values, direct.densities[5].values, 1e-8)
+end
+
+@testitem "Redundant scenarios" tags = [:scores, :synthesis] setup = [ScoresSetup] begin
+    using Logging
+    using StableRNGs
+    TB = ScenarioSynthesis.Tealbook
+    everything(tb) = [tb.scenarios; [Scenario(name; median = forecast) for (name, forecast) in tb.excluded]]
+    baseline_of(tb) = fit_skewt(tb.baseline; fixed = (dof = 50,)).distribution
+    names(pairs) = [(pair.first, pair.second) for pair in pairs]
+
+    # The scenarios the paper leaves out (methodology §6.4) are the ones found.
+    @test names(redundant(baseline_of(TB.dec2007), everything(TB.dec2007))) ==
+          [("With better export performance", "More room to grow")]
+    found = redundant(baseline_of(TB.dec2018), everything(TB.dec2018))
+    @test names(found) == [("Baseline", "Supply constraints"), ("Baseline", "Lower oil prices"),
+                           ("Supply constraints", "Lower oil prices")]
+    @test all(pair -> pair.emr ≈ 0.5, found)
+    # Nothing among the scenarios the paper keeps, at either date or in 2019.
+    @test all(tb -> isempty(redundant(baseline_of(tb), tb.scenarios)), (TB.dec2007, TB.dec2018, TB.dec2019))
+
+    # The tolerance: a forecast one tenth from the baseline's is caught at 1e-3, as by the
+    # authors' code, and every pair is listed at 0.5, most alike first.
+    b07 = baseline_of(TB.dec2007)
+    @test names(redundant(b07, TB.dec2007.scenarios; atol = 1e-3)) == [("Baseline", "Greater cost pressure")]
+    every = redundant(b07, TB.dec2007.scenarios; atol = 0.5)
+    @test length(every) == 7 * 6 ÷ 2
+    @test issorted([pair.emr for pair in every]; rev = true)
+    # For a tilt on the median against its baseline the distance from 0.5 is δ² / 2(1 - δ²), with
+    # δ the baseline probability between the two medians.
+    δ = cdf(b07, 1.2) - 0.5
+    @test 0.5 - every[1].emr ≈ δ^2 / (2 * (1 - δ^2)) rtol = 1e-6
+    @test every[1].emr ≈ emr(b07, tilt(b07, 0.5 => 1.2)) atol = 1e-9
+    @test_throws ArgumentError redundant(b07, TB.dec2007.scenarios; atol = 0.6)
+    @test_throws ArgumentError redundant(b07, [1.0, 2.0])
+    # Distributions without names, and another name for the baseline.
+    plain = redundant(Normal(), [Normal(1, 1), Normal()]; baseline_name = "Staff forecast")
+    @test names(plain) == [("Staff forecast", "Scenario 2")]
+
+    # In a synthesis: reported, never dropped. The redundant scenarios get the baseline's weight
+    # under the posterior mode, as the paper says they would; the other weights are not unique.
+    tb = TB.dec2018
+    reference = fit_skewt(tb.outlook_at_risk).distribution
+    result = @test_logs (:warn, r"linearly dependent") synthesize(reference, baseline_of(tb), everything(tb))
+    @test length(result.names) == 8
+    @test Set(names(redundant(result))) == Set(names(found))
+    @test result.mode.weights[6] ≈ result.mode.weights[1] atol = 1e-8
+    @test result.mode.weights[7] ≈ result.mode.weights[1] atol = 1e-8
+    @test !result.mle.unique && result.mode.unique
+    text = sprint(show, MIME"text/plain"(), result)
+    @test occursin("Not distinguishable", text) && occursin("Baseline = Supply constraints", text)
+    clean = synthesize(reference, baseline_of(tb), tb.scenarios)
+    @test isempty(redundant(clean))
+    @test !occursin("Not distinguishable", sprint(show, MIME"text/plain"(), clean))
+    # The backstop counts as a component.
+    @test ("Baseline", "Backstop") in names(redundant(clean; atol = 0.5))
+
+    # On a design, components are numbered; draws tell identical columns apart just as well.
+    design = discretize(reference, [Normal(), Normal(0.5, 1), Normal()])
+    @test names(redundant(design)) == [(1, 3)]
+    sampled = discretize(reference, [Normal(), Normal(0.5, 1), Normal()], MonteCarlo(2000; rng = StableRNG(2)))
+    @test names(redundant(sampled)) == [(1, 3)]
+    @test redundant(sampled; atol = 0.5)[2].emr ≈ emr(Normal(), Normal(0.5, 1)) atol = 0.02
+end
