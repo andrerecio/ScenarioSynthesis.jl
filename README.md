@@ -9,8 +9,9 @@ statistical *predictive distributions*, which come without narratives.
 > from published percentiles to the result table: skew-$t$ densities fitted to percentiles, scenario
 > densities from point forecasts, the backstop scenario, the concordance measures and the optimal
 > weights, by deterministic quadrature or, as in the paper, on draws from the reference. The tables
-> of the paper are reproduced from its raw inputs. Not implemented yet: scenarios defined by
-> general features rather than percentiles, plots, and several variables at once. The
+> of the paper are reproduced from its raw inputs. Scenarios can also be defined by other features
+> — a mean, a probability, any expected value — and scenarios that cannot be told apart are
+> reported. Not implemented yet: plots, and several variables at once. The
 > methodology is fully specified in [`docs/method/methodology.md`](docs/method/methodology.md) and
 > the build plan, with what is done and what is not, is in
 > [`docs/method/implementation.md`](docs/method/implementation.md).
@@ -83,6 +84,8 @@ Scenario("Credit crunch"; median = -0.35)                         # a point fore
 Scenario("Credit crunch"; median = -0.35, band = (0.15, 0.85))    # plus the baseline's 70% band around it
 Scenario("Credit crunch"; percentiles = [0.15, 0.5, 0.85] => [-1.6, -0.35, 0.9])
 Scenario("Model B", Normal(1.2, 1.5))                             # a full predictive density
+Scenario("Deep recession"; score = y -> y < 0, target = 0.8)      # an expected value: here a probability
+Scenario("Credit crunch"; mean = -0.35)                           # a point forecast, taken as the mean
 ```
 
 **Entropic tilting.** A scenario known by a few percentiles gets the density closest to the baseline
@@ -95,6 +98,41 @@ quantile(crunch, 0.85)                   # 1.98
 tilting_ess(crunch)                      # 0.29: far from the baseline (1 would be no tilt at all)
 backstop(baseline, tb.scenarios)         # the backstop: lowest P15, median P50, highest P85 of the scenarios
 ```
+
+The same works for the expected value of any function of the outcome — a *score* — with the tilt
+found by Newton's method instead of a formula.
+
+```julia
+risk = tilt(baseline, (y -> y < 0) => 0.8)       # four chances in five of a contraction
+cdf(risk, 0.0)                                   # 0.8 (0.13 under the baseline)
+tilting_ess(risk)                                # 0.20
+
+shifted = tilt(Normal(1.3, 1.1), identity => 0.5)    # a mean: here the same as Normal(0.5, 1.1)
+tilt(baseline, identity => 0.5)                      # error: no such tilt exists
+```
+
+The last line fails on purpose. A tilt on the mean needs a baseline with light tails; for one with
+Student-$t$ tails, like the baselines of the paper, the tilted density cannot be normalised, and a
+number computed from a sample would be an artefact of its largest draws. Bounded scores —
+percentiles, probabilities — always work.
+
+**Redundant scenarios.** Two scenarios with the same point forecast, or a scenario whose forecast
+is the baseline's, have the same density, and their weights are not separately meaningful.
+`redundant` lists such pairs; nothing is dropped for you.
+
+```julia
+tb18 = ScenarioSynthesis.Tealbook.dec2018
+baseline18 = fit_skewt(tb18.baseline; fixed = (dof = 50,)).distribution
+everything = [tb18.scenarios; [Scenario(name; median = m) for (name, m) in tb18.excluded]]
+redundant(baseline18, everything)
+# (first = "Baseline", second = "Supply constraints", emr = 0.5)
+# (first = "Baseline", second = "Lower oil prices", emr = 0.5)
+# (first = "Supply constraints", second = "Lower oil prices", emr = 0.5)
+```
+
+These are the two scenarios the paper leaves out of its December 2018 analysis: both have the
+baseline's point forecast. `redundant(result)` does the same for a finished synthesis, and the
+printed result names such pairs.
 
 **Skew-$t$ distribution.** `SkewT(ξ, ω, α, ν)` is the Azzalini–Capitanio skew-$t$ — location, scale,
 shape, degrees of freedom — as a [Distributions.jl](https://github.com/JuliaStats/Distributions.jl)
@@ -197,14 +235,14 @@ and the effective sample size of the synthesis measures how incomplete the set i
 Done: the skew-$t$ distribution and its fit to published percentiles; EMR and effective sample size
 by deterministic quadrature and by Monte Carlo importance sampling; optimal weights (maximum likelihood and posterior mode, with or without
 the constraint that no scenario outweighs the baseline); scenario densities from medians or sets of
-percentiles by entropic tilting; the backstop; the one-call synthesis and its table; the inputs of
+percentiles by entropic tilting, and from means, probabilities or other expected values; the
+backstop; a diagnostic for redundant scenarios; the one-call synthesis and its table; the inputs of
 the paper's case study; and the replication of the paper's Tables 3 to 6 from those inputs. One
 column is deliberately not matched: the effective sample sizes of Table 5, which the paper's Monte
 Carlo estimate overstates (by ten points for the baseline; see the methodology, §10.5).
 
 Still to come:
 
-- Entropic tilting on general scores, and a diagnostic for redundant scenarios.
 - Plots as a Makie extension; documentation site.
 - Several outcome variables at once.
 

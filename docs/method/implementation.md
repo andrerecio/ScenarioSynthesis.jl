@@ -9,10 +9,10 @@ Risk* (arXiv:2505.05193 / FEDS 2025-036) and the authors' MATLAB replication fil
 EMR and ESS), M3 (the weight optimiser) and M4 (entropic tilting on percentiles, backstop, scenario
 interface, one-call synthesis and result table, case-study inputs), M5 (skew-$t$ fit to
 percentiles; [P] Tables 3–6 from the raw inputs) and M6 (Monte Carlo evaluator; the authors'
-sample-based procedure as a replication script) are implemented and tested; the method of [P] runs
-end to end in one dimension, from published percentiles to the result table, by quadrature or on
-draws. M7–M9 are not started.** API names for the remaining milestones are *planned* and may
-change.
+sample-based procedure as a replication script) and M7 (entropic tilting on general scores; the
+redundancy diagnostic) are implemented and tested; the method of [P] runs end to end in one
+dimension, from published percentiles to the result table, by quadrature or on draws. M8–M9 are
+not started.** API names for the remaining milestones are *planned* and may change.
 
 This plan merges two independent designs: the one drafted while writing the methodology, and a separate
 design review. Where they disagreed, the choice and the reason are in
@@ -89,9 +89,12 @@ tilt(baseline, probs => values)                     # -> PercentileTilt: pdf, cd
 tilting_ess(tilted)                                 # (6.7)
 backstop(baseline, scenarios; probs = (0.15, 0.5, 0.85))
 
-# C3–C4  still planned (M7)
-Scenario(name; score, target)                       # general scores            -> entropic tilt by Newton
-redundant(baseline, scenarios; atol)                # diagnostic: reports pairs, never drops
+# C3–C4  general scores, redundancy                 (built, M7)
+Scenario(name; mean = m)                            # point forecast as mean    -> entropic tilt by Newton
+Scenario(name; score, target, breakpoints = [])     # expected values of functions of the outcome
+tilt(baseline, score => target; breakpoints = [])   # -> ScoreTilt: pdf, cdf, quantile, rand; also scores => targets
+redundant(baseline, scenarios; atol = 1e-6)         # diagnostic: reports pairs (first, second, emr), never drops
+redundant(result; atol);  redundant(design; atol)   # the same for a finished synthesis or a design
 
 # C5–C6  evaluation, concordance                    (built, M2 and M6)
 Quadrature(; rtol = 1e-10, order = 12, breakpoints = [])   # 1-D, deterministic
@@ -240,7 +243,49 @@ constraint on/off cost nothing once the masses exist.
   reference sample; percentiles by resampling) for like-for-like comparison with the published digits.
   As built (M6) it is a script rather than an option of the package: see §4.4.
 
-**As built (M4): percentile regions only; general scores are M7.**
+**As built (M7): general scores** (`src/distributions/score_tilt.jl`, `test/test_scores.jl`).
+
+- `ScoreTilt` is a Distributions.jl distribution holding the baseline, the scores, the targets,
+  the tilting vector and the log normaliser. `tilt(baseline, scores => targets)` chooses between
+  it and `PercentileTilt` by what is on the left of the pair: numbers or functions.
+- The tilting vector minimises $K$ of methodology (6.4a) by Newton's method with step halving,
+  on integrals computed by `quadgk` over the support cut at quantiles of the baseline (the mesh
+  of the quadrature evaluator), at the user's `breakpoints` and at the jumps of the scores. One
+  integration returns $K$, its gradient and its Hessian. The Hessian is factorised in units of
+  the scores' standard deviations, so linear dependence is a test on correlations.
+- **Jumps are found, not asked for.** An adaptive rule does not see a jump that falls between its
+  nodes close to an end of a piece: the median of a tilt on an indicator came out wrong by
+  $2\times10^{-4}$ before this. Every eighth of a gap between two knots across which a score
+  changes is halved down to two neighbouring numbers; a change that has not shrunk is a jump.
+  `breakpoints` remains for kinks and for two jumps closer than that.
+- **Existence** (methodology §6.3). A candidate step is accepted only where the integral is
+  finite, decided by the tail of the log integrand at distances $10^{50}$ and $10^{100}$ baseline
+  spreads (nearer if the scores cannot be evaluated there). Refusals carry the reason: tails too
+  heavy for the score, no finite variance under the baseline, target at or beyond the edge of the
+  score's range, target more than 500 nats from the baseline. There is no option to force a tilt
+  that does not exist; truncating the baseline is the way to ask for one that does.
+- Distribution function and quantiles: the mass of each piece between knots is tabulated from
+  both ends, so $F$ and $1-F$ keep their relative accuracy ($10^{-9}$ quantiles agree with the
+  normal ones to $10^{-8}$); a value needs one short integral, a quantile a bracketed Newton
+  search on them. Sampling inverts the distribution function.
+- Scores are stored untyped: nothing is compiled anew for each new function (40 ms was).
+- Cost with a skew-$t$ baseline: 3 ms for a tilt, 0.15 ms for a distribution-function value,
+  0.02–0.2 ms for a quantile. The Dec-2007 synthesis with one such scenario added takes 0.05 s,
+  against 0.04 s without it.
+- In the evaluators: the quadrature mesh takes the tilt's knots and quantiles; the Monte Carlo
+  evaluator computes the shared baseline once, as for tilts on percentiles.
+- Accuracy against closed forms: indicators against (6.6)–(6.7) ($10^{-9}$ in quantiles and ESS),
+  mean and variance on a normal baseline, also when the tilt is a hundred times narrower than the
+  baseline or thirty standard deviations away, the gamma and Laplace families.
+- Not done: scores of several variables (M9); a starting point other than $\tau=0$, needed only
+  when the scores have no variance under the baseline but the tilt exists.
+
+**As built (M7): redundancy** (`src/scenarios/redundancy.jl`). The measure is the EMR between two
+components (methodology §6.4, (6.8)), computed from the columns of a design; before a synthesis the
+design is built against the equal-weight mixture of the components, which covers each of them.
+The printed result of `synthesize` names the pairs within $10^{-6}$ of 0.5. Nothing is dropped.
+
+**As built (M4): percentile regions.**
 
 - `PercentileTilt` (`src/distributions/tilted.jl`) is a Distributions.jl distribution holding the
   baseline, the targets and the scale factor of each interval, (6.6). Density, c.d.f., survival
@@ -327,8 +372,7 @@ $\beta_i$, mass matrix $M$; $\pi_{pf}(\alpha)=\sum_i\beta_iF_i/(\beta_i+F_i)$ wi
   allocation.
 - `converged = false` (with a warning) when a piece is still not resolved after 40 halvings or
   the tail masses have not died out.
-- Not covered: densities without `quantile` (planned for general scenario objects in M4/M7:
-  breakpoints from the reference and the user only); element types other than `Float64`.
+- Not covered: densities without `quantile`; element types other than `Float64`.
 
 **As built (M6, `src/evaluation/montecarlo.jl`, `scripts/replicate_paper.jl`).**
 
@@ -482,8 +526,8 @@ Single module file with `include`s by topic, as in the author's other packages.
 
 ```
 src/ScenarioSynthesis.jl
-src/distributions/   skewt.jl  quantile_fit.jl  tilted.jl
-src/scenarios/       scenario.jl  tilting.jl  backstop.jl  redundancy.jl
+src/distributions/   skewt.jl  quantile_fit.jl  tilted.jl  score_tilt.jl
+src/scenarios/       scenario.jl  redundancy.jl      (the backstop is in scenario.jl)
 src/evaluation/      design.jl  quadrature.jl  montecarlo.jl  concordance.jl
 src/optimize/        objective.jl  barrier.jl
 src/synthesis.jl     (results and their display are in it; plot stubs come with M8)
@@ -522,7 +566,8 @@ TestItems with tags; `StableRNG` wherever random numbers are drawn.
 |---|---|
 | Skew-$t$ | c.d.f. (5.4) vs integral of the density for $\nu\in\{1,1.5,3,3.4,50,\infty\}$, $\vert\alpha\vert\le30$; $\alpha=0$ equals `TDist`; $\nu=\infty,\alpha=1$ gives $\Phi(z)^2$; reflection $F(z;\alpha)=1-F(-z;-\alpha)$; $F(\xi)=\tfrac12-\arctan(\alpha)/\pi$; quantile/c.d.f. round trip (the [M] docstring case: shape 3, df 5, levels 0.25/0.5/0.75); the four cumulant rows of §5.1; `rand` vs c.d.f. |
 | Fit | exact recovery of quantiles generated from a known skew-$t$; closed form (5.7): 1.146 for Dec 2007; objective no worse than at the published parameters |
-| Tilting | closed form vs Newton; tilted quantiles hit targets; ESS formula (6.7); mean score on a Gaussian baseline equals a location shift; mean score on a $t$ baseline is refused |
+| Tilting | closed form vs Newton; tilted quantiles hit targets; ESS formula (6.7); mean score on a Gaussian baseline equals a location shift; mean score on a $t$ baseline is refused; gamma and Laplace baselines, where the search must stay inside the set on which the integral is finite; targets at or beyond the edge; dependent and constant scores |
+| Redundancy | the scenarios [P] excludes are the pairs found, and no others; (6.8); equal posterior-mode weights for redundant components |
 | EMR / ESS | identical densities → 0.5 and 100%; $N(0,1)$ vs $N(a,1)$: ESS $=e^{-a^2}$, KL $=a^2/2$, bounds (3.4), $\pi_{pf}(a=1)=0.398$; $U(0,1)$ vs $U(0,2)$: $1/3$ by quadrature, $0.5$ with self-normalised weights (documents the pitfall) |
 | Optimiser | reference built as a known mixture returns the mixing probabilities with $\pi_{pf}=0.5$; brute-force grid for $K\le3$; KKT residuals and multiplier signs; identity $\lambda_0=\sum\alpha_jg_j+K\epsilon$; floor (4.8); exact ties under the modal constraint; duplicate columns |
 | Evaluators | Monte Carlo within a few standard errors of quadrature; the sample formulas (8.1)–(8.2) reproduced exactly on the draws; what a sample cannot see (mass outside the support, a divergent $\int p_j^2/p$) |
@@ -562,6 +607,10 @@ tight tolerance to catch regressions.
 | Optimiser | in-house active-set Newton (§4.5, as built) | Optim.jl / JuMP+Ipopt: heavy for a 5–20 variable concave problem with analytic derivatives. Barrier Newton with an active-set polish (the original plan): two stages and a barrier parameter to reach the same exact ties and zeros |
 | Keyword for $\epsilon$ | ASCII `epsilon` | `ε`: in the Julia REPL `\epsilon` completes to the lunate `ϵ`, a different character, so a Greek keyword would fail for most users who type it |
 | Redundant scenarios | reported, never dropped automatically | [M] drops by a floating-point threshold. Replication scripts list exclusions explicitly |
+| Measure of redundancy | EMR between two components, within `atol` of 0.5 | distance between point forecasts as in [M]: undefined for scenarios that are densities or tilts on other scores. Total variation: a first-order scale that is easier to read, but a second measure next to the one the package is about |
+| Tilting on general scores | Newton on integrals of the baseline density, refusing tilts that do not exist | Newton on a baseline sample as in [M]: returns a number also when there is no tilt (a mean on Student-$t$ tails) |
+| Jumps of the scores | located automatically, `breakpoints` for the rest | required from the user: easy to forget, and the error is silent |
+| Forcing a tilt that does not exist | no option | a `force` keyword (the first plan): nothing well defined to return; truncate the baseline instead |
 | Result table | `NamedTuple` of columns | Tables.jl dependency: outside the agreed dependency set, and not needed |
 | Input data | Julia constants | TOML files under `data/`: file I/O at load time for a few dozen numbers |
 | Sample-only inputs (no density) | not supported directly — fit a density first | kernel density extension: possible later, not core |
@@ -579,7 +628,7 @@ Each is independently testable. Risk: L / M / H.
 | M4 | Entropic tilting (closed form), backstop, scenario API, results and table; [P] Table 4 (Dec 2007) and Table 6 from published parameters | replication within tolerance — **done** | L (already prototyped) |
 | M5 | Quantile fit; [P] Table 3, then Tables 4–6 from raw percentiles, including the skewed Dec-2018 baseline | fitted quantiles match; tables within tolerance — **done** | H (weak identification) |
 | M6 | Monte Carlo evaluator; [M]-style sample mode; agreement with quadrature | evaluator tests pass; $n=10^6$ script reproduces the tables — **done** | L |
-| M7 | Newton tilting for general scores; redundancy diagnostic | tilting tests pass | M |
+| M7 | Newton tilting for general scores; redundancy diagnostic | tilting tests pass — **done** | M |
 | M8 | Makie extension, figures of [P], Documenter site, CI, README examples | docs build; CI green on 1.10 and current | L |
 | M9 | Multivariate tilting on per-dimension percentiles | tests on synthetic joint densities | M (no published target) |
 

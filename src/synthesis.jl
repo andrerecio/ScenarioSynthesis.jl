@@ -103,7 +103,8 @@ function synthesize(reference::ContinuousUnivariateDistribution,
     # Distance of each component from the baseline: exact for a tilt of it, by quadrature otherwise.
     distance = map(densities) do d
         d === baseline ? 1.0 :
-        (d isa PercentileTilt && d.baseline === baseline) ? tilting_ess(d) : Float64(ess(baseline, d))
+        (d isa Union{PercentileTilt,ScoreTilt} && d.baseline === baseline) ? tilting_ess(d) :
+        Float64(ess(baseline, d))
     end
     return SynthesisResult(names, reference, densities, design, mode, mle, distance, levels,
                            has_backstop)
@@ -156,6 +157,8 @@ function summary_table(result::SynthesisResult)
             mode = [result.mode.weights; na])
 end
 
+redundant(result::SynthesisResult; atol::Real = 1.0e-6) = _redundant(result.design, result.names, atol)
+
 function Base.show(io::IO, result::SynthesisResult)
     return print(io, "SynthesisResult(", length(result.densities), " components, emr = ",
                  round(result.mode.emr; digits = 4), ", ess = ", round(result.mode.ess; digits = 4), ")")
@@ -193,6 +196,9 @@ function Base.show(io::IO, ::MIME"text/plain", result::SynthesisResult)
           @sprintf("%.1f", 100 * (1 - result.mode.ess)), "%")
     tied = result.names[findall(result.mode.tied)]
     isempty(tied) || print(io, "\nHeld at the weight of the baseline: ", join(tied, ", "))
+    same = redundant(result)
+    isempty(same) || print(io, "\nNot distinguishable, so their weights are not separately meaningful: ",
+                           join((pair.first * " = " * pair.second for pair in same), "; "))
     (result.mode.converged && result.mle.converged) || print(io, "\nThe weight search did NOT converge.")
     result.design.converged || print(io, "\nThe evaluation of the densities did NOT reach its tolerance.")
     return nothing
