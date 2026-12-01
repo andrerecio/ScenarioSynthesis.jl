@@ -11,10 +11,24 @@ statistical *predictive distributions*, which come without narratives.
 > weights, by deterministic quadrature or, as in the paper, on draws from the reference. The tables
 > of the paper are reproduced from its raw inputs. Scenarios can also be defined by other features
 > — a mean, a probability, any expected value — and scenarios that cannot be told apart are
-> reported. Not implemented yet: plots, and several variables at once. The
+> reported. Results are plotted with Makie. Not implemented yet: several variables at once. The
 > methodology is fully specified in [`docs/method/methodology.md`](docs/method/methodology.md) and
 > the build plan, with what is done and what is not, is in
 > [`docs/method/implementation.md`](docs/method/implementation.md).
+
+Documentation: <https://andrerecio.github.io/ScenarioSynthesis.jl/dev/> — a walk through the paper's
+case study, a guide to each part, the plots, the method and the reference of every function.
+
+## Installation
+
+The package is not registered. From the Julia package prompt (`]`):
+
+```
+pkg> add https://github.com/andrerecio/ScenarioSynthesis.jl
+```
+
+Julia 1.10 or later. Plots need a [Makie](https://docs.makie.org) backend such as CairoMakie,
+installed separately.
 
 ## Quick start
 
@@ -74,6 +88,15 @@ cdf(f, 0.0)                            # probability of negative growth: 0.18 (r
 
 Options: `backstop = false`, `modal_baseline = false` (let scenarios outweigh the baseline),
 `epsilon` (strength of the prior), `probs` (percentiles to report).
+
+With a Makie backend loaded, the result is drawn in one call:
+
+```julia
+using CairoMakie
+plot_synthesis(result)                 # reference, baseline and synthesis: densities and c.d.f.s
+plot_scenarios(result)                 # each scenario's density over the baseline's, with its weight
+save("synthesis.png", plot_synthesis(result; limits = (-6, 8)))
+```
 
 ## Building blocks
 
@@ -197,6 +220,15 @@ synthesis_weights(design; epsilon = 0)                   # maximum likelihood: t
 synthesis_weights(design; modal_baseline = false)        # the baseline may be outweighed
 ```
 
+**Plots.** `plot_densities` and `plot_cdfs` draw any distributions, with the jumps of tilted
+densities as vertical steps; the versions ending in `!` draw into a Makie axis of your own.
+
+```julia
+using CairoMakie
+plot_densities("Reference" => reference, "Baseline" => baseline, "Credit crunch" => crunch)
+plot_scenarios(baseline, tb.scenarios)                   # before any synthesis
+```
+
 ## The method in brief
 
 A policy institution has a **baseline** forecast $p_0(y)$, a set of **alternative scenarios**
@@ -237,13 +269,14 @@ by deterministic quadrature and by Monte Carlo importance sampling; optimal weig
 the constraint that no scenario outweighs the baseline); scenario densities from medians or sets of
 percentiles by entropic tilting, and from means, probabilities or other expected values; the
 backstop; a diagnostic for redundant scenarios; the one-call synthesis and its table; the inputs of
-the paper's case study; and the replication of the paper's Tables 3 to 6 from those inputs. One
+the paper's case study; the replication of the paper's Tables 3 to 6 from those inputs; plots as a
+Makie extension, and the paper's Figures 1 to 5 redrawn with them; a documentation site; tests on
+Julia 1.10 and the current release at every change. One
 column is deliberately not matched: the effective sample sizes of Table 5, which the paper's Monte
 Carlo estimate overstates (by ten points for the baseline; see the methodology, §10.5).
 
 Still to come:
 
-- Plots as a Makie extension; documentation site.
 - Several outcome variables at once.
 
 The order of work and the acceptance criteria are in
@@ -264,6 +297,15 @@ exact, on draws, and by the authors' own sampling procedure repeated several tim
 
 ```bash
 julia --project=. scripts/replicate_paper.jl                 # 10^6 draws, 8 runs: about two minutes
+```
+
+`scripts/paper_figures.jl` redraws the paper's Figures 1 to 5. It and the documentation site use
+the environment in `docs/`, which has the plotting packages.
+
+```bash
+julia --project=docs -e 'using Pkg; Pkg.instantiate()'       # once
+julia --project=docs scripts/paper_figures.jl                # PNG files into ./figures
+julia --project=docs docs/make.jl                            # the site, into docs/build
 ```
 
 ## Reference

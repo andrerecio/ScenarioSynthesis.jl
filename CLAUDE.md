@@ -10,9 +10,9 @@ predictive density, a baseline forecast and a set of alternative scenarios, find
 that make the scenario mixture best match the reference, with concordance measured by the expected
 misclassification rate (EMR).
 
-**Status: milestone M7 of nine — the method runs end to end in one dimension, from published
-percentiles to the result table, by quadrature or on draws, and reproduces the paper's
-Tables 3–6.** Implemented:
+**Status: milestone M8 of nine — the method runs end to end in one dimension, from published
+percentiles to the result table and its plots, by quadrature or on draws, and reproduces the
+paper's Tables 3–6 and Figures 1–5.** Implemented:
 
 - `SkewT` (`src/distributions/skewt.jl`; `test/test_skewt.jl`) and its fit to percentiles,
   `fit_skewt` → `SkewTFit` (`src/distributions/quantile_fit.jl`; `test/test_fit.jl`);
@@ -35,23 +35,39 @@ Tables 3–6.** Implemented:
   `test/test_synthesis.jl`;
 - `scripts/replicate_paper.jl`: the paper's tables next to three computations of them — exact,
   on draws, and by the authors' own sampling procedure (`authors_procedure`) repeated several
-  times. Not part of the package; a test loads it and runs it on a small sample.
+  times. Not part of the package; a test loads it and runs it on a small sample;
+- plots, `plot_synthesis`, `plot_scenarios`, `plot_densities`, `plot_cdfs` and the last two
+  with `!`: declared and documented in `src/plots.jl`, with methods in the Makie extension
+  `ext/ScenarioSynthesisMakieExt.jl` (`test/test_plots.jl`); `scripts/paper_figures.jl` redraws
+  the paper's Figures 1–5 with them;
+- the documentation site (`docs/make.jl`, `docs/src/`) and CI (`.github/workflows/CI.yml`:
+  tests on Julia 1.10 and the current release, docs build, deployment to `gh-pages` from
+  `main`).
 
-Not yet: plots/docs/CI (M8), several variables (M9). The milestone
+Not yet: several variables (M9). The milestone
 table in `docs/method/implementation.md` is the source of truth for what is done.
 
 ## Commands
 
 ```bash
 julia --project=. -e 'using Pkg; Pkg.test()'                 # whole suite
-TI_TAGS=evaluation julia --project=. -e 'using Pkg; Pkg.test()'   # items with a tag (comma-separated list; tags so far: core, aqua, skewt, fit, tilting, scores, evaluation, montecarlo, weights, synthesis, replication)
+TI_TAGS=evaluation julia --project=. -e 'using Pkg; Pkg.test()'   # items with a tag (comma-separated list; tags so far: core, aqua, skewt, fit, tilting, scores, evaluation, montecarlo, weights, synthesis, replication, plots)
 TI_NAME=Aqua julia --project=. -e 'using Pkg; Pkg.test()'    # items whose name contains the text
 julia --project=. scripts/replicate_paper.jl [draws] [runs]  # the paper's tables four ways; 10^6 and 8 by default, about two minutes
+julia --project=docs -e 'using Pkg; Pkg.instantiate()'       # once: the environment with Documenter and CairoMakie
+julia --project=docs docs/make.jl                            # the documentation site into docs/build; runs every example
+julia --project=docs scripts/paper_figures.jl [dir] [format] # the paper's figures; ./figures and png by default
+julia +1.10 --project=. -e 'using Pkg; Pkg.test()'           # the oldest supported Julia (juliaup channel 1.10); see below
 ```
 
 Tests are `@testitem`s (TestItems + TestItemRunner) in `test/test_*.jl`; `test/runtests.jl` applies the
-`TI_TAGS` / `TI_NAME` filters and restricts discovery to `test/`. There is no formatter config, no CI
-and no Documenter site yet.
+`TI_TAGS` / `TI_NAME` filters and restricts discovery to `test/`. There is no formatter config.
+
+CI (`.github/workflows/CI.yml`) runs the suite on Julia 1.10 and the current release and builds
+the documentation on every pull request; on `main` it deploys the site to `gh-pages`. To run the
+suite on 1.10 locally, do it in a copy of the tree without `Manifest.toml` (the one in the
+working directory is written by the current Julia and is not committed):
+`git ls-files -co --exclude-standard -z | rsync -a --from0 --files-from=- . <copy>`.
 
 A Kaimon MCP session can be used for Julia work (`start_session` on this project, then `ex`). The
 shell command guard on this machine has blocked long inline `julia - <<EOF` and `python3 - <<EOF`
@@ -144,6 +160,21 @@ Facts that are easy to get wrong:
   Laplace baseline tilted far enough): the square of the density ratio is not integrable.
 - The shell guard also blocks long heredocs that append Julia code to a file; write test files
   with the file tool.
+- Plots: Makie is a weak dependency. Everything that can be tested without it (where a curve is
+  evaluated, the range) is in `src/plots.jl`; the extension only draws. A new distribution type
+  with jumps needs a `_jump_points` method there, or its jumps are drawn as slopes. The ends of
+  a bounded support are deliberately not jump points: `pdf(Gamma(0.5), nextfloat(0.0))` is
+  about 1e161 and would set the scale of the plot.
+- `mean`, `var` and other moments are not defined for `PercentileTilt` and `ScoreTilt`; calling
+  `mean` falls through to a generic method with an unhelpful error. Use quantiles in examples.
+- The methodology page of the site is `docs/method/methodology.md`, converted by
+  `docs/make.jl` at build time (`docs/src/methodology.md` is generated and ignored). Keep its
+  display formulas between double dollar signs on their own, its tables free of blank lines
+  between rows, and its section links in GitHub's anchor form; a link to a section that does
+  not exist stops the build. `[text](@ref)` to a heading that occurs on two pages (Plots,
+  Scenarios) fails: link to the file instead.
+- In an `@example` block of the docs a figure is shown by ending the block with it; the
+  examples run at every build, so keep them fast (no `MonteCarlo(10^6)`).
 - `cdf(TDist(ν), x)` from Distributions/StatsFuns loses relative accuracy in far tails (about
   eps·x²/ν). Do not use it as a reference in tail tests; `SkewT(0, 1, 0, ν)` is accurate there.
 - The spec already reproduces the Dec-2007 panel of the paper's Table 4 by quadrature (methodology

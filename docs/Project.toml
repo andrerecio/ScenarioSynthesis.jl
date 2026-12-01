@@ -1,0 +1,12 @@
+[deps]
+CairoMakie = "13f3f980-e62b-5c42-98c6-ff1f3baf88f0"
+Distributions = "31c24e10-a181-5473-b8eb-7969acd0382f"
+Documenter = "e30172f5-a6a5-5a46-863b-614d45cd2de4"
+ScenarioSynthesis = "396b6d95-d55d-493f-a7f6-b2d168c0dfe6"
+
+[sources]
+ScenarioSynthesis = {path = ".."}
+
+[compat]
+CairoMakie = "0.15"
+Documenter = "1"

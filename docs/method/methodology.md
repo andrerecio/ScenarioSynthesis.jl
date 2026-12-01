@@ -31,9 +31,7 @@ are marked *(own derivation)*, *(own note)* or *(own check)*.
 |---|---|---|
 | **[P]** | Adrian, Giannone, Luciani, West (2025), *Scenario Synthesis and Macroeconomic Risk*. arXiv:2505.05193; also Finance and Economics Discussion Series 2025-036, Federal Reserve Board, doi:10.17016/FEDS.2025.036 | LaTeX source: `docs/reference/paper/arXiv-2505.05193v1/ScenarioSynthesis2025.tex`; FEDS PDF: `docs/reference/code/AGLW_ReplicationFiles/` |
 | **[M]** | The authors' MATLAB replication files for [P] (`AGLW_CreateDistributions.m`, `AGLW_main.m`, `auxfiles/`) | `docs/reference/code/AGLW_ReplicationFiles/` |
-
 | **[T]** | The Federal Reserve documents the inputs come from: Greenbook Part 1 of 5 Dec 2007, Tealbook A of 7 Dec 2018, Tealbook A of 26 Nov 2019 | `docs/reference/tealbook/` (`FOMC20071211gbpt120071205.pdf`, `FOMC20181219tealbooka20181207.pdf`, `FOMC20191211tealbooka20191126.pdf`, from `federalreserve.gov/monetarypolicy/files/`) |
-
 | **[H]** | Herbst, Konzem, Scofield (2026), *Alternative Scenarios at the Federal Reserve from 1968 to 2020: Data, Interpretation, and Evaluation*, FEDS 2026-033, doi:10.17016/FEDS.2026.033 — background on the scenarios themselves, **not** a source for the method | `docs/reference/paper/feds2026033/2026033pap.pdf` |
 
 The arXiv and FEDS versions are the same paper. `docs/reference/` is local only and is not part of the
