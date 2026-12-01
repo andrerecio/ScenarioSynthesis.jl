@@ -15,7 +15,8 @@ entropic tilting on percentiles or on other expected values, [`tilt`](@ref), the
 [`EvaluationDesign`](@ref) built by [`discretize`](@ref), by quadrature or on draws
 ([`MonteCarlo`](@ref)); and the optimal weights,
 [`synthesis_weights`](@ref). The inputs of the paper's case study are in
-[`ScenarioSynthesis.Tealbook`](@ref).
+[`ScenarioSynthesis.Tealbook`](@ref). With a Makie backend loaded, [`plot_synthesis`](@ref),
+[`plot_scenarios`](@ref), [`plot_densities`](@ref) and [`plot_cdfs`](@ref) draw the results.
 
 Work in progress: see `docs/method/implementation.md` for what is done and what is not. The
 specification is in `docs/method/methodology.md`.
@@ -46,6 +47,7 @@ include("optimize/weights.jl")
 include("scenarios/scenario.jl")
 include("scenarios/redundancy.jl")
 include("synthesis.jl")
+include("plots.jl")
 include("data/tealbook.jl")
 
 export SkewT, SkewTFit, fit_skewt, PercentileTilt, ScoreTilt, tilt, tilting_ess
@@ -53,5 +55,6 @@ export EvaluationDesign, EvaluationMethod, Quadrature, MonteCarlo, captured_mass
 export SynthesisWeights, default_epsilon, synthesis_weights
 export Scenario, scenario_density, backstop, redundant
 export SynthesisResult, synthesize, summary_table, mixture
+export plot_densities, plot_densities!, plot_cdfs, plot_cdfs!, plot_synthesis, plot_scenarios
 
 end # module ScenarioSynthesis

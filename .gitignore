@@ -5,6 +5,8 @@ docs/reference/
 Manifest*.toml
 LocalPreferences.toml
 docs/build/
+docs/src/methodology.md
+/figures/
 *.jl.cov
 *.jl.*.cov
 *.jl.mem

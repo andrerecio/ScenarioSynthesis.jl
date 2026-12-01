@@ -1,0 +1,62 @@
+# Builds the documentation site. From the root of the repository:
+#
+#   julia --project=docs -e 'using Pkg; Pkg.instantiate()'    # once
+#   julia --project=docs docs/make.jl                         # into docs/build
+#
+# The examples in the pages are run, figures included, so the build is also a test of them.
+
+using CairoMakie
+using Documenter
+using ScenarioSynthesis
+
+CairoMakie.activate!(; type = "png", px_per_unit = 2)
+
+const REPOSITORY = "github.com/andrerecio/ScenarioSynthesis.jl"
+
+# The specification of the method is kept in docs/method, where it is read on GitHub and by
+# whoever works on the code. The site shows the same text: a copy is made at each build, with
+# the display formulas, written between double dollar signs, turned into the fenced blocks that
+# Documenter understands, the links to its own sections turned into cross-references, and the
+# links to files of the repository pointed at GitHub.
+github_anchor(heading) = replace(replace(lowercase(heading), r"[^\p{L}\p{N} _-]" => ""), ' ' => '-')
+
+function method_page()
+    text = read(joinpath(@__DIR__, "method", "methodology.md"), String)
+    text = replace(text, r"\$\$(.*?)\$\$"s => s"```math\1```")
+    headings = Dict(github_anchor(m[1]) => m[1] for m in eachmatch(r"^#+ (.+)$"m, text))
+    text = replace(text, r"\]\(#[^)]+\)" => function (link)
+        anchor = link[4:(end - 1)]
+        haskey(headings, anchor) ||
+            error("docs/method/methodology.md links to a section that does not exist: #$anchor")
+        return "](@ref \"" * headings[anchor] * "\")"
+    end)
+    text = replace(text, r"\]\((implementation\.md[^)]*)\)" =>
+                             SubstitutionString("](https://$REPOSITORY/blob/main/docs/method/\\1)"))
+    header = """
+             ```@meta
+             EditURL = "https://$REPOSITORY/blob/main/docs/method/methodology.md"
+             ```
+
+             """
+    write(joinpath(@__DIR__, "src", "methodology.md"), header * text)
+    return nothing
+end
+method_page()
+
+makedocs(;
+    sitename = "ScenarioSynthesis.jl",
+    authors = "Andrea Recine",
+    modules = [ScenarioSynthesis],
+    format = Documenter.HTML(; canonical = "https://andrerecio.github.io/ScenarioSynthesis.jl",
+                             edit_link = "main", prettyurls = get(ENV, "CI", "false") == "true",
+                             size_threshold_ignore = ["methodology.md"]),
+    pages = ["Home" => "index.md",
+             "The case study of the paper" => "case_study.md",
+             "Building blocks" => "guide.md",
+             "Plots" => "plots.md",
+             "Method" => "methodology.md",
+             "Reference" => "api.md"],
+    checkdocs = :exports,
+)
+
+deploydocs(; repo = REPOSITORY * ".git", devbranch = "main", push_preview = false)

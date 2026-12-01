@@ -10,9 +10,10 @@ EMR and ESS), M3 (the weight optimiser) and M4 (entropic tilting on percentiles,
 interface, one-call synthesis and result table, case-study inputs), M5 (skew-$t$ fit to
 percentiles; [P] Tables 3–6 from the raw inputs) and M6 (Monte Carlo evaluator; the authors'
 sample-based procedure as a replication script) and M7 (entropic tilting on general scores; the
-redundancy diagnostic) are implemented and tested; the method of [P] runs end to end in one
-dimension, from published percentiles to the result table, by quadrature or on draws. M8–M9 are
-not started.** API names for the remaining milestones are *planned* and may change.
+redundancy diagnostic) and M8 (plots as a Makie extension, the figures of [P], the documentation
+site, continuous integration) are implemented and tested; the method of [P] runs end to end in one
+dimension, from published percentiles to the result table and its figures, by quadrature or on
+draws. M9 is not started.** API names for the remaining milestone are *planned* and may change.
 
 This plan merges two independent designs: the one drafted while writing the methodology, and a separate
 design review. Where they disagreed, the choice and the reason are in
@@ -121,6 +122,14 @@ mixture(result; weights = :mode)                    # the synthesis as a Mixture
 
 # C9  data                                          (built, M4)
 ScenarioSynthesis.Tealbook.dec2007, .dec2018, .dec2019
+
+# C10  plots, with a Makie backend loaded           (built, M8)
+plot_synthesis(result; limits = nothing, npoints = 400)          # -> Figure
+plot_scenarios(result; ncols = 2)                                # or (baseline, scenarios)
+plot_densities(items...; limits, axis = (;), figure = (;))       # items: d or "label" => d
+plot_cdfs(items...)
+plot_densities!(ax, items...; kwargs...)                         # into an axis; kwargs to lines!
+plot_cdfs!(ax, items...; kwargs...)
 ```
 
 `SynthesisResult` carries: component names and densities; the reference; the design; the two
@@ -491,6 +500,50 @@ separate polish.
   like $\epsilon$ ($1.8\times10^{-4}$ at $\epsilon=10^{-8}$ in the test case). The floor (4.8)
   still holds.
 
+### 4.6 Plots, documentation, continuous integration (C10)
+
+**As built (M8).**
+
+- **Functions.** `plot_densities`, `plot_cdfs` (any distributions, given as they are or as
+  `label => distribution`), their versions ending in `!` that draw into an axis, `plot_synthesis`
+  (a result against its reference: densities and c.d.f.s of the reference, the baseline and the
+  synthesis under both sets of weights) and `plot_scenarios` (one panel for each scenario over the
+  baseline, from a result or from a baseline and scenarios). They are declared and documented in
+  `src/plots.jl` and get their methods from `ext/ScenarioSynthesisMakieExt.jl` when Makie is
+  loaded; without it, the error says which package to load.
+- **Jumps.** A tilted density has jumps, and an even grid draws a jump as a slope. The curve is
+  evaluated on the grid and at the two neighbouring floating-point numbers of every jump
+  (`_jump_points`: the targets of a `PercentileTilt`, the knots of a `ScoreTilt`, those of the
+  parts of a mixture), so that jumps are vertical. This part needs no plotting package and is
+  tested without one. The ends of a bounded support are not treated as jumps: next to one a
+  density can be unbounded (a gamma with shape below one), and a point that close would set the
+  scale of the plot.
+- **Range.** From the 1st to the 99th percentile of the distributions, the widest over all, unless
+  `limits` is given.
+- **Colours** are fixed by what a curve is — reference in ink and dashed, baseline blue, the
+  synthesis or a scenario orange, the maximum-likelihood synthesis aqua and dashed on top of the
+  posterior-mode one — and every figure with more than one curve has a legend, so identity never
+  rests on colour alone. `plot_densities` and `plot_cdfs` with several curves use a fixed order of
+  eight hues set on their own axis; the versions ending in `!` leave colours to the axis they are
+  given.
+- **Figures of [P]** (`scripts/paper_figures.jl`, run in the `docs` environment): Figures 1 to 5
+  redrawn from the published percentiles. Differences from the paper, on purpose: exact densities
+  where the paper draws histograms of its samples; jumps of the tilted densities as steps where
+  the paper's curves smooth them; in Figure 1 the scenarios' point forecasts are listed under the
+  densities on the same scale, because on the baseline curve those of December 2007 overlap.
+  Figure 3 is one file for each date.
+- **Documentation site** (`docs/make.jl`, Documenter): a home page, the case study of [P] step by
+  step, a guide to the parts, the plots, the methodology, and the reference of every exported
+  name. Every example is run at build time, figures included, so the build is a test of the
+  examples. The methodology page is `docs/method/methodology.md` itself, copied at build time with
+  its display formulas and section links converted to Documenter's syntax; a link to a section
+  that does not exist stops the build.
+- **Continuous integration** (`.github/workflows/CI.yml`): the test suite on Julia 1.10 and on the
+  current release, and the documentation build, on every push to `main` and every pull request;
+  on `main` the site is deployed to the `gh-pages` branch.
+- Not done: a recipe for Makie's own `plot`; plots of the weights (a bar chart of a table that is
+  already short); interactive plots.
+
 ## 5. Dependencies
 
 Policy agreed with the author: a small core built on Distributions.jl, optimisers in-house, plotting
@@ -506,6 +559,8 @@ as an extension.
 | deps | LinearAlgebra, Random, Statistics | stdlib |
 | weakdeps | Makie | plotting extension, documented stubs in `src/` |
 | test | Test, TestItems, TestItemRunner, StableRNGs, Aqua | already set up |
+| test | CairoMakie | the plotting extension and the figures script (M8) |
+| docs | Documenter, CairoMakie | the site and the figures script; `docs/Project.toml`, with the package taken from the parent directory |
 
 StatsFuns, SpecialFunctions, QuadGK and LogExpFunctions are already in Distributions' dependency tree,
 so they add nothing to the install. Each is added to `[deps]` in the milestone that first uses it
@@ -530,12 +585,15 @@ src/distributions/   skewt.jl  quantile_fit.jl  tilted.jl  score_tilt.jl
 src/scenarios/       scenario.jl  redundancy.jl      (the backstop is in scenario.jl)
 src/evaluation/      design.jl  quadrature.jl  montecarlo.jl  concordance.jl
 src/optimize/        objective.jl  barrier.jl
-src/synthesis.jl     (results and their display are in it; plot stubs come with M8)
+src/synthesis.jl     (results and their display are in it)
+src/plots.jl         (the plot functions, declared and documented; where a curve is evaluated)
 src/data/tealbook.jl
 ext/ScenarioSynthesisMakieExt.jl
 test/                test_*.jl (TestItems, tagged)   fixtures/published_tables.toml
-scripts/             replicate_paper.jl
+scripts/             replicate_paper.jl  paper_figures.jl
 docs/method/         methodology.md  implementation.md
+docs/                Project.toml  make.jl  src/*.md      (the documentation site)
+.github/workflows/   CI.yml
 ```
 
 ## 7. Data
@@ -580,7 +638,7 @@ TestItems with tags; `StableRNG` wherever random numbers are drawn.
 | Table 4, Dec 2007 and Dec 2018 (medians, NY Fed reference, backstop) | fitted densities | percentiles and ET% within the last published digit; IS% within about one point; $\pi_j^*$ within 0.01; $\hat\alpha$ and $\alpha^*$ within 0.02; structure asserted (which weights are tied at $\alpha_0$, which are zero in $\hat\alpha$) |
 | Table 5, Dec 2018 (Tealbook reference) | fitted densities | same, **except IS%**: the published values are Monte Carlo estimates biased upwards (baseline: 77.7 published, 67.8 by quadrature with the fitted densities, 74–80 by the paper's estimator; methodology §10.5); $\hat\alpha=(1,0,\dots,0)$ |
 | Table 6, Dec 2007 (P15/P50/P85) | fitted densities, tails from (6.5) | same |
-| Figures 1–5 | — | visual, in `scripts/`, once the Makie extension exists |
+| Figures 1–5 | fitted densities | visual: `scripts/paper_figures.jl`; a test runs it and checks that every figure is written |
 
 Already established without any package code (methodology §10.5): from published one-decimal
 parameters, quadrature and the closed-form tilt reproduce the Dec-2007 panel of Table 4 — $\hat\alpha$
@@ -629,12 +687,13 @@ Each is independently testable. Risk: L / M / H.
 | M5 | Quantile fit; [P] Table 3, then Tables 4–6 from raw percentiles, including the skewed Dec-2018 baseline | fitted quantiles match; tables within tolerance — **done** | H (weak identification) |
 | M6 | Monte Carlo evaluator; [M]-style sample mode; agreement with quadrature | evaluator tests pass; $n=10^6$ script reproduces the tables — **done** | L |
 | M7 | Newton tilting for general scores; redundancy diagnostic | tilting tests pass — **done** | M |
-| M8 | Makie extension, figures of [P], Documenter site, CI, README examples | docs build; CI green on 1.10 and current | L |
+| M8 | Makie extension, figures of [P], Documenter site, CI, README examples | docs build; CI green on 1.10 and current — **done** (suite and site pass locally on 1.10 and 1.13; the workflow itself runs for the first time when pushed) | L |
 | M9 | Multivariate tilting on per-dimension percentiles | tests on synthetic joint densities | M (no published target) |
 
 ## 11. Open questions
 
-1. **Documentation site and CI**: at M8 as planned, or earlier?
+1. **Documentation site**: built and deployed by CI to the `gh-pages` branch; GitHub Pages has
+   to be switched on for that branch once, in the settings of the repository.
 2. **Multivariate use** (M9): [P] describes it but gives no application and no way to build joint
    densities. Worth doing, or stop at the univariate case study?
 3. **Outlook-at-Risk percentiles** are taken from [M] and have not been checked against the NY Fed
