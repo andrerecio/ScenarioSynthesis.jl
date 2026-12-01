@@ -1,0 +1,148 @@
+#! format: off
+# Moments of the tilted distributions: mean, variance, skewness and kurtosis by quadrature.
+
+@testitem "Moments of tilts: cases with a known answer" tags = [:moments, :tilting] begin
+    using Distributions
+
+    # A normal tilted on three percentiles is a mixture of truncated normals with the target
+    # probabilities.
+    b = Normal(1.3, 1.1)
+    probs, values = [0.15, 0.5, 0.85], [-1.0, 1.3, 2.9]
+    d = tilt(b, probs => values)
+    edges = [-Inf; values; Inf]
+    share = diff([0; probs; 1])
+    parts = [truncated(b, edges[i], edges[i + 1]) for i in 1:4]
+    m = sum(share .* mean.(parts))
+    v = sum(share .* (var.(parts) .+ (mean.(parts) .- m) .^ 2))
+    @test mean(d) ≈ m rtol = 1e-12
+    @test var(d) ≈ v rtol = 1e-12
+    @test std(d) ≈ sqrt(v) rtol = 1e-12
+
+    # A support with ends: a uniform cut at 0.3, half the probability on each side.
+    u = tilt(Uniform(0, 1), 0.5 => 0.3)
+    @test mean(u) ≈ 0.4 rtol = 1e-12
+    @test var(u) ≈ 0.5 * 0.03 + 0.5 * (1 - 0.027) / 2.1 - 0.16 rtol = 1e-12
+    # One end: an exponential, by the same argument with truncated exponentials.
+    e = tilt(Exponential(2.0), 0.5 => 0.7)
+    low, high = truncated(Exponential(2.0), 0, 0.7), truncated(Exponential(2.0), 0.7, Inf)
+    @test mean(e) ≈ 0.5 * mean(low) + 0.5 * mean(high) rtol = 1e-12
+    @test mean(high) ≈ 2.7                                             # memoryless: the check of the check
+
+    # A tilt that asks for what the baseline already has changes nothing: all four moments of a
+    # skew-t, which are known in closed form.
+    s = SkewT(1.2, 1.9, 2.1, 5.0)
+    same = tilt(s, 0.5 => median(s))
+    @test tilting_ess(same) ≈ 1
+    for moment in (mean, var, skewness, kurtosis)
+        @test moment(same) ≈ moment(s) rtol = 1e-10
+    end
+
+    # Tilts on scores. A mean on a normal is a shift of location; on a gamma, a change of scale.
+    shifted = tilt(Normal(1.3, 1.1), identity => 0.5)
+    @test mean(shifted) ≈ 0.5 atol = 1e-10
+    @test var(shifted) ≈ 1.21 rtol = 1e-10
+    @test skewness(shifted) ≈ 0 atol = 1e-10
+    @test kurtosis(shifted) ≈ 0 atol = 1e-10
+    g = tilt(Gamma(3.0, 2.0), identity => 4.0)                         # Gamma(3, 4/3)
+    @test mean(g) ≈ 4 rtol = 1e-10
+    @test var(g) ≈ var(Gamma(3.0, 4 / 3)) rtol = 1e-10
+    @test skewness(g) ≈ skewness(Gamma(3.0, 4 / 3)) rtol = 1e-10
+    @test kurtosis(g) ≈ kurtosis(Gamma(3.0, 4 / 3)) rtol = 1e-10
+    # Mean and second moment asked for together are the mean and variance obtained.
+    both = tilt(Normal(0, 1), (identity, y -> y^2) => (0.3, 0.5))
+    @test mean(both) ≈ 0.3 atol = 1e-9
+    @test var(both) ≈ 0.5 - 0.09 rtol = 1e-9
+    # An indicator score and the percentile it amounts to: two computations of the same tilt.
+    base = SkewT(1.3, 1.146, 0.0, 50.0)
+    risk, formula = tilt(base, (y -> y < 0) => 0.8), tilt(base, 0.8 => 0.0)
+    for moment in (mean, var, skewness, kurtosis)
+        @test moment(risk) ≈ moment(formula) rtol = 1e-9
+    end
+    @test mean(risk) < 0 < mean(base)
+end
+
+@testitem "Moments of tilts: when they do not exist, and near that" tags = [:moments, :tilting] begin
+    using Distributions
+
+    # A tilt on percentiles keeps the tails of its baseline: it has the moments the baseline has,
+    # and the same conventions for the others as a Student-t in Distributions.jl.
+    moments(nu) = (t = tilt(TDist(nu), 0.5 => 0.4); (mean(t), var(t), skewness(t), kurtosis(t)))
+    m, v, s, k = moments(1.0)
+    @test isnan(m) && isnan(v) && isnan(s) && isnan(k)
+    m, v, s, k = moments(1.5)
+    @test isfinite(m) && v == Inf && isnan(s) && isnan(k)
+    m, v, s, k = moments(2.0)                                          # exactly at the edge
+    @test isfinite(m) && v == Inf && isnan(s) && isnan(k)
+    m, v, s, k = moments(2.5)
+    @test isfinite(m) && isfinite(v) && isnan(s) && k == Inf
+    m, v, s, k = moments(3.0)
+    @test isfinite(v) && isnan(s) && k == Inf
+    m, v, s, k = moments(4.0)
+    @test isfinite(s) && k == Inf
+    m, v, s, k = moments(4.5)
+    @test isfinite(s) && isfinite(k)
+    @test m > 0 && s > 0                                               # the median was moved up
+    @test isnan(std(tilt(TDist(1.0), 0.5 => 0.4))) && std(tilt(TDist(2.0), 0.5 => 0.4)) == Inf
+
+    # The same for a tilt on a bounded score. Its density is the Student-t's times 1.6 below zero
+    # and 0.4 above, and the half-line integral of y against a Student-t with two degrees of
+    # freedom is 1/√2.
+    risk = tilt(TDist(2.0), (y -> y < 0) => 0.8)
+    @test mean(risk) ≈ (0.4 - 1.6) / sqrt(2) rtol = 1e-9
+    @test var(risk) == Inf && isnan(skewness(risk)) && isnan(kurtosis(risk))
+    @test isnan(mean(tilt(TDist(1.0), (y -> y < 0) => 0.8)))
+
+    # Close to the edge of existence most of a moment lies far out, part of it beyond the largest
+    # outcome at which a density can be computed. An unchanged tilt has the baseline's moments.
+    unchanged(d) = tilt(d, 0.5 => median(d))
+    for nu in (2.5, 2.05, 2.001, 2.00001)
+        @test var(unchanged(TDist(nu))) ≈ var(TDist(nu)) rtol = 1e-8
+    end
+    for nu in (4.5, 4.05, 4.001)
+        @test kurtosis(unchanged(TDist(nu))) ≈ kurtosis(TDist(nu)) rtol = 1e-8
+    end
+    for nu in (1.5, 1.05, 1.0001), shape in (3.0, -0.5)
+        skewed = SkewT(0.5, 1.3, shape, nu)
+        @test mean(unchanged(skewed)) ≈ mean(skewed) rtol = 1e-8
+    end
+    # The degrees of freedom fitted to the December 2018 reference of the paper are 3.04: its
+    # skewness exists, barely.
+    reference = SkewT(2.457619817930039, 1.268711285269523, -0.3267317924441769, 3.0372454459858296)
+    @test skewness(unchanged(reference)) ≈ skewness(reference) rtol = 1e-8
+    @test kurtosis(unchanged(reference)) == kurtosis(reference) == Inf
+end
+
+@testitem "Moments of tilts: tilts of tilts, mixtures, the synthesis" tags = [:moments, :tilting, :synthesis] begin
+    using Distributions
+    using QuadGK: quadgk
+
+    # A tilt of a tilt, against a plain integral of its density between its jumps.
+    base = SkewT(1.3, 1.146, 0.0, 50.0)
+    inner = tilt(base, 0.5 => -0.35)
+    outer = tilt(inner, [0.15, 0.85] => [-1.5, 2.2])
+    direct(f) = quadgk(y -> f(y) * pdf(outer, y), -Inf, -1.5, -0.35, 2.2, Inf; rtol = 1e-11)[1]
+    @test direct(y -> 1.0) ≈ 1 rtol = 1e-10
+    @test mean(outer) ≈ direct(identity) rtol = 1e-9
+    @test var(outer) ≈ direct(y -> (y - mean(outer))^2) rtol = 1e-9
+    # A tilt on scores of a tilt on percentiles.
+    mixed = tilt(inner, (y -> y > 2) => 0.3)
+    @test mean(mixed) ≈ quadgk(y -> y * pdf(mixed, y), -Inf, -0.35, 2.0, Inf; rtol = 1e-11)[1] rtol = 1e-8
+
+    # The synthesis is a mixture of tilts, and Distributions.jl computes the moments of a mixture
+    # from those of its parts.
+    tb = ScenarioSynthesis.Tealbook.dec2007
+    reference = fit_skewt(tb.outlook_at_risk).distribution
+    baseline = fit_skewt(tb.baseline; fixed = (dof = 50,)).distribution
+    result = synthesize(reference, baseline, tb.scenarios)
+    f = mixture(result)
+    means = mean.(result.densities)
+    @test all(isfinite, means)
+    @test mean(f) ≈ sum(result.mode.weights .* means) rtol = 1e-12
+    @test var(f) ≈ sum(result.mode.weights .* (var.(result.densities) .+ (means .- mean(f)) .^ 2)) rtol = 1e-12
+    # Scenarios with a lower median have a lower mean, and the backstop is the widest.
+    medians = median.(result.densities)
+    @test sortperm(means[1:7]) == sortperm(medians[1:7])
+    @test argmax(std.(result.densities)) == 8
+    # The synthesis is wider than the baseline and still much narrower than the reference.
+    @test std(baseline) < std(f) < std(reference)
+end

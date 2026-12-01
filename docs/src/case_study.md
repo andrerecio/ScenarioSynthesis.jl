@@ -110,6 +110,14 @@ keys(table)
 result.names[result.mode.weights .> 0.05]     # the components that carry the synthesis
 ```
 
+The synthesis is a distribution, with its moments. It is wider than the baseline, and still much
+narrower than the reference:
+
+```@example study
+f = mixture(result)
+(synthesis = std(f), baseline = std(baseline), reference = std(reference))
+```
+
 ## More than a median
 
 With only a median, a scenario keeps the shape of the baseline on each side of it. The paper also

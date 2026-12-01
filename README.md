@@ -119,6 +119,7 @@ crunch = tilt(baseline, 0.5 => -0.35)    # a distribution: pdf, cdf, quantile, r
 median(crunch)                           # -0.35
 quantile(crunch, 0.85)                   # 1.98
 tilting_ess(crunch)                      # 0.29: far from the baseline (1 would be no tilt at all)
+mean(crunch), std(crunch)                # 0.29 and 1.43: a tilt on the median moves the mean much less
 backstop(baseline, tb.scenarios)         # the backstop: lowest P15, median P50, highest P85 of the scenarios
 ```
 

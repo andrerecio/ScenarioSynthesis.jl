@@ -57,6 +57,13 @@ scenario the baseline considers almost impossible.
 tilting_ess(crunch)
 ```
 
+A tilt has moments when its baseline has them. Here the median was moved from 1.3 to −0.35, and
+the mean much less: half of the probability is still spread over the upper part of the baseline.
+
+```@example guide
+mean(crunch), std(crunch), mean(baseline), std(baseline)
+```
+
 The same works for the expected value of any function of the outcome — a *score* — with the tilt
 found by Newton's method instead of a formula.
 
