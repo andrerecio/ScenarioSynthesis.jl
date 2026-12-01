@@ -1,0 +1,133 @@
+# Moments of the tilted distributions, by quadrature of their densities.
+
+const _TiltedDistribution = Union{PercentileTilt,ScoreTilt}
+
+# Integrals are taken in the outcome up to this distance; see `_expectation` for what is beyond.
+# Densities square the outcome, so they stop being computable near the square root of the
+# largest number, 1e154, not near the largest number itself.
+const _LARGEST_OUTCOME = 1.0e140
+
+# Points that cut the support for integrating against the density of a tilt: its jumps, quantiles
+# of the tilt and of its baseline down to far in both tails, and the two ends of the support.
+function _moment_cuts(d::_TiltedDistribution)
+    lo, hi = Float64(minimum(d)), Float64(maximum(d))
+    points = Float64[]
+    _mesh_points!(points, d, _mesh_levels(1.0e-10))
+    filter!(x -> lo < x < hi, points)
+    return [lo; unique!(sort!(points)); hi]
+end
+
+# Whether |y|^k times the density can be integrated out to an infinite end of the support: its
+# logarithm, plus that of the distance, must be falling far out, and by a margin — at a tail
+# index of exactly k (the variance of a Student-t with two degrees of freedom) it is level, and
+# rounding would decide. Looked at very far out first, and nearer when the density cannot be
+# evaluated there.
+function _moment_end(d, k::Int, centre::Float64, spread::Float64, direction::Int)
+    height(distance) = logpdf(d, centre + direction * distance * spread) + (k + 1) * log(distance)
+    for (near, far) in ((1.0e50, 1.0e100), (1.0e12, 1.0e24), (1.0e4, 1.0e8))
+        a, b = height(near), height(far)
+        (isnan(a) || isnan(b)) && continue
+        return b == -Inf || b < a - 1.0e-6 * log(far / near)
+    end
+    return false
+end
+
+function _has_moment(d, k::Int, cuts::Vector{Float64})
+    centre = cuts[(length(cuts) + 1) ÷ 2]
+    spread = cuts[end - 1] > cuts[2] ? cuts[end - 1] - cuts[2] : 1.0
+    return (cuts[1] > -Inf || _moment_end(d, k, centre, spread, -1)) &&
+           (cuts[end] < Inf || _moment_end(d, k, centre, spread, 1))
+end
+
+# Expected value of (y − centre)^k, with the density normalised by its own integral over the same
+# pieces.
+#
+# Beyond the last cut on an infinite side the outcome is written as edge ± width (exp(u) − 1) and
+# the integral taken over u. A moment close to the edge of existence has an integrand that falls
+# like a small power of the outcome, on which quadrature in the outcome itself converges too
+# slowly to be of use (16% off for the variance of a Student-t with 2.05 degrees of freedom); in
+# u the same integrand falls exponentially.
+#
+# Closer still to the edge, part of the moment lies beyond the largest outcome at which a density
+# can be computed: of the variance of a Student-t with 2.001 degrees of freedom, 70% lies beyond
+# 1e154, where the square of the outcome overflows. That far out the integrand is a pure power of
+# the outcome, an exponential in u, to more digits than are carried; what is left beyond the last
+# outcome used is added from its rate of decay there.
+#
+# The result is refused if its error estimate is not small.
+function _expectation(d, k::Int, centre::Float64, cuts::Vector{Float64})
+    # Density, density times the power, and the same in absolute value as a scale for the error.
+    # In logarithms: far out the density is too small for a number while its product with the
+    # power and with the stretch of the tail variable is not.
+    function weighted(y, logjacobian)
+        lw = logpdf(d, y) + logjacobian
+        (isnan(lw) || lw == -Inf) && return zeros(3)
+        distance = abs(y - centre)
+        size = distance == 0 ? 0.0 : exp(lw + k * log(distance))
+        return [exp(lw), (y < centre && isodd(k)) ? -size : size, size]
+    end
+    inner = filter(isfinite, cuts)
+    total, err = length(inner) >= 2 ?
+                 quadgk(y -> weighted(y, 0.0), inner...; rtol = 1.0e-10, maxevals = _TILT_MAXEVALS) :
+                 (zeros(3), 0.0)
+    width = inner[end] > inner[1] ? inner[end] - inner[1] : 1.0
+    for (edge, direction, open) in ((inner[1], -1, cuts[1] == -Inf), (inner[end], 1, cuts[end] == Inf))
+        open || continue
+        reach = log(_LARGEST_OUTCOME / (width + abs(edge)))
+        reach > 0 || continue
+        at(u) = weighted(edge + direction * width * expm1(u), log(width) + u)
+        # Pieces of very different lengths: the integrand may be gone after u = 1 or last to the end.
+        stops = [filter(<(reach), [0.0, 1.0, 10.0, 100.0]); reach]
+        tail, tail_err = quadgk(at, stops...; rtol = 1.0e-10, maxevals = _TILT_MAXEVALS)
+        back = min(10.0, reach / 2)
+        last, before = at(reach), at(reach - back)
+        for i in 1:3
+            (last[i] == 0 || before[i] == 0) && continue
+            rate = log(abs(before[i]) / abs(last[i])) / back
+            rate > 0 || error("a moment of order $k of $d could not be computed: its integrand does not fall in the tail")
+            tail[i] += last[i] / rate
+        end
+        total += tail
+        err += tail_err
+    end
+    err <= 1.0e-6 * max(total[3], total[1]) ||
+        error("a moment of order $k of $d could not be computed: the quadrature did not reach its tolerance")
+    return total[2] / total[1]
+end
+
+"""
+    mean(d::PercentileTilt)
+    mean(d::ScoreTilt)
+
+Mean of a tilted distribution, by quadrature of its density. `NaN` when it does not exist: a tilt
+on percentiles keeps the tails of its baseline up to a factor, and with them the moments the
+baseline has and no others.
+
+`var`, `std`, `skewness` and `kurtosis` (in excess of 3) are defined in the same way. Following
+Distributions.jl, a variance that is infinite while the mean exists is `Inf`, and so is a kurtosis
+while the variance exists.
+"""
+function mean(d::_TiltedDistribution)
+    cuts = _moment_cuts(d)
+    return _has_moment(d, 1, cuts) ? _expectation(d, 1, 0.0, cuts) : NaN
+end
+
+function var(d::_TiltedDistribution)
+    cuts = _moment_cuts(d)
+    _has_moment(d, 1, cuts) || return NaN
+    _has_moment(d, 2, cuts) || return Inf
+    return _expectation(d, 2, _expectation(d, 1, 0.0, cuts), cuts)
+end
+
+# The central moment of order k over the standard deviation to the power k; `missing_value` when
+# the variance exists and the moment of order k does not.
+function _standardised_moment(d::_TiltedDistribution, k::Int, missing_value::Float64)
+    cuts = _moment_cuts(d)
+    _has_moment(d, 2, cuts) || return NaN
+    _has_moment(d, k, cuts) || return missing_value
+    centre = _expectation(d, 1, 0.0, cuts)
+    return _expectation(d, k, centre, cuts) / _expectation(d, 2, centre, cuts)^(k / 2)
+end
+
+skewness(d::_TiltedDistribution) = _standardised_moment(d, 3, NaN)
+kurtosis(d::_TiltedDistribution) = _standardised_moment(d, 4, Inf) - 3

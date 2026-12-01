@@ -14,8 +14,9 @@ given functions of the outcome — the scores — have given expected values: th
 the baseline on general scores. Built by [`tilt`](@ref).
 
 Its density is the baseline's times `exp(τ's(y))`, normalised, with the tilting vector `τ` found
-by Newton's method. Density, distribution function and quantiles are computed by quadrature of
-the baseline density; sampling inverts the distribution function and is slow.
+by Newton's method. Density, distribution function, quantiles and moments (`mean`, `var`, `std`,
+`skewness`, `kurtosis`) are computed by quadrature of the baseline density; sampling inverts the
+distribution function and is slow.
 
 # Fields
 

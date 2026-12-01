@@ -37,6 +37,7 @@ import Distributions: ccdf, cdf, cquantile, dof, insupport, kurtosis, location, 
 include("distributions/skewt.jl")
 include("distributions/tilted.jl")
 include("distributions/score_tilt.jl")
+include("distributions/moments.jl")
 include("distributions/quantile_fit.jl")
 include("evaluation/design.jl")
 include("evaluation/concordance.jl")

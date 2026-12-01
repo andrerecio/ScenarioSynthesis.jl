@@ -51,7 +51,7 @@ table in `docs/method/implementation.md` is the source of truth for what is done
 
 ```bash
 julia --project=. -e 'using Pkg; Pkg.test()'                 # whole suite
-TI_TAGS=evaluation julia --project=. -e 'using Pkg; Pkg.test()'   # items with a tag (comma-separated list; tags so far: core, aqua, skewt, fit, tilting, scores, evaluation, montecarlo, weights, synthesis, replication, plots)
+TI_TAGS=evaluation julia --project=. -e 'using Pkg; Pkg.test()'   # items with a tag (comma-separated list; tags so far: core, aqua, skewt, fit, tilting, scores, evaluation, montecarlo, weights, synthesis, replication, plots, moments)
 TI_NAME=Aqua julia --project=. -e 'using Pkg; Pkg.test()'    # items whose name contains the text
 julia --project=. scripts/replicate_paper.jl [draws] [runs]  # the paper's tables four ways; 10^6 and 8 by default, about two minutes
 julia --project=docs -e 'using Pkg; Pkg.instantiate()'       # once: the environment with Documenter and CairoMakie
@@ -165,8 +165,20 @@ Facts that are easy to get wrong:
   with jumps needs a `_jump_points` method there, or its jumps are drawn as slopes. The ends of
   a bounded support are deliberately not jump points: `pdf(Gamma(0.5), nextfloat(0.0))` is
   about 1e161 and would set the scale of the plot.
-- `mean`, `var` and other moments are not defined for `PercentileTilt` and `ScoreTilt`; calling
-  `mean` falls through to a generic method with an unhelpful error. Use quantiles in examples.
+- `mean`, `var`, `skewness`, `kurtosis` of `PercentileTilt` and `ScoreTilt` are computed by
+  quadrature (`src/distributions/moments.jl`; `test/test_moments.jl`), with the conventions of
+  Distributions.jl when a moment does not exist (`NaN`; `Inf` for a variance with a finite mean
+  and for a kurtosis with a finite variance). Three things there are not optional: the tails are
+  integrated in the logarithm of the outcome (in the outcome itself the variance of a Student-t
+  with 2.05 degrees of freedom came out 16% low); density times power is formed in logs (the
+  density underflows long before the product does); and what lies beyond 1e140 is added from the
+  rate of decay there (densities square the outcome, so they return zero beyond 1e154 — 70% of
+  the variance at 2.001 degrees of freedom). Existence is decided by a tail test with a margin,
+  as for the tilt itself, not by whether the quadrature returns a number.
+- A tilt on the median moves the mean much less than the median: "Credit crunch" has median
+  −0.35 and mean 0.29. Do not describe a scenario's point forecast as its mean.
+- A `ScoreTilt` cannot start from a baseline under which its score has no variance (`y²` on a
+  Cauchy), even where the tilted density would exist: the Newton search starts at no tilt.
 - The methodology page of the site is `docs/method/methodology.md`, converted by
   `docs/make.jl` at build time (`docs/src/methodology.md` is generated and ignored). Keep its
   display formulas between double dollar signs on their own, its tables free of blank lines

@@ -8,7 +8,8 @@ percentiles: the entropic tilt of the baseline on percentile scores. Built by [`
 
 Its density is the baseline's, rescaled on each interval between the target percentiles so that
 the interval carries its target probability. It therefore has jumps at the targets. Density,
-distribution function, quantiles and sampling are exact given the baseline's.
+distribution function, quantiles and sampling are exact given the baseline's; `mean`, `var`,
+`std`, `skewness` and `kurtosis` are computed by quadrature, and exist when the baseline's do.
 
 # Fields
 

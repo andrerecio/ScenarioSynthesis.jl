@@ -289,6 +289,27 @@ constraint on/off cost nothing once the masses exist.
 - Not done: scores of several variables (M9); a starting point other than $\tau=0$, needed only
   when the scores have no variance under the baseline but the tilt exists.
 
+**As built (after M8): moments of tilts** (`src/distributions/moments.jl`). `mean`, `var`, `std`,
+`skewness` and `kurtosis` of a `PercentileTilt` or a `ScoreTilt`, by quadrature of the density
+between its jumps and quantiles. The moments of a mixture of tilts — the synthesis — then follow
+from Distributions.jl.
+
+- Existence is decided by the tail of the density times the power, with a margin, as for the tilt
+  itself; a moment that does not exist is `NaN`, or `Inf` for a variance with a finite mean and
+  for a kurtosis with a finite variance, as in Distributions.jl.
+- Tails are integrated in the logarithm of the outcome, where an integrand falling like a small
+  power falls exponentially; in the outcome itself the variance of a Student-$t$ with 2.05
+  degrees of freedom came out 16% low. Density times power is formed in logarithms.
+- Densities cannot be computed beyond about $10^{154}$, where the square of the outcome
+  overflows, and close to the edge of existence much of a moment lies beyond (70% of the variance
+  at 2.001 degrees of freedom). The integral stops at $10^{140}$ and the rest is added from the
+  rate of decay there, the integrand being a pure power that far out. Variance at 2.00001 degrees
+  of freedom: relative error $3\times10^{-10}$.
+- Accuracy elsewhere $10^{-12}$ or better against closed forms (truncated normals, the skew-$t$
+  cumulants, gamma and normal families); 3 ms a moment with a skew-$t$ baseline.
+- A finding: tilting on the median moves the mean much less than the median. The December 2007
+  "Credit crunch" has median −0.35 and mean 0.29, the baseline 1.3 for both.
+
 **As built (M7): redundancy** (`src/scenarios/redundancy.jl`). The measure is the EMR between two
 components (methodology §6.4, (6.8)), computed from the columns of a design; before a synthesis the
 design is built against the equal-weight mixture of the components, which covers each of them.
@@ -581,7 +602,7 @@ Single module file with `include`s by topic, as in the author's other packages.
 
 ```
 src/ScenarioSynthesis.jl
-src/distributions/   skewt.jl  quantile_fit.jl  tilted.jl  score_tilt.jl
+src/distributions/   skewt.jl  quantile_fit.jl  tilted.jl  score_tilt.jl  moments.jl
 src/scenarios/       scenario.jl  redundancy.jl      (the backstop is in scenario.jl)
 src/evaluation/      design.jl  quadrature.jl  montecarlo.jl  concordance.jl
 src/optimize/        objective.jl  barrier.jl
@@ -626,6 +647,7 @@ TestItems with tags; `StableRNG` wherever random numbers are drawn.
 | Fit | exact recovery of quantiles generated from a known skew-$t$; closed form (5.7): 1.146 for Dec 2007; objective no worse than at the published parameters |
 | Tilting | closed form vs Newton; tilted quantiles hit targets; ESS formula (6.7); mean score on a Gaussian baseline equals a location shift; mean score on a $t$ baseline is refused; gamma and Laplace baselines, where the search must stay inside the set on which the integral is finite; targets at or beyond the edge; dependent and constant scores |
 | Redundancy | the scenarios [P] excludes are the pairs found, and no others; (6.8); equal posterior-mode weights for redundant components |
+| Moments of tilts | a normal tilted on percentiles is a mixture of truncated normals; an unchanged tilt has the baseline's four moments; mean tilts of normal and gamma baselines; which moments exist for Student-$t$ baselines from 1 to 4.5 degrees of freedom; accuracy within $10^{-5}$ of the edge of existence; tilts of tilts against a plain integral; the mixture |
 | EMR / ESS | identical densities → 0.5 and 100%; $N(0,1)$ vs $N(a,1)$: ESS $=e^{-a^2}$, KL $=a^2/2$, bounds (3.4), $\pi_{pf}(a=1)=0.398$; $U(0,1)$ vs $U(0,2)$: $1/3$ by quadrature, $0.5$ with self-normalised weights (documents the pitfall) |
 | Optimiser | reference built as a known mixture returns the mixing probabilities with $\pi_{pf}=0.5$; brute-force grid for $K\le3$; KKT residuals and multiplier signs; identity $\lambda_0=\sum\alpha_jg_j+K\epsilon$; floor (4.8); exact ties under the modal constraint; duplicate columns |
 | Evaluators | Monte Carlo within a few standard errors of quadrature; the sample formulas (8.1)–(8.2) reproduced exactly on the draws; what a sample cannot see (mass outside the support, a divergent $\int p_j^2/p$) |
