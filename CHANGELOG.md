@@ -4,7 +4,9 @@ Changes that matter to someone using the package. Versions follow
 [semantic versioning](https://semver.org); before 1.0 a change of the second number may break
 code written for the one before.
 
-## Unreleased
+## 0.1.1 — 2026-12-02
+
+No change to the code or to any result.
 
 - Documentation: a page that applies the method to the November 2019 Tealbook, which the paper
   does not cover, from the inputs to a scenario of one's own.

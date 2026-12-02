@@ -9,7 +9,7 @@ A Julia library implementing the **Scenario Synthesis** of Adrian, Giannone, Luc
 use to describe macroeconomic risk — narrative *scenarios*, which come without probabilities, and
 statistical *predictive distributions*, which come without narratives.
 
-> **Status: version 0.1.0.** The method of the paper works end to end for one outcome variable,
+> **Status: version 0.1.1.** The method of the paper works end to end for one outcome variable,
 > from published percentiles to the result table: skew-$t$ densities fitted to percentiles, scenario
 > densities from point forecasts, the backstop scenario, the concordance measures and the optimal
 > weights, by deterministic quadrature or, as in the paper, on draws from the reference. The tables
@@ -24,19 +24,19 @@ statistical *predictive distributions*, which come without narratives.
 
 Documentation: <https://andrerecio.github.io/ScenarioSynthesis.jl/stable/> — a walk through the
 paper's case study, a guide to each part, the plots, the method and the reference of every
-function. The pages for the code on `main` are under
-[`/dev/`](https://andrerecio.github.io/ScenarioSynthesis.jl/dev/); they also have the method
-applied to a Tealbook the paper does not cover, that of November 2019.
+function, and the method applied to a Tealbook the paper does not cover, that of November 2019.
+The pages for the code on `main` are under
+[`/dev/`](https://andrerecio.github.io/ScenarioSynthesis.jl/dev/).
 
 ## Installation
 
 The package is not registered. From the Julia package prompt (`]`):
 
 ```
-pkg> add https://github.com/andrerecio/ScenarioSynthesis.jl#v0.1.0
+pkg> add https://github.com/andrerecio/ScenarioSynthesis.jl#v0.1.1
 ```
 
-Without `#v0.1.0` you get the current state of `main`.
+Without `#v0.1.1` you get the current state of `main`.
 
 Julia 1.10 or later. Plots need a [Makie](https://docs.makie.org) backend such as CairoMakie,
 installed separately.
@@ -276,7 +276,7 @@ and the effective sample size of the synthesis measures how incomplete the set i
 
 ## Roadmap
 
-In version 0.1.0:
+In version 0.1.0, with a further page of documentation in 0.1.1:
 
 - the skew-$t$ distribution and its fit to published percentiles;
 - scenario densities from medians or sets of percentiles by entropic tilting, and from means,
