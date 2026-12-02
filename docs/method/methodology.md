@@ -853,7 +853,8 @@ and agrees. Two things the sources make explicit:
 - the Dec 2018 TVMR exhibit is on page 80 of that Tealbook; the comment in [M] cites page 84, which
   is the scenario table.
 
-The Outlook-at-Risk percentiles come from the NY Fed website and have not been checked against it.
+The Outlook-at-Risk percentiles were compared with the series the New York Fed publishes, for all
+three dates, and agree ([§10.2](#102-inputs-reference-percentiles)).
 
 ### 10.1 Inputs: Tealbook baselines and scenarios
 
@@ -907,6 +908,26 @@ decimal):
 | Dec 2007 | −1.69 | 0.23 | 1.84 | 3.31 | 4.80 |
 | Dec 2018 | −0.03 | 1.14 | 2.12 | 3.03 | 4.01 |
 | Dec 2019 (in [M] only) | −0.62 | 0.58 | 1.57 | 2.49 | 3.47 |
+
+**Verified against the source** *(own check, 2 December 2026)*. The interactive page
+`newyorkfed.org/research/policy/outlook-at-risk` draws its chart of real GDP growth from the file
+`medialibrary/Research/Interactives/Data/outlook-at-risk/oar-growth-time.csv`, one row a month
+from January 1989 with columns p10, p25, p50, p75, p90. Its rows for the three dates, to four
+decimals:
+
+| Row | p10 | p25 | p50 | p75 | p90 |
+|---|---|---|---|---|---|
+| 1-Dec-07 | −1.6888 | 0.2312 | 1.8412 | 3.3062 | 4.7970 |
+| 1-Dec-18 | −0.0260 | 1.1443 | 2.1208 | 3.0341 | 4.0137 |
+| 1-Dec-19 | −0.6210 | 0.5788 | 1.5694 | 2.4871 | 3.4658 |
+
+Every value of [M] is the published one rounded to two decimals. Three things the source makes
+explicit. The outcome is the average growth rate over the next four quarters, which for a
+December row is growth over the following calendar year, the Tealbook's Q4-over-Q4 forecast
+horizon. The rows are dated by month, and neighbouring months differ by much more than the
+rounding (the 10th percentile is −0.09 in November 2019 and −0.62 in December), so the month
+matters: [M] pairs the Tealbook of 26 November 2019 with the December row. And the values on the
+site in December 2026 are those the authors used, so these rows have not been revised since.
 
 Tealbook Time-Varying Macroeconomic Risk (TVMR): percentiles of the one-year-ahead Tealbook forecast
 *error*, to which the baseline point forecast is added:
