@@ -718,5 +718,6 @@ Each is independently testable. Risk: L / M / H.
    to be switched on for that branch once, in the settings of the repository.
 2. **Multivariate use** (M9): [P] describes it but gives no application and no way to build joint
    densities. Worth doing, or stop at the univariate case study?
-3. **Outlook-at-Risk percentiles** are taken from [M] and have not been checked against the NY Fed
-   website (the data are behind an interactive page).
+3. **Outlook-at-Risk percentiles**: resolved. The values of [M] were compared on 2 December 2026
+   with the file behind the New York Fed's interactive page and are the published ones rounded
+   to two decimals (methodology §10.2).

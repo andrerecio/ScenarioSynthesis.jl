@@ -64,9 +64,19 @@ Tests are `@testitem`s (TestItems + TestItemRunner) in `test/test_*.jl`; `test/r
 `TI_TAGS` / `TI_NAME` filters and restricts discovery to `test/`. There is no formatter config.
 
 CI (`.github/workflows/CI.yml`) runs the suite on Julia 1.10 and the current release and builds
-the documentation on every pull request; on `main` it deploys the site to `gh-pages`. To run the
-suite on 1.10 locally, do it in a copy of the tree without `Manifest.toml` (the one in the
-working directory is written by the current Julia and is not committed):
+the documentation on every pull request; on `main` it deploys the site to `gh-pages`, and on a
+tag the pages of that version (`/stable/`, `/vX.Y.Z/`). `CompatHelper.yml` opens a pull request
+when a dependency leaves the bounds of a `Project.toml` (root, `test`, `docs`); CI does not start
+on those by itself: close and reopen one.
+
+Releases: between releases `main` carries the next version with `-DEV` (`0.2.0-DEV`). A release
+is a pull request that sets the version in `Project.toml`, dates the entry in `CHANGELOG.md` and
+updates the pinned install command in the README; then a signed tag `vX.Y.Z` on the merge
+commit, pushed, and a GitHub release with the changelog entry as notes. Released so far: 0.1.0.
+The package is not in the General registry.
+
+To run the suite on 1.10 locally, do it in a copy of the tree without `Manifest.toml` (the one
+in the working directory is written by the current Julia and is not committed):
 `git ls-files -co --exclude-standard -z | rsync -a --from0 --files-from=- . <copy>`.
 
 A Kaimon MCP session can be used for Julia work (`start_session` on this project, then `ex`). The
@@ -96,7 +106,9 @@ missing new name, run it again before debugging.
 - `tealbook/` — the three Federal Reserve documents the inputs come from (Dec 2007 Greenbook Part 1,
   Dec 2018 Tealbook A, Nov 2019 Tealbook A). The input numbers in the spec have been checked against
   them. `pdftotext -layout -f N -l N file.pdf -` extracts a page as text (poppler is installed; PDF
-  page = printed page + 3 for the two Tealbooks).
+  page = printed page + 3 for the two Tealbooks). The Outlook-at-Risk percentiles have no local
+  copy: they were checked on 2 December 2026 against the file behind the New York Fed's
+  interactive page (`oar-growth-time.csv`, one row a month; methodology §10.2).
 - `paper/feds2026033/` — Herbst, Konzem and Scofield (2026), *Alternative Scenarios at the Federal
   Reserve from 1968 to 2020* (FEDS 2026-033). Background on the scenarios (history, models used, a
   six-category taxonomy, scenario deviations from the baseline); it contains no method for this

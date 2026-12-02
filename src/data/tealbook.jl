@@ -6,7 +6,8 @@
 Inputs of the case study of Adrian, Giannone, Luciani and West (2025): one-year-ahead real GDP
 growth in the Federal Reserve Board's Tealbooks, with their alternative scenarios, and the
 reference percentiles used in the paper. The numbers are those of the authors' replication files
-and have been checked against the Federal Reserve documents they come from.
+and have been checked against their sources: the Federal Reserve Board's documents and the series
+of the Outlook-at-Risk published by the New York Fed.
 
 Three datasets, each a `NamedTuple`:
 
