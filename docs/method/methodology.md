@@ -5,6 +5,12 @@ reference for the implementation: code follows the formulas here, and where the 
 replication files disagree, [§11](#11-the-paper-and-the-matlab-code-discrepancies-and-quirks) records
 the difference and the position taken.
 
+The package implements two papers by the same authors. Sections 2 to 11 are the method of the
+first, *Scenario Synthesis and Macroeconomic Risk* (2025). Sections 12 to 14 are what the second,
+*Risks and Uncertainty in Monetary Policy* (2026), does differently — scenarios as the baseline
+moved to a point forecast, and two variables at once — with its inputs, its tables and its own
+list of discrepancies.
+
 Statements that are **not** in the paper — derivations or checks made while writing this document —
 are marked *(own derivation)*, *(own note)* or *(own check)*.
 
@@ -21,7 +27,10 @@ are marked *(own derivation)*, *(own note)* or *(own check)*.
 9. [Multivariate outcomes](#9-multivariate-outcomes)
 10. [Case study: inputs and replication targets](#10-case-study-inputs-and-replication-targets)
 11. [The paper and the MATLAB code: discrepancies and quirks](#11-the-paper-and-the-matlab-code-discrepancies-and-quirks)
-12. [References](#12-references)
+12. [The second paper: scenarios by location shift and several variables](#12-the-second-paper-scenarios-by-location-shift-and-several-variables)
+13. [Case study of the second paper: inputs and replication targets](#13-case-study-of-the-second-paper-inputs-and-replication-targets)
+14. [The second paper and its code: discrepancies and quirks](#14-the-second-paper-and-its-code-discrepancies-and-quirks)
+15. [References](#15-references)
 
 ---
 
@@ -33,10 +42,13 @@ are marked *(own derivation)*, *(own note)* or *(own check)*.
 | **[M]** | The authors' MATLAB replication files for [P] (`AGLW_CreateDistributions.m`, `AGLW_main.m`, `auxfiles/`) | `docs/reference/code/AGLW_ReplicationFiles/` |
 | **[T]** | The Federal Reserve documents the inputs come from: Greenbook Part 1 of 5 Dec 2007, Tealbook A of 7 Dec 2018, Tealbook A of 26 Nov 2019 | `docs/reference/tealbook/` (`FOMC20071211gbpt120071205.pdf`, `FOMC20181219tealbooka20181207.pdf`, `FOMC20191211tealbooka20191126.pdf`, from `federalreserve.gov/monetarypolicy/files/`) |
 | **[H]** | Herbst, Konzem, Scofield (2026), *Alternative Scenarios at the Federal Reserve from 1968 to 2020: Data, Interpretation, and Evaluation*, FEDS 2026-033, doi:10.17016/FEDS.2026.033 — background on the scenarios themselves, **not** a source for the method | `docs/reference/paper/feds2026033/2026033pap.pdf` |
+| **[P2]** | Adrian, Giannone, Luciani, West (2026), *Risks and Uncertainty in Monetary Policy*. arXiv:2606.16708; also Finance and Economics Discussion Series 2026-061, Federal Reserve Board | LaTeX source: `docs/reference/paper/arXiv-2606.16708v1/AGLW_RisksAndUncertaintyInMonetaryPolicy_WP.tex` |
+| **[M2]** | The authors' MATLAB replication package for [P2] (`AGLW_Univariate2007.m`, `AGLW_Univariate_v1.m`, `AGLW_Multiivariate_v1.m`, `AGLW_LargeBVAR.m`, `functions/`, `LargeBVAR/results/*.mat`), distributed under CC BY-ND 4.0 | `docs/reference/code/RiskAndUncertaintyInMonetaryPolicy/` |
 
-The arXiv and FEDS versions are the same paper. `docs/reference/` is local only and is not part of the
-repository. The folder `docs/reference/paper/arXiv-2606.16708v1` holds a *different*, later paper by the
-same authors; it is **not** a source for this package.
+The arXiv and FEDS versions of each paper are the same paper. `docs/reference/` is local only and is
+not part of the repository. [P2] and [M2] are sources from
+[§12](#12-the-second-paper-scenarios-by-location-shift-and-several-variables) on; sections 2 to 11
+follow [P] alone, and a default or a table there is never taken from [P2].
 
 Equation numbers of [P] are cited as "[P, eqn. (k)]": (1) scenario mixture, (2) entropic tilting,
 (3) EMR, (4) EMR of the mixture, (5) objective function.
@@ -834,6 +846,12 @@ are, per [P, §8], not new: "scalability of importance sampling methodology with
 [...] entropic tilting with increasing dimension of the [...] score functions". [P] gives no
 multivariate application and no construction of joint densities.
 
+[P2] gives both, for two variables and without tilting: joint densities from skew-t marginals and
+a Gaussian copula, scenarios as the baseline moved in each variable
+([§12.4](#124-several-variables-marginals-and-a-gaussian-copula)). That is what the package
+implements for several variables. Tilting a joint density on percentiles of its variables, as
+described above, is not implemented.
+
 ---
 
 ## 10. Case study: inputs and replication targets
@@ -1253,12 +1271,438 @@ What this shows:
 
 ---
 
-## 12. References
+## 12. The second paper: scenarios by location shift and several variables
+
+[P2] applies the synthesis of [P] to the December 2007 Greenbook against two references of the
+time and to the December 2018 Tealbook, for growth alone and for growth and core inflation
+jointly. The objects and the criterion are those of [§2](#2-setting)–[§4](#4-synthesis-weights):
+the mixture (2.1), the expected misclassification rate (3.1), the posterior-mode weights (4.1)
+with the modal-baseline constraint. What differs is how the densities are built, and that there
+are two variables.
+
+| | [P] | [P2] |
+|---|---|---|
+| Scenario from a point forecast | entropic tilt of the baseline to that median ([§6.2](#62-partial-information-entropic-tilting)) | the baseline moved to that median ([§12.2](#122-scenario-densities-by-location-shift)) |
+| Baseline fit | location, scale and shape free, $\nu=50$ | location at the forecast, shape 0, $\nu=50$; scale free ([§12.1](#121-the-baseline)) |
+| Backstop | in every published table | in none; described in [P2, §8.4] with a reference to [P] |
+| Reported | percentiles, ET%, IS%, EMR, $\hat\alpha$, $\alpha^*$ | ESS%, EMR, $\alpha^*$; residual divergence in the text |
+| Outcome | scalar | scalar, and a pair ([§12.4](#124-several-variables-marginals-and-a-gaussian-copula)) |
+| $\epsilon$ | $0.005/K$ | $0.05$ in the text, $0.005/K$ in the computations ([§14](#14-the-second-paper-and-its-code-discrepancies-and-quirks)) |
+
+Everything in this section is implemented; [§12.7](#127-auxiliary-constructions-outside-the-package)
+lists what [P2] does before the synthesis that the package takes as given.
+
+### 12.1 The baseline
+
+The baseline is the staff forecast $m_0$ with the bounds $(q_{15},q_{85})$ of its 70 percent
+confidence interval. [P2] fits a skew-t with the location at $m_0$, no skewness and 50 degrees of
+freedom, leaving the scale alone free ([M2]: `ML_FitSkewT(QQb,qqB,yp,50,0,[],qqB(2))`). The
+distribution is then symmetric, its median is $m_0$ exactly, and the least-squares scale has the
+closed form *(own derivation)*
+
+$$
+\omega_0=\frac{q_{85}-q_{15}}{2\,T_{50}^{-1}(0.85)} , \tag{12.1}
+$$
+
+$T_\nu$ being the Student-t distribution function: the fitted interval is the published one
+re-centred on the forecast. A published interval that is not symmetric is therefore not matched.
+For December 2018 growth it is $(1.2, 3.9)$ around $2.4$; the fit gives $(1.05, 3.75)$.
+
+In the package: `fit_skewt(target; fixed = (location = m0, shape = 0, dof = 50))`.
+
+### 12.2 Scenario densities by location shift
+
+A scenario known by its point forecast $m_j$ is given the density of the baseline, moved: in
+[P2, §7.1] the location of the baseline goes to the point forecast, and scale, skewness and
+degrees of freedom stay as they are.
+
+$$
+p_j(y)=p_0\big(y-(m_j-m_0)\big) . \tag{12.2}
+$$
+
+For a skew-t baseline $(\xi_0,\omega_0,\alpha_0,\nu_0)$ this is the skew-t
+$(\xi_0+m_j-m_0,\ \omega_0,\ \alpha_0,\ \nu_0)$ ([M2] adds the difference between the two
+forecasts to the location of the baseline: `Sprm(ss,1)=Bprm(:,1)+theta`). $m_0$ is the median of the baseline, so that the median of $p_j$ is $m_j$ whatever the
+shape of the baseline; with the symmetric baseline of [§12.1](#121-the-baseline) it is also its
+location.
+
+Shift and tilt use the same information and give different scenarios *(own note)*:
+
+- a shift moves every percentile by $m_j-m_0$; a tilt to the median leaves the density
+  proportional to the baseline on each side of $m_j$, so its tails stay where the baseline's are.
+  For the Credit crunch of December 2007 ($m_j=-0.35$, baseline $1.3$, scale $1.146$) the 85th
+  percentile is $0.85$ under the shift and about $2.0$ under the tilt;
+- the shifted density is smooth; the tilted one has a jump at $m_j$;
+- the distance from the baseline, measured by the effective sample size
+  $1/\int p_j^2/p_0$, is the tilting ESS $1/\sum_k m_k^2/P_0(R_k)$ of (6.8) for a tilt and has no
+  such form for a shift; for a normal baseline it is $\exp\{-(m_j-m_0)^2/\omega_0^2\}$. The
+  tilt is by construction the density with that median closest to the baseline in
+  Kullback–Leibler divergence, and the shift is further away: for the Credit crunch the
+  effective sample size is 16.5 percent against 28.8, and the misclassification rate between
+  the two versions of the scenario is 0.42;
+- two scenarios with the same point forecast are the same density under either construction, and
+  one with the forecast of the baseline is the baseline.
+
+[P2, §8.2] treats both constructions as a second best, since either places the path of the
+scenario inside the uncertainty of the baseline; the first best is a full predictive distribution
+for each scenario.
+
+In the package: `location_shift(baseline, m)`, and `Scenario(name; median = m, method = :shift)`.
+The shift is defined for any baseline, not only a skew-t.
+
+### 12.3 Residual divergence
+
+[P2, eqn. in §6.1] reports how far the synthesis is from the reference as
+
+$$
+\tilde\pi_{pf}=0.5-\pi_{pf}(\alpha^*) , \tag{12.3}
+$$
+
+zero if and only if the mixture reproduces the reference. [P2] stresses that the diagnostic is
+one-sided: a large value shows that the scenario set does not span the reference, a small one
+shows numerical fit and not necessarily economic coverage. It is reported next to
+$100-\mathrm{ESS}$, the incompleteness measure of [P] ([§3.4](#34-effective-sample-size)).
+[P2, §7.1] describes the two as monotonically related and notes that the EMR flattens at high
+concordance. They are different functionals of the density ratio, so the relation is not exact
+*(own note)*; in the published tables they rank the components alike, and the flattening is
+visible: against the Tealbook reference of December 2018 the synthesis and the baseline have
+the same EMR to two decimals and effective sample sizes three and a half points apart
+([§13.4](#134-published-results)). In the package: `residual_divergence`.
+
+### 12.4 Several variables: marginals and a Gaussian copula
+
+For $y=(y_1,\dots,y_d)'$ [P2, appendix A.2] builds each joint density from $d$ univariate
+skew-t marginals $f_k$, with distribution functions $F_k$, and a Gaussian copula with correlation
+matrix $\rho$:
+
+$$
+p(y)=c\big(F_1(y_1),\dots,F_d(y_d)\big)\prod_{k=1}^{d}f_k(y_k),\qquad
+c(u)=|\rho|^{-1/2}\exp\Big\{-\tfrac12\,z'(\rho^{-1}-I)\,z\Big\},\quad z_k=\Phi^{-1}(u_k) . \tag{12.4}
+$$
+
+A draw is $y_k=F_k^{-1}(\Phi(z_k))$ with $z\sim N(0,\rho)$. Each variable has exactly its
+marginal, which is why [P2] prefers this to the multivariate skew-t of Azzalini and Capitanio
+(2003), whose marginals are not skew-t distributions with parameters one can set. The dependence
+is that of a normal vector, with no tail dependence beyond what $\rho$ implies; [P2, §8.3]
+presents it as a workaround, the reference ideally being a joint assessment in the first place.
+
+- **Reference, baseline and scenarios share $\rho$.** Only the marginals differ.
+- **A scenario** is a point forecast for each variable; each marginal of the baseline is moved
+  as in (12.2) and the copula is unchanged.
+- **$\rho$ is not the correlation of $y$** *(own note)*. It is the correlation of the normal
+  scores $z$; the Pearson correlation of $y$ is smaller in absolute value when the marginals are
+  skewed or heavy-tailed. [P2] nevertheless sets $\rho$ to the Pearson correlation of model
+  draws ([§12.7](#127-auxiliary-constructions-outside-the-package)); with $\rho=0.005$ in the
+  application the difference does not matter.
+- **Numerical form** *(own note)*. $z_k=\Phi^{-1}(F_k(y_k))$ is computed from the logarithm of
+  the nearer tail probability, $\Phi^{-1}$ applied to $\log F_k$ or to $\log(1-F_k)$, so that it
+  stays accurate where $F_k$ rounds to 0 or 1. [M2] instead clamps $z$ to $\pm 8$.
+- **Ignoring dependence.** [P2, appendix A.2] mentions the alternative
+  $w_j^i\propto\prod_k\big(p_{j,k}(y^i)/p_k(y^i)\big)^{\gamma_k}$ with $\gamma_k\ge 0$. With
+  $\gamma_k=1$ this is (12.4) with $\rho=I$, available as a correlation of zero. Other values of
+  $\gamma_k$ are not density ratios and are not implemented.
+
+The synthesis itself is unchanged: (2.1), (3.1), (4.1) with $y$ a vector. In the package:
+`GaussianCopulaDistribution(marginals, correlation)`, moved by `location_shift`, and `synthesize`
+with joint distributions.
+
+The backstop for several variables is not defined in [P2]. The package builds it variable by
+variable, as in [§7](#7-backstop-scenario) for each marginal, and gives it the copula of the
+baseline *(own construction)*; [M2] has a different one, never used in a published table
+([§14](#14-the-second-paper-and-its-code-discrepancies-and-quirks), item 9).
+
+### 12.5 Evaluation on draws
+
+[P2, appendix A] evaluates everything on $n=10^6$ draws $y^i$ from the reference, as [P] does
+([§8](#8-monte-carlo-implementation)), with one simplification: the scenario densities are known
+in closed form, so the importance weights $w_j^i\propto p_j(y^i)/p(y^i)$ are computed directly
+and nothing is estimated on a sample of the baseline. The estimators are (8.3) and (8.4). The
+Monte Carlo evaluator of the package does this for joint distributions in any number of
+variables.
+
+### 12.6 Evaluation on a grid for two variables
+
+*(Own construction; not in [P2].)* A density of the form (12.4) is, at the point
+$(y_1^a,y_2^b)$ of a grid that is the product of two sets of points, a function of quantities
+known on each set: $\log f_k$ and the normal score $z_k$. The marginal distribution functions,
+which are the expensive part, are therefore evaluated once for each point of each axis and not
+once for each node, and a deterministic design in the sense of
+[§8.3](#83-implementation-note-one-representation-two-evaluators) costs about as much as two
+designs of one variable.
+
+- **Axes.** Each axis is cut into the pieces on which the quadrature of one variable, run on the
+  marginals of that variable, ends: refined until the masses, the misclassification rates and
+  the integrals $\int p_{j,k}^2/p_k$ of the marginals have converged, and extended into the
+  tails as far as those integrals need. The nodes are the pairs of Gauss–Legendre points of the
+  pieces, at most 8 a piece.
+- **Cross moments.** $C_{jk}=\int p_jp_k/p$ is summed in logs over all nodes, before those with
+  no mass are dropped.
+- **Divergence.** $1+\chi^2(p_j\,\|\,p)=\int p_j^2/p$ cannot decrease when a variable is added
+  (data-processing inequality for the $\chi^2$ divergence). If the integral for one marginal is
+  infinite, the joint one is, and $C_{jj}$ is set to infinity: an effective sample size of
+  exactly 0, as in one variable.
+- **What is not controlled.** The pieces are chosen for the marginals. When reference and
+  component have the same copula the joint integrands live where the marginal ones do, exactly
+  so for $\rho=0$. The design is flagged as not converged when a density does not integrate to
+  one on the grid within $10^{-6}$ or when the outermost pieces hold more than that share of an
+  integral.
+
+*(Own check.)* For two normal distributions with common covariance and Mahalanobis distance
+$\Delta$ the effective sample size is $e^{-\Delta^2}$ and the misclassification rate that of
+$N(0,1)$ against $N(\Delta,1)$; the grid gives both to $10^{-14}$. For the table of
+[§13.4](#134-published-results) it uses 435,000 nodes and a second.
+
+### 12.7 Auxiliary constructions outside the package
+
+[P2] prepares its inputs with three constructions that need data or models the package does not
+have. Their results are taken as inputs ([§13](#13-case-study-of-the-second-paper-inputs-and-replication-targets)).
+
+**Copula correlation** ([P2, appendix A.3]). $\rho$ is the sample Pearson correlation matrix of
+draws from the predictive distribution of a large Bayesian vector autoregression at the horizon
+of the forecast (four quarters). The model supplies the dependence only; the marginals are the
+fitted skew-t distributions. For December 2018 the correlation between GDP growth and core PCE
+inflation is
+$0.005$ ([M2], `LargeBVAR/results/201812_h4.mat`).
+
+**From CPI to core PCE inflation** ([P2, appendix B]). The Outlook-at-Risk gives percentiles
+$q_\tau$ of CPI inflation; the Tealbook forecasts core PCE inflation. For each pair of
+probabilities $(\tau,1-\tau)$, with $v^{c}$ and $v^{x}$ the quantiles of CPI and of core PCE
+inflation in the forecasts of the vector autoregression,
+
+$$
+\theta_1=(q_{1-\tau}-q_\tau)\,\frac{v^{x}_{1-\tau}-v^{x}_\tau}{v^{c}_{1-\tau}-v^{c}_\tau},\qquad
+\theta_2=\frac{q_{1-\tau}+q_\tau-2q_{0.5}}{q_{1-\tau}-q_\tau},
+$$
+
+$$
+\tilde q_\tau=q_{0.5}+\tfrac12\,\theta_1(\theta_2-1),\qquad \tilde q_{1-\tau}=\tilde q_\tau+\theta_1 . \tag{12.5}
+$$
+
+The range of each pair is scaled by the ratio of the ranges in the model and its asymmetry
+around the median is kept. The percentiles are then moved by the difference between the
+projections of the two inflation rates. This one is implemented, because it is arithmetic on
+published numbers once the model quantiles are given:
+`ScenarioSynthesis.RisksAndUncertainty.core_pce_percentiles`.
+
+**The references of December 2007** ([P2, appendices C and D]). The Blackbook of the Federal
+Reserve Bank of New York published its forecast distribution as a chart; the authors read the
+histogram off it by optical character recognition. Blackbook and Survey of Professional
+Forecasters both give probabilities for annual-average growth, which the authors convert into
+quantiles of growth over the four quarters with conditional forecasts of the vector
+autoregression, and then fit a skew-t. None of this can be repeated from the repository; the
+fitted parameters are in [M2] and are used as they are.
+
+---
+
+## 13. Case study of the second paper: inputs and replication targets
+
+The Tealbook inputs are those of [§10.1](#101-inputs-tealbook-baselines-and-scenarios); what
+follows is what [P2] adds or uses differently. In the package:
+`ScenarioSynthesis.RisksAndUncertainty.dec2007` and `.dec2018`.
+
+### 13.1 December 2007
+
+Outcome: real GDP growth in 2008, Q4 over Q4. Baseline $0.1/1.3/2.5$ (P15/P50/P85). Scenarios
+and point forecasts as in [§10.1](#101-inputs-tealbook-baselines-and-scenarios), unrounded
+($0.95$, $-0.35$, $1.70$, $1.90$, $1.90$, $1.20$, $1.55$). Two scenarios have the forecast
+$1.90$: [P2] keeps *More room to grow* and leaves out *With better export performance*; [P] does
+the opposite. Under either construction the two are the same density, so the choice changes a
+name and nothing else.
+
+References ([P2, Table "Skew-t parameters"]; exact values from [M2], `BB200712_h4.mat`):
+
+| | $\xi$ | $\omega$ | $\alpha$ | $\nu$ | printed in [P2] |
+|---|---|---|---|---|---|
+| Blackbook | 4.214888 | 3.591812 | −2.311982 | 14.432079 | 4.2, 3.6, −2.3, 14.3 |
+| Survey of Professional Forecasters | 3.010497 | 1.525679 | −0.574266 | 8.803072 | 3.0, 1.5, −0.6, 8.8 |
+| Baseline, by (12.1) | 1.3 | 1.145809 | 0 | 50 | 1.3, 1.1, 0.0, 50.0 |
+
+The Blackbook gives negative growth a probability of 25.9 percent and the survey 7.0 percent
+*(own check; [P2] says 25 and 7)*.
+
+### 13.2 December 2018, growth
+
+Outcome: real GDP growth in 2019, Q4 over Q4. Baseline $1.2/2.4/3.9$. Scenarios: Financial-based
+recession $-0.7$, Stronger supply side $3.1$, Greater interest rate sensitivity $1.5$, Foreign
+slowdown $1.6$; Supply constraints and Lower oil prices have the forecast of the baseline, $2.4$,
+and are left out.
+
+References, fitted from the percentiles of [§10.2](#102-inputs-reference-percentiles):
+
+| | fitted *(own)* | printed in [P2] |
+|---|---|---|
+| Outlook-at-Risk | 2.4576, 1.2687, −0.3267, 3.0372 | 2.5, 1.3, −0.3, 3.0 |
+| Tealbook's own assessment, $\nu$ fixed at 30.8 | 2.1466, 1.1162, 0.3870, 30.8 | 2.2, 1.1, 0.4, 30.8 |
+| Tealbook's own assessment, $\nu$ free | 2.0879, 1.1460, 0.4605, 50 | — |
+| Baseline, by (12.1) | 2.4, 1.2890, 0, 50 | 2.4, 1.3, 0.0, 50.0 |
+
+The degrees of freedom of the Tealbook reference are not identified by five one-decimal
+percentiles; 30.8 is where the authors' search, started at 30, stopped
+([§14](#14-the-second-paper-and-its-code-discrepancies-and-quirks), item 4). With it the
+effective sample sizes of the published table are matched to half a point; with 50 they are not
+(90.6 for the baseline and 84.6 for the synthesis, against 91.8 and 88.6).
+
+### 13.3 December 2018, growth and core PCE inflation
+
+Second variable: core PCE inflation in 2019, Q4 over Q4. Baseline $1.2/2.0/2.8$, hence
+$\omega_0=0.763873$ by (12.1).
+
+| Scenario | GDP growth | Core PCE inflation |
+|---|---|---|
+| Baseline | 2.4 | 2.0 |
+| Financial-based recession | −0.7 | 1.9 |
+| Stronger supply side | 3.1 | 2.0 |
+| Supply constraints | 2.4 | 2.6 |
+| Greater interest rate sensitivity | 1.5 | 2.0 |
+| Foreign slowdown | 1.6 | 1.7 |
+| Lower oil prices (left out) | 2.4 | 1.9 |
+
+Reference for growth: the Outlook-at-Risk fit of [§13.2](#132-december-2018-growth). Reference
+for inflation: the Outlook-at-Risk percentiles of CPI inflation, converted by (12.5).
+
+| Probability | 0.10 | 0.25 | 0.50 | 0.75 | 0.90 |
+|---|---|---|---|---|---|
+| Outlook-at-Risk, CPI inflation | 0.24 | 0.93 | 1.72 | 2.55 | 3.34 |
+| Vector autoregression, CPI | 0.550181 | 1.363341 | 2.237971 | 3.121888 | 3.892910 |
+| Vector autoregression, core PCE | 0.965742 | 1.385998 | 1.844500 | 2.299413 | 2.708349 |
+| Converted: core PCE inflation | 0.9485 | 1.3097 | 1.7200 | 2.1511 | 2.5645 |
+
+The projections of the two inflation rates are both 2.0, so the last step of the conversion
+moves nothing. The skew-t fitted to the converted percentiles with $\nu$ fixed at 30 is
+$(1.3081,\ 0.7475,\ 1.0069,\ 30)$ *(own)*. Thirty is the value at which the authors' search
+starts; that it did not move from it for this variable is an inference from the parameters
+printed in [P2] ([§14](#14-the-second-paper-and-its-code-discrepancies-and-quirks), item 2) and
+from the table: free, the fit of the package gives $\nu=37.3$, the same EMR and weights to three
+decimals, and effective sample sizes up to 1.7 points lower (68.5 for Foreign slowdown, against
+70.2 with $\nu=30$ and 70.1 published). Correlation of the copula: $\rho=0.004986686$; with
+$\rho=0$ the weights change by less than 0.001.
+
+### 13.4 Published results
+
+ESS is the effective sample size relative to the reference, in percent; $\alpha^*$ the
+posterior-mode weight. The right-hand columns are the package's, by quadrature *(own check)*;
+the last is the effective sample size relative to the baseline, which [P2] does not report.
+
+**December 2007, Blackbook reference** ([P2, Table "Scenario Synthesis", §7.1])
+
+| | ESS | EMR | $\alpha^*$ | ESS | EMR | $\alpha^*$ | from baseline |
+|---|---|---|---|---|---|---|---|
+| Baseline | 57.9 | 0.396 | 0.238 | 57.9 | 0.396 | 0.238 | 100.0 |
+| Greater housing correction | 54.0 | 0.383 | 0.009 | 54.0 | 0.383 | 0.009 | 91.5 |
+| Credit crunch | 37.1 | 0.313 | 0.238 | 37.1 | 0.313 | 0.238 | 16.5 |
+| Stronger domestic demand | 61.5 | 0.407 | 0.238 | 61.5 | 0.407 | 0.238 | 89.0 |
+| More room to grow | 62.7 | 0.410 | 0.238 | 62.8 | 0.410 | 0.238 | 77.1 |
+| Greater cost pressure | 56.9 | 0.393 | 0.011 | 56.9 | 0.393 | 0.011 | 99.3 |
+| Market-based federal funds rate | 60.3 | 0.404 | 0.027 | 60.3 | 0.404 | 0.027 | 95.5 |
+| Synthesis | 69.3 | 0.430 | | 69.3 | 0.430 | | |
+
+**December 2007, Survey of Professional Forecasters reference**
+
+| | ESS | EMR | $\alpha^*$ | ESS | EMR | $\alpha^*$ | from baseline |
+|---|---|---|---|---|---|---|---|
+| Baseline | 61.1 | 0.419 | 0.313 | 61.0 | 0.419 | 0.313 | 100.0 |
+| Greater housing correction | 47.4 | 0.379 | 0.007 | 47.4 | 0.379 | 0.007 | 91.5 |
+| Credit crunch | 14.3 | 0.221 | 0.013 | 14.3 | 0.221 | 0.013 | 16.5 |
+| Stronger domestic demand | 76.7 | 0.456 | 0.313 | 76.6 | 0.456 | 0.313 | 89.0 |
+| More room to grow | 83.2 | 0.469 | 0.313 | 83.2 | 0.469 | 0.313 | 77.1 |
+| Greater cost pressure | 57.1 | 0.408 | 0.009 | 57.0 | 0.408 | 0.009 | 99.3 |
+| Market-based federal funds rate | 71.0 | 0.443 | 0.031 | 71.0 | 0.443 | 0.031 | 95.5 |
+| Synthesis | 74.5 | 0.452 | | 74.5 | 0.452 | | |
+
+Residual divergence 0.070 (Blackbook) and 0.048 (survey); $100-\mathrm{ESS}$ 30.7 and 25.5
+percent ([P2, §7.1]; the package gives 0.0702, 0.0483, 30.7, 25.5).
+
+**December 2018, growth, Outlook-at-Risk reference** ([P2, §7.2])
+
+| | ESS | EMR | $\alpha^*$ | ESS | EMR | $\alpha^*$ | from baseline |
+|---|---|---|---|---|---|---|---|
+| Baseline | 90.6 | 0.481 | 0.476 | 90.6 | 0.481 | 0.475 | 100.0 |
+| Financial-based recession | 15.5 | 0.229 | 0.069 | 15.5 | 0.229 | 0.069 | 1.2 |
+| Stronger supply side | 62.7 | 0.434 | 0.153 | 62.7 | 0.434 | 0.153 | 75.7 |
+| Greater interest rate sensitivity | 79.2 | 0.465 | 0.133 | 79.2 | 0.465 | 0.133 | 63.4 |
+| Foreign slowdown | 83.0 | 0.471 | 0.169 | 83.0 | 0.471 | 0.170 | 69.6 |
+| Synthesis | 96.0 | 0.492 | | 96.0 | 0.492 | | |
+
+**December 2018, growth, Tealbook reference**
+
+| | ESS | EMR | $\alpha^*$ | ESS | EMR | $\alpha^*$ | from baseline |
+|---|---|---|---|---|---|---|---|
+| Baseline | 91.8 | 0.493 | 0.871 | 91.8 | 0.493 | 0.871 | 100.0 |
+| Financial-based recession | 0.2 | 0.137 | 0.003 | 0.1 | 0.136 | 0.003 | 1.2 |
+| Stronger supply side | 62.9 | 0.464 | 0.086 | 62.8 | 0.464 | 0.087 | 75.7 |
+| Greater interest rate sensitivity | 33.3 | 0.426 | 0.018 | 33.1 | 0.426 | 0.018 | 63.4 |
+| Foreign slowdown | 39.9 | 0.438 | 0.022 | 39.7 | 0.438 | 0.022 | 69.6 |
+| Synthesis | 88.6 | 0.491 | | 88.2 | 0.491 | | |
+
+Against this reference the baseline alone is closer than the synthesis (EMR 0.493 against 0.491,
+ESS 91.8 against 88.2): the maximum-likelihood weights put everything on the baseline, and the
+prior moves 13 percent of the weight to scenarios that do not help.
+
+**December 2018, growth and core PCE inflation, Outlook-at-Risk reference** ([P2, §7.3])
+
+| | ESS | EMR | $\alpha^*$ | ESS | EMR | $\alpha^*$ | from baseline |
+|---|---|---|---|---|---|---|---|
+| Baseline | 69.5 | 0.459 | 0.376 | 69.6 | 0.459 | 0.376 | 100.0 |
+| Financial-based recession | 13.1 | 0.225 | 0.060 | 13.1 | 0.224 | 0.060 | 1.2 |
+| Stronger supply side | 48.2 | 0.415 | 0.152 | 48.3 | 0.415 | 0.153 | 75.7 |
+| Supply constraints | 17.3 | 0.347 | 0.006 | 17.3 | 0.347 | 0.006 | 56.3 |
+| Greater interest rate sensitivity | 60.8 | 0.444 | 0.030 | 60.7 | 0.444 | 0.030 | 63.4 |
+| Foreign slowdown | 70.1 | 0.462 | 0.376 | 70.2 | 0.462 | 0.376 | 60.2 |
+| Synthesis | 79.9 | 0.477 | | 80.0 | 0.477 | | |
+
+### 13.5 How close the replication is
+
+*(Own check.)* [P2] has three result tables with five panels, one for each reference; they print
+100 numbers. The quadrature of the package gives 80 of them
+to the printed digit, 17 within one unit of the last digit, and 3 further away: effective sample
+sizes of the table with the Tealbook reference (33.1 for 33.3, 39.7 for 39.9, 88.2 for 88.6).
+The published numbers are estimates on $10^6$ draws without a recorded seed, and an effective
+sample size is the least stable of them ([§10.5](#105-check-of-table-4-by-deterministic-quadrature));
+in that table the result also depends on degrees of freedom known to one decimal.
+
+The bivariate table is reproduced by the grid of [§12.6](#126-evaluation-on-a-grid-for-two-variables)
+and, to sampling error, by $2\times10^4$ draws (weights within 0.01).
+
+What is needed for this agreement, none of it stated in [P2]: $\epsilon=0.005/K$; the references
+of December 2007 at the precision of [M2], not the printed one decimal (with one decimal the
+effective sample sizes move by more than a point); $\nu=30.8$ for the Tealbook reference; the
+*converted* percentiles for the inflation reference; $\nu=30$ for its fit.
+
+---
+
+## 14. The second paper and its code: discrepancies and quirks
+
+[M2] is the replication package of [P2] (`AGLW_Univariate2007.m`, `AGLW_Univariate_v1.m`,
+`AGLW_Multiivariate_v1.m`, `AGLW_LargeBVAR.m`, `functions/`). It is distributed under
+CC BY-ND 4.0: it is read for input numbers and compared with as a black box, and no part of it is
+adapted here.
+
+| # | Where | What | Position taken |
+|---|---|---|---|
+| 1 | [P2, §6.1] | The text sets $\epsilon=0.05$ and attributes the value to [P]. [P] uses $0.005/K$, and so does [M2] (`epsilon = 0.005/J`, $J$ the number of components). With $0.05$ no weight can be below $\epsilon/(1+K\epsilon)=0.037$ ([§4.5](#45-a-lower-bound-on-the-weights)); the table has $0.009$. *(Own check: with $0.05$ the Blackbook weights are between 0.12 and 0.16.)* | Default $0.005/K$. |
+| 2 | [P2, figure of the bivariate references] | The inset gives the inflation reference as $(0.9, 1.4, 1.0, 30.0)$. These are the parameters of the fit to the CPI percentiles *before* the conversion (12.5). The published table is reproduced with the converted percentiles, $(1.31, 0.75, 1.01, 30)$, and not with those: the reference is then twice as wide, EMR of the baseline 0.437, weight of Supply constraints 0.14. The same inset gives the location of the growth reference as 2.6; the table of the analysis of growth alone prints 2.5, and the fit is 2.46. | Converted percentiles; for growth, the fit of [§13.2](#132-december-2018-growth). |
+| 3 | [P2, Table of skew-t parameters, 2007] | Blackbook degrees of freedom printed as 14.3; 14.43 in [M2]. | [M2]. |
+| 4 | [M2], `ML_FitSkewT` and the scripts | The fit starts $\nu$ at 30 with the bound 50, and a reference whose fitted $\nu$ exceeds 49 is refitted with $\nu$ fixed at 30. For the Tealbook reference the search stops at 30.8, where the objective is flat and not at its minimum (the fit of the package runs to the bound); for inflation it appears not to move from 30. For the weights, `fmincon` options are defined and not passed, as in [M]. | $\nu$ given as input for those two references (`fixed = (dof = 30.8,)`, `fixed = (dof = 30,)`). |
+| 5 | [P2, appendix B] and [M2] | The paper centres the converted percentiles with Blue Chip forecasts; [M2] uses the Tealbook projections of the two inflation rates (both 2.0 in December 2018, so the step moves nothing). | The shift is an argument. |
+| 6 | [P2, §7.1] and [P] | Of the two December 2007 scenarios with forecast 1.9, [P2] keeps *More room to grow*, [P] *With better export performance*. | Each data module follows its paper. |
+| 7 | [P2, footnote in §7.1] and [P] | [P2] notes that the Outlook-at-Risk did not exist in real time in 2007, and uses the Blackbook and the survey; [P] uses the Outlook-at-Risk for that date. | None needed. |
+| 8 | [M2], `AGLW_CutScen` | Scenarios are dropped when the rounded absolute difference from the baseline, or from another scenario, is at most 0.05 in one variable; in several variables when the sum over variables is at most 0.1. *Lower oil prices* $(2.4, 1.9)$ against the baseline $(2.4, 2.0)$ is exactly at 0.1 and is dropped, so the rule rests on how 0.1 is rounded. | No automatic rule; `redundant` reports pairs by EMR ([§6.4](#64-redundant-scenarios)). That pair has EMR 0.4979: not flagged at the default tolerance, flagged at $5\times10^{-3}$. |
+| 9 | [M2], backstop | With `Backstop = true` (never, in the published tables) the backstop is a skew-t *fitted* to the three percentiles (min P15, median P50, max P85), symmetric with $\nu=50$, not a tilt of the baseline as in [P]. | Tilt, as in [§7](#7-backstop-scenario); variable by variable for several. |
+| 10 | [M2], copula density | Normal scores clamped to $\pm 8$; distribution function by `pskt`. | Scores from log tail probabilities ([§12.4](#124-several-variables-marginals-and-a-gaussian-copula)). |
+| 11 | [M2] | No random seed; an option for a t copula for the reference, estimated from the model draws and not used in the published results (file names carry `_n_`, the normal copula). | Gaussian copula only. |
+| 12 | [M2], effective sample size | `100/(nd*sum(w.^2))` with normalised weights: the estimator (8.4), whose bias is discussed in [§10.5](#105-check-of-table-4-by-deterministic-quadrature). | Exact integrals by quadrature; the sample estimator on draws. |
+
+---
+
+## 15. References
 
 - Adrian, T., Boyarchenko, N. and Giannone, D. (2019). Vulnerable growth. *American Economic Review* 109(4).
 - Adrian, T., Giannone, D., Luciani, M. and West, M. (2025). Scenario Synthesis and Macroeconomic Risk.
   arXiv:2505.05193; Finance and Economics Discussion Series 2025-036, Board of Governors of the Federal
   Reserve System, doi:10.17016/FEDS.2025.036. — **[P]**
+- Adrian, T., Giannone, D., Luciani, M. and West, M. (2026). Risks and Uncertainty in Monetary Policy.
+  arXiv:2606.16708; Finance and Economics Discussion Series 2026-061, Board of Governors of the Federal
+  Reserve System. — **[P2]**
 - Azzalini, A. and Capitanio, A. (2003). Distributions generated by perturbation of symmetry with
   emphasis on a multivariate skew *t* distribution. *JRSS B* 65, 367–389.
 - Chernis, T., Koop, G., Tallman, E. and West, M. (2024). Decision synthesis in monetary policy.

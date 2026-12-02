@@ -17,27 +17,30 @@ Result of [`synthesize`](@ref).
   baseline itself): how far the scenario is from the baseline.
 - `probs`: probabilities of the percentiles reported in the table.
 - `has_backstop`: whether the last component is the backstop.
+- `variables`: names of the outcome variables, one for a synthesis of one variable.
 
 `result.mode.weights`, `result.mode.emr` and `1 - result.mode.ess` (how incomplete the scenario
 set is) are the main numbers. [`summary_table`](@ref) returns everything as columns;
-[`mixture`](@ref) returns the synthesis itself as a distribution.
+[`mixture`](@ref) returns the synthesis itself as a distribution;
+[`residual_divergence`](@ref) is the distance of the synthesis from the reference.
 """
 struct SynthesisResult{D<:EvaluationDesign,W<:SynthesisWeights}
     names::Vector{String}
-    reference::ContinuousUnivariateDistribution
-    densities::Vector{ContinuousUnivariateDistribution}
+    reference::_Density
+    densities::Vector{<:_Density}
     design::D
     mode::W
     mle::W
     tilting_ess::Vector{Float64}
     probs::Vector{Float64}
     has_backstop::Bool
+    variables::Vector{String}
 end
 
 """
     synthesize(reference, baseline, scenarios; backstop = true, method = Quadrature(),
                epsilon = default_epsilon(K), modal_baseline = true, probs = (0.15, 0.5, 0.85),
-               baseline_name = "Baseline")
+               baseline_name = "Baseline", variables = nothing)
 
 Scenario synthesis: weights on the `baseline` and on the alternative `scenarios` such that their
 mixture is as concordant as possible with the `reference` distribution. Returns a
@@ -45,7 +48,13 @@ mixture is as concordant as possible with the `reference` distribution. Returns 
 
 `reference` and `baseline` are distributions; `scenarios` is a collection of [`Scenario`](@ref)s
 (distributions are accepted too and are named "Scenario 1", "Scenario 2", …). Scenarios known only
-by a point forecast or a few percentiles become densities by entropic tilting of the baseline.
+by a point forecast or a few percentiles become densities by entropic tilting of the baseline, or,
+if they were defined with `method = :shift`, by moving the baseline to the forecast.
+
+For several outcome variables at once — growth and inflation, say — `reference` and `baseline`
+are joint distributions of the same variables, such as [`GaussianCopulaDistribution`](@ref)s, and
+each scenario is a joint distribution or a point forecast for every variable
+(`Scenario(name; median = [1.6, 1.7], method = :shift)`).
 
 # Keywords
 
@@ -54,11 +63,16 @@ by a point forecast or a few percentiles become densities by entropic tilting of
 - `method`: how the densities are evaluated: [`Quadrature`](@ref), exact and the default, or
   [`MonteCarlo`](@ref), on draws from the reference as in the paper. The percentiles in the
   results and the distance of each scenario from the baseline are exact in both cases.
+  Quadrature covers one variable, and two when the distributions are
+  `GaussianCopulaDistribution`s; anything else needs `MonteCarlo`.
 - `epsilon`: strength of the prior for the posterior-mode weights; by default `0.005 / K` with
   `K` the number of components, backstop included. See [`synthesis_weights`](@ref).
 - `modal_baseline`: require that no component outweighs the baseline.
 - `probs`: percentiles of each component to report.
 - `baseline_name`: name of the baseline in the results.
+- `variables`: names of the outcome variables, used in the columns of the table when there are
+  several (`["growth", "inflation"]` gives `P50_growth`, `P50_inflation`, …; by default they are
+  numbered).
 
 # Examples
 
@@ -69,20 +83,35 @@ scenarios = [Scenario("Credit crunch"; median = -0.35), Scenario("Stronger deman
 result = synthesize(reference, baseline, scenarios)
 result.mode.weights          # posterior-mode weights: baseline, the two scenarios, backstop
 1 - result.mode.ess          # scenario-set incompleteness
+
+# As in Adrian, Giannone, Luciani and West (2026): scenarios as the baseline moved, no backstop.
+moved = [Scenario("Credit crunch"; median = -0.35, method = :shift),
+         Scenario("Stronger demand"; median = 1.7, method = :shift)]
+synthesize(reference, baseline, moved; backstop = false)
 ```
 """
-function synthesize(reference::ContinuousUnivariateDistribution,
-                    baseline::ContinuousUnivariateDistribution, scenarios;
-                    backstop::Union{Bool,ContinuousUnivariateDistribution} = true,
+function synthesize(reference::_Density, baseline::_Density, scenarios;
+                    backstop::Union{Bool,_Density} = true,
                     method::EvaluationMethod = Quadrature(),
                     epsilon::Union{Nothing,Real} = nothing, modal_baseline::Bool = true,
-                    probs = (0.15, 0.5, 0.85), baseline_name::AbstractString = "Baseline")
+                    probs = (0.15, 0.5, 0.85), baseline_name::AbstractString = "Baseline",
+                    variables = nothing)
     levels = collect(Float64, probs)
     all(p -> 0 < p < 1, levels) ||
         throw(ArgumentError("`probs` must be strictly between 0 and 1; got $levels"))
+    Kind = baseline isa ContinuousUnivariateDistribution ? ContinuousUnivariateDistribution :
+           ContinuousMultivariateDistribution
+    (reference isa Kind && length(reference) == length(baseline)) ||
+        throw(ArgumentError("the reference and the baseline must be distributions of the same variables"))
+    backstop isa Bool || (backstop isa Kind && length(backstop) == length(baseline)) ||
+        throw(ArgumentError("the backstop must be a distribution of the same variables as the baseline"))
+    labels = variables === nothing ?
+             (length(baseline) == 1 ? [""] : string.(1:length(baseline))) : collect(String, variables)
+    length(labels) == length(baseline) ||
+        throw(DimensionMismatch("$(length(baseline)) variables but $(length(labels)) names"))
 
     names = String[baseline_name]
-    densities = ContinuousUnivariateDistribution[baseline]
+    densities = Kind[baseline]
     for (j, s) in enumerate(scenarios)
         push!(names, s isa Scenario ? s.name : "Scenario $j")
         push!(densities, _as_density(baseline, s))
@@ -104,11 +133,17 @@ function synthesize(reference::ContinuousUnivariateDistribution,
     distance = map(densities) do d
         d === baseline ? 1.0 :
         (d isa Union{PercentileTilt,ScoreTilt} && d.baseline === baseline) ? tilting_ess(d) :
-        Float64(ess(baseline, d))
+        Float64(ess(baseline, d; method = _distance_method(baseline, d, method)))
     end
     return SynthesisResult(names, reference, densities, design, mode, mle, distance, levels,
-                           has_backstop)
+                           has_backstop, labels)
 end
+
+# How the distance from the baseline is computed: by quadrature wherever it exists, otherwise by
+# the method of the synthesis.
+_distance_method(::ContinuousUnivariateDistribution, d, method) = Quadrature()
+_distance_method(baseline::ContinuousMultivariateDistribution, d, method) =
+    (length(baseline) == 2 && _on_grid(baseline) && _on_grid(d)) ? Quadrature() : method
 
 _weights(result::SynthesisResult, kind::Symbol) =
     kind === :mode ? result.mode : kind === :mle ? result.mle :
@@ -124,7 +159,34 @@ functions apply — `pdf`, `cdf`, `quantile`, `rand`.
 mixture(result::SynthesisResult; weights::Symbol = :mode) =
     MixtureModel(result.densities, _weights(result, weights).weights)
 
+"""
+    residual_divergence(result; weights = :mode)
+
+How far the synthesis is from the reference: `0.5` minus its expected misclassification rate, the
+measure of Adrian, Giannone, Luciani and West (2026). It is zero when the scenario set spans the
+reference exactly; a large value says that it does not. A small value establishes the numerical
+fit, not that the scenarios cover the risks in an economic sense.
+
+`1 - result.mode.ess`, the incompleteness measure of the 2025 paper, tells the same story on a
+scale that is easier to read: the two are monotonically related, and the misclassification rate
+flattens near one half.
+"""
+residual_divergence(result::SynthesisResult; weights::Symbol = :mode) =
+    0.5 - _weights(result, weights).emr
+
 _percentile_name(p::Float64) = Symbol(_percent_label(p))
+
+# Percentile columns of the table: one for each probability, and for each variable if several.
+function _percentile_columns(result::SynthesisResult, rows)
+    columns = Pair{Symbol,Vector{Union{Missing,Float64}}}[]
+    several = length(result.variables) > 1
+    for (k, variable) in enumerate(result.variables), p in result.probs
+        name = several ? Symbol(_percent_label(p), "_", variable) : _percentile_name(p)
+        marginals = [_marginal(d, k) for d in rows]
+        push!(columns, name => Union{Missing,Float64}[m === nothing ? missing : quantile(m, p) for m in marginals])
+    end
+    return columns
+end
 
 """
     summary_table(result)
@@ -137,7 +199,9 @@ is to `DataFrame` or `pretty_table`.
 # Columns
 
 - `name`.
-- One column for each reported percentile (`P15`, `P50`, `P85` by default).
+- One column for each reported percentile (`P15`, `P50`, `P85` by default). With several
+  variables there is one for each percentile of each variable, named with the variable after an
+  underscore (`P50_1`, `P50_2`, or `P50_growth` if the synthesis was given `variables`).
 - `tilting_ess`: effective sample size relative to the baseline (`missing` for the synthesis rows).
 - `ess`: effective sample size relative to the reference.
 - `emr`: expected misclassification rate against the reference.
@@ -146,10 +210,11 @@ is to `DataFrame` or `pretty_table`.
 function summary_table(result::SynthesisResult)
     rows =[result.densities; mixture(result; weights = :mle); mixture(result; weights = :mode)]
     names = [result.names; "Synthesis (maximum likelihood)"; "Synthesis (posterior mode)"]
-    percentiles = [[quantile(d, p) for d in rows] for p in result.probs]
+    columns = _percentile_columns(result, rows)
+    percentiles = [all(!ismissing, c) ? Vector{Float64}(c) : c for c in last.(columns)]
     na = [missing, missing]
     return (; name = names,
-            NamedTuple{Tuple(_percentile_name.(result.probs))}(Tuple(percentiles))...,
+            NamedTuple{Tuple(first.(columns))}(Tuple(percentiles))...,
             tilting_ess = [result.tilting_ess; na],
             ess = [ess(result.design); result.mle.ess; result.mode.ess],
             emr = [emr(result.design); result.mle.emr; result.mode.emr],
@@ -168,21 +233,23 @@ function Base.show(io::IO, ::MIME"text/plain", result::SynthesisResult)
     table = summary_table(result)
     K = length(result.densities)
     width = max(maximum(textwidth, table.name), 9)
-    quantiles = [table[_percentile_name(p)] for p in result.probs]
+    labels = string.(collect(keys(table))[2:(1 + length(result.probs) * length(result.variables))])
+    quantiles = [table[Symbol(label)] for label in labels]
+    widths = [max(8, textwidth(label) + 2) for label in labels]
     # Rounded first, so that a small negative number is not printed as "-0.00".
     cell(x, digits) = ismissing(x) ? "" : @sprintf("%.*f", digits, round(x; digits) + 0.0)
 
     println(io, "Scenario synthesis: ", K, " components against the reference ", result.reference)
     print(io, rpad("", width + 4))
-    for p in result.probs
-        print(io, lpad(string(_percentile_name(p)), 8))
+    for (label, w) in zip(labels, widths)
+        print(io, lpad(label, w))
     end
     println(io, lpad("ET%", 8), lpad("IS%", 8), lpad("EMR", 8), lpad("MLE", 8), lpad("Mode", 8))
     for i in 1:(K + 2)
         i == K + 1 && println(io)
         print(io, i <= K ? lpad(string(i - 1), 2) * "  " : "    ", rpad(table.name[i], width))
-        for q in quantiles
-            print(io, lpad(cell(q[i], 2), 8))
+        for (q, w) in zip(quantiles, widths)
+            print(io, lpad(cell(q[i], 2), w))
         end
         scaled(x) = ismissing(x) ? missing : 100x
         println(io, lpad(cell(scaled(table.tilting_ess[i]), 1), 8), lpad(cell(scaled(table.ess[i]), 1), 8),

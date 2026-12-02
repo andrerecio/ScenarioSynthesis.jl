@@ -4,6 +4,43 @@ Changes that matter to someone using the package. Versions follow
 [semantic versioning](https://semver.org); before 1.0 a change of the second number may break
 code written for the one before.
 
+## Unreleased
+
+The method of the authors' second paper, Adrian, Giannone, Luciani and West (2026), *Risks and
+Uncertainty in Monetary Policy*, next to that of the first. Nothing computed by 0.1.1 changes.
+
+- **Scenarios by location shift.** `Scenario(name; median = m, method = :shift)` is the baseline
+  moved to the forecast, with its width and tails; the default remains the tilt.
+  `location_shift(baseline, m)` gives the density itself.
+- **Several variables.** `GaussianCopulaDistribution(marginals, correlation)` builds a joint
+  distribution from a density for each variable and a Gaussian copula. `synthesize`, `emr`,
+  `ess`, `discretize`, `backstop` and `redundant` take joint distributions; a scenario is then a
+  forecast for each variable, `Scenario(name; median = [m1, m2], method = :shift)`. The keyword
+  `variables` of `synthesize` names them, and `summary_table` has percentile columns for each.
+- **Evaluation.** `MonteCarlo` works for joint distributions of any number of variables.
+  `Quadrature`, the default, is exact for two.
+- **`residual_divergence`**: how far the synthesis stays from the reference, 0.5 minus its
+  misclassification rate.
+- **Plots.** `plot_contours` and `plot_contours!` draw the regions of highest density of
+  distributions of two variables; `plot_synthesis` and `plot_scenarios` take a synthesis of two
+  variables.
+- **The second paper's case study.** Its inputs are in `ScenarioSynthesis.RisksAndUncertainty`,
+  with the conversion of CPI into core PCE percentiles, `core_pce_percentiles`. Its tables are
+  reproduced: December 2007 against the Blackbook and the Survey of Professional Forecasters,
+  December 2018 for growth against two references and for growth and inflation jointly. A page
+  of the documentation goes through them.
+- The distribution function and the quantiles of `SkewT` are several times faster. Results are
+  unchanged.
+- `SynthesisResult` has a new field, `variables`, and its `reference` and `densities` can be
+  joint distributions.
+
+Known limits:
+
+- A joint density cannot be tilted: with several variables a scenario is a shift or a density
+  of its own.
+- Deterministic evaluation of several variables is for two, and for distributions built with
+  `GaussianCopulaDistribution`; otherwise use `MonteCarlo`.
+
 ## 0.1.1 — 2026-12-02
 
 No change to the code or to any result.

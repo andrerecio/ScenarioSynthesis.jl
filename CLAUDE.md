@@ -4,17 +4,30 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this repository is
 
-`ScenarioSynthesis.jl` is a Julia library implementing the paper *Scenario Synthesis and Macroeconomic
-Risk* by Adrian, Giannone, Luciani and West (arXiv:2505.05193; FEDS 2025-036): given a reference
-predictive density, a baseline forecast and a set of alternative scenarios, find the mixture weights
-that make the scenario mixture best match the reference, with concordance measured by the expected
-misclassification rate (EMR).
+`ScenarioSynthesis.jl` is a Julia library implementing the Scenario Synthesis of Adrian, Giannone,
+Luciani and West: given a reference predictive density, a baseline forecast and a set of
+alternative scenarios, find the mixture weights that make the scenario mixture best match the
+reference, with concordance measured by the expected misclassification rate (EMR).
+
+It implements **two papers** by those authors (the author's decision of 2 December 2026; before
+it the second was explicitly not a source):
+
+- **[P]** *Scenario Synthesis and Macroeconomic Risk* (arXiv:2505.05193; FEDS 2025-036):
+  scenarios by entropic tilting of the baseline, a backstop, one variable. Methodology §2–§11.
+- **[P2]** *Risks and Uncertainty in Monetary Policy* (arXiv:2606.16708; FEDS 2026-061):
+  scenarios as the baseline moved to a point forecast, no backstop, and growth and inflation
+  jointly through a Gaussian copula. Methodology §12–§14.
+
+The two share the mixture, the EMR and the weights. Keep them apart everywhere else: a default,
+an input or a table of one is never taken from the other, and each has its own data module.
 
 **Status: versions 0.1.0 and 0.1.1 are released (tags `v0.1.0`, `v0.1.1`); between releases
-`main` is `0.2.0-DEV`. Milestone M8 of nine
-— the method runs end to end in one dimension, from published percentiles to the result table
-and its plots, by quadrature or on draws, and reproduces the paper's Tables 3–6 and Figures
-1–5.** Implemented:
+`main` is `0.2.0-DEV`. Milestones M1–M8 and M10–M13 of thirteen (M9, tilting a joint density, is
+not started)
+— the method of [P] runs end to end in one dimension, from published percentiles to the result
+table and its plots, by quadrature or on draws, and reproduces the paper's Tables 3–6 and Figures
+1–5; the method of [P2] runs end to end in one and two variables and reproduces its three result
+tables. The part for [P2] is not in a release yet.** Implemented:
 
 - `SkewT` (`src/distributions/skewt.jl`; `test/test_skewt.jl`) and its fit to percentiles,
   `fit_skewt` → `SkewTFit` (`src/distributions/quantile_fit.jl`; `test/test_fit.jl`);
@@ -53,16 +66,28 @@ and its plots, by quadrature or on draws, and reproduces the paper's Tables 3–
   not cover. The page reads its results in words (which scenarios are tied with the baseline,
   what the backstop gets, what a recession scenario adds), and every such statement is pinned
   by the test item "Synthesis: December 2019, what the documentation says"
-  (`test/test_synthesis.jl`). Change the two together.
+  (`test/test_synthesis.jl`). Change the two together;
+- for [P2]: scenarios by location shift, `location_shift` and `Scenario(name; median, method =
+  :shift)` (`src/distributions/copula.jl`, `src/scenarios/scenario.jl`; `test/test_shift.jl`);
+  joint distributions `GaussianCopulaDistribution(marginals, correlation)`
+  (`src/distributions/copula.jl`; `test/test_copula.jl`); the evaluators for joint
+  distributions — `MonteCarlo` in any number of variables (`src/evaluation/montecarlo.jl`),
+  `Quadrature` on a grid for two (`src/evaluation/grid.jl`); `synthesize`, `summary_table`,
+  `backstop`, `redundant`, `emr`, `ess` for joint distributions; `residual_divergence`;
+  `plot_contours`, `plot_contours!` and the two-variable forms of `plot_synthesis` and
+  `plot_scenarios`; the inputs `ScenarioSynthesis.RisksAndUncertainty`
+  (`src/data/risks_and_uncertainty.jl`) with `core_pce_percentiles`; the replication of the
+  three result tables of [P2], five panels with one reference each, in `test/test_risks.jl`; the page `docs/src/risks_and_uncertainty.md`.
 
-Not yet: several variables (M9). The milestone table in `docs/method/implementation.md` is the
+Not yet: tilting a joint density on percentiles of its variables (M9); a script and figures for
+[P2] like those in `scripts/` for [P]. The milestone table in `docs/method/implementation.md` is the
 source of truth for what is done, and `CHANGELOG.md` for what each release contains.
 
 ## Commands
 
 ```bash
 julia --project=. -e 'using Pkg; Pkg.test()'                 # whole suite
-TI_TAGS=evaluation julia --project=. -e 'using Pkg; Pkg.test()'   # items with a tag (comma-separated list; tags so far: core, aqua, skewt, fit, tilting, scores, evaluation, montecarlo, weights, synthesis, replication, plots, moments)
+TI_TAGS=evaluation julia --project=. -e 'using Pkg; Pkg.test()'   # items with a tag (comma-separated list; tags so far: core, aqua, skewt, fit, tilting, scores, evaluation, montecarlo, weights, synthesis, replication, plots, moments, shift, copula, joint, risks)
 TI_NAME=Aqua julia --project=. -e 'using Pkg; Pkg.test()'    # items whose name contains the text
 julia --project=. scripts/replicate_paper.jl [draws] [runs]  # the paper's tables four ways; 10^6 and 8 by default, about two minutes
 julia --project=docs -e 'using Pkg; Pkg.instantiate()'       # once: the environment with Documenter and CairoMakie
@@ -108,6 +133,9 @@ missing new name, run it again before debugging.
   input numbers, the published tables to replicate, and the list of discrepancies between the paper
   and the MATLAB code. Implement from this; if code and spec disagree, fix one of them deliberately.
   Statements marked *(own derivation)* / *(own note)* / *(own check)* are not in the paper.
+  §2–§11 are [P]; §12 (shift, copula, residual divergence, the grid evaluator), §13 (inputs and
+  tables) and §14 (discrepancies) are [P2]; §15 the references. Comments in the code cite these
+  numbers: renumbering a section means changing them.
 - `docs/method/implementation.md` — component inventory, planned API, numerical methods, dependency
   list, test strategy, milestones M1–M9 and open questions. Follow the milestone order; update the
   document when a decision changes.
@@ -129,9 +157,15 @@ missing new name, run it again before debugging.
   Reserve from 1968 to 2020* (FEDS 2026-033). Background on the scenarios (history, models used, a
   six-category taxonomy, scenario deviations from the baseline); it contains no method for this
   package and the folder holds no dataset, only the PDF and its HTML version.
-- `paper/arXiv-2606.16708v1/` — a **different, later paper** by the same authors (*Risks and
-  Uncertainty in Monetary Policy*), placed there by mistake. It is not a source for this package: do
-  not take methods, defaults or tables from it.
+- `paper/arXiv-2606.16708v1/AGLW_RisksAndUncertaintyInMonetaryPolicy_WP.tex` — **the second
+  paper**, [P2] (LaTeX source). A source for methodology §12–§14 only; §2–§11 follow [P].
+- `code/RiskAndUncertaintyInMonetaryPolicy/` — the authors' replication package for [P2]
+  ([M2]: `AGLW_Univariate2007.m`, `AGLW_Univariate_v1.m`, `AGLW_Multiivariate_v1.m`,
+  `AGLW_LargeBVAR.m`, `functions/`, `LargeBVAR/results/*.mat`). Licensed **CC BY-ND 4.0**
+  (NoDerivatives): read it for input numbers and compare outputs, adapt no code from it. Some
+  inputs exist only in its `.mat` files (the 2007 reference parameters, the model quantiles for
+  the CPI conversion, the copula correlation); they were read once with MAT.jl in a scratch
+  environment, which is not a dependency of anything here.
 
 `replication/`, at the root, is local too, and is **not** ignored: it shows as untracked and must
 stay that way (stage files by name, never `git add -A`). It holds a Typst document that sets
@@ -140,9 +174,9 @@ every table and figure of the paper next to the package's (`replication.typ`, bu
 `typst compile --root . replication/replication.typ`). It embeds the paper's own figures from
 `docs/reference/`, which is why it cannot be committed as it is.
 
-Implement from the paper's formulas as written in `methodology.md`. The MATLAB code is a source of
+Implement from the papers' formulas as written in `methodology.md`. The MATLAB code is a source of
 input numbers (`auxfiles/AGLW_SelectRBS.m`) and a black box for comparing outputs — do not port it
-line by line. Its known quirks are listed in methodology §11.
+line by line. Its known quirks are listed in methodology §11, those of [M2] in §14.
 
 ## Architecture of the method
 
@@ -162,6 +196,12 @@ line by line. Its known quirks are listed in methodology §11.
 6. Everything depends on the densities only through component masses at a set of nodes, so one
    internal "evaluation design" serves both evaluators: deterministic quadrature (1-D) and Monte Carlo
    importance sampling from the reference (any dimension; the paper's method).
+7. In [P2], step 2 is a **location shift** instead: the scenario is the baseline with its median
+   moved to the forecast (`method = :shift`; the default stays `:tilt`), the baseline is symmetric
+   (`fit_skewt(target; fixed = (location = forecast, shape = 0, dof = 50))`), and step 3 is left
+   out (`backstop = false`). For two variables every density is a `GaussianCopulaDistribution`:
+   skew-t marginals, one correlation shared by reference, baseline and scenarios; a scenario moves
+   each marginal. The design is then built on a product grid (exact) or on draws.
 
 Facts that are easy to get wrong:
 
@@ -281,6 +321,62 @@ Facts that are easy to get wrong:
 - In the quadrature evaluator the rounding-noise floor applies to the `C` integrals only. Any
   change to the refinement test must keep the captured masses at 1 to the tolerance for densities
   of very different widths (`test/test_evaluation.jl`).
+
+And for the second paper:
+
+- [P2]'s text says `ε = 0.05`; its tables and code use `0.005 / K`, the package's default. With
+  0.05 no weight could be below 0.037 and the tables have 0.009 (a test pins this). Do not
+  "correct" the default from the text.
+- The inputs of `RisksAndUncertainty` reproduce the tables only as the tests use them: the 2007
+  references at the precision of [M2] (the printed one-decimal parameters in `.published` do
+  not); the Tealbook reference of 2018 fitted with `dof = 30.8` (a point where the authors'
+  search stalled; a free fit runs to 50); the inflation reference fitted to the *converted*
+  percentiles (`core_pce_percentiles`) with `dof = 30`. The parameters printed in [P2]'s figure
+  for inflation, (0.9, 1.4, 1.0, 30), are the fit of the unconverted CPI percentiles and do not
+  give the table.
+- The December 2007 scenario sets differ: [P2] keeps "More room to grow" and drops "With better
+  export performance", [P] the reverse (same forecast, 1.9, so the same density). `Tealbook` and
+  `RisksAndUncertainty` each follow their paper; do not merge them.
+- How close the replication of [P2] is: of the 100 numbers in the five panels of its three result tables, 80 to the printed
+  digit, 17 within one unit, 3 further away (effective sample sizes against the Tealbook
+  reference of 2018: 33.1/33.3, 39.7/39.9, 88.2/88.6). A change that moves these counts has
+  changed a result.
+- A shift and a tilt to the same median are different densities: the shift moves every
+  percentile, the tilt leaves the tails where the baseline's are (Credit crunch: P85 0.85 against
+  1.98; distance from the baseline 16.5% against 28.8%). `tilting_ess` in a result is the
+  effective sample size relative to the baseline whatever the construction; for a shift it is
+  computed by quadrature, not by (6.7).
+- `location_shift` moves the *median* to the forecast, not the location: for a skewed baseline
+  the two differ. For a symmetric skew-t the new location is the forecast exactly (no rounding),
+  and a scenario with the forecast of the baseline is the baseline object itself (`===`), which
+  is what makes `redundant` report an EMR of exactly 0.5.
+- The correlation of a `GaussianCopulaDistribution` is that of the normal scores, not the
+  Pearson correlation of the variables. Its normal scores are computed from the log of the
+  nearer tail probability (`norminvlogcdf` / `norminvlogccdf`); do not replace that by
+  `quantile(Normal(), cdf(m, y))`, which saturates in the tails ([M2] clamps at ±8 instead).
+- The grid evaluator for two variables (`src/evaluation/grid.jl`) cuts each axis by the *final
+  pieces of the one-variable quadrature on the marginals, tail extension included*. A first
+  version cut at quantiles and had `∫ p_j²/p` wrong in the fifth digit for a distant component:
+  that integral lives beyond where either density has mass. `C[j, j]` is set to `Inf` when a
+  marginal's is (χ² cannot decrease when a variable is added). It is not adaptive in two
+  dimensions; it reports `converged = false` when masses or the outermost pieces fail 1e-6.
+- Quadrature for joint distributions is for two variables and for distributions built on a
+  copula (and mixtures of them); anything else, and three or more variables, goes to
+  `MonteCarlo`, and the error message says so. Sample ESS on few draws is noisy (70.2 exact,
+  65.8 on 2×10⁴ draws for one component) while the weights are within 0.002.
+- A closure that captures a variable assigned in two branches is boxed, and every call
+  allocates: `SkewT`'s `_loglower` was eight times slower for that reason until its two
+  integrals were moved to functions of their own. The same care applies in `grid.jl`
+  (`_grid_integrals`, `_grid_keep` are function barriers; `logmass` is a `Vector{Matrix}` and
+  not a tuple, on purpose).
+- `SynthesisResult.variables` is `[""]` for one variable; percentile columns of the table are
+  then `P15`, `P50`, …, and `P15_<variable>` for several (a `Symbol` with spaces if the name has
+  them: `table[Symbol("P50_GDP growth")]`).
+- A joint density cannot be tilted (M9): a scenario of several variables is a shift or a full
+  distribution, and the backstop of a joint baseline is built variable by variable with the
+  baseline's copula — the package's own construction, [P2] defines none.
+- `plot_contours` draws regions of highest density and refuses a range that does not hold the
+  probability asked for, rather than drawing a wrong outline; widen `limits` or lower `probs`.
 
 ## Conventions
 

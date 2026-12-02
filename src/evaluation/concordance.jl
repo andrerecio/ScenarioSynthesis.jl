@@ -133,12 +133,10 @@ end
 
 ess(design::EvaluationDesign) = [design.mass[j]^2 / design.C[j, j] for j in 1:_ncomponents(design)]
 
-function emr(p::ContinuousUnivariateDistribution, f::ContinuousUnivariateDistribution;
-             method::EvaluationMethod = Quadrature())
-    return emr(discretize(p, (f,), method), 1)
-end
+const _Density = Union{ContinuousUnivariateDistribution,ContinuousMultivariateDistribution}
 
-function ess(p::ContinuousUnivariateDistribution, f::ContinuousUnivariateDistribution;
-             method::EvaluationMethod = Quadrature())
-    return ess(discretize(p, (f,), method), 1)
-end
+emr(p::_Density, f::_Density; method::EvaluationMethod = Quadrature()) =
+    emr(discretize(p, (f,), method), 1)
+
+ess(p::_Density, f::_Density; method::EvaluationMethod = Quadrature()) =
+    ess(discretize(p, (f,), method), 1)

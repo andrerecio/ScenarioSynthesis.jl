@@ -9,6 +9,11 @@ A Julia library implementing the **Scenario Synthesis** of Adrian, Giannone, Luc
 use to describe macroeconomic risk — narrative *scenarios*, which come without probabilities, and
 statistical *predictive distributions*, which come without narratives.
 
+It implements both papers the authors have written on the method: the one above, and *Risks and
+Uncertainty in Monetary Policy* (2026), which builds the scenario densities in another way and
+analyses growth and inflation jointly. The second is on `main`, not yet in a release: see
+[Two papers](#two-papers).
+
 > **Status: version 0.1.1.** The method of the paper works end to end for one outcome variable,
 > from published percentiles to the result table: skew-$t$ densities fitted to percentiles, scenario
 > densities from point forecasts, the backstop scenario, the concordance measures and the optimal
@@ -16,7 +21,9 @@ statistical *predictive distributions*, which come without narratives.
 > of the paper are reproduced from its raw inputs, which have been checked against the documents
 > and series they come from. Scenarios can also be defined by other features
 > — a mean, a probability, any expected value — and scenarios that cannot be told apart are
-> reported. Results are plotted with Makie. Not implemented yet: several variables at once. The
+> reported. Results are plotted with Makie. On `main`, after 0.1.1: the method of the second
+> paper — scenarios as the baseline moved to a point forecast, and several variables at once
+> through a Gaussian copula — with its tables reproduced. The
 > methodology is fully specified in [`docs/method/methodology.md`](docs/method/methodology.md) and
 > the build plan, with what is done and what is not, is in
 > [`docs/method/implementation.md`](docs/method/implementation.md). What each version brought is in
@@ -109,6 +116,57 @@ plot_scenarios(result)                 # each scenario's density over the baseli
 save("synthesis.png", plot_synthesis(result; limits = (-6, 8)))
 ```
 
+## Two papers
+
+*Risks and Uncertainty in Monetary Policy* (2026) uses the same mixture, the same measure of
+closeness and the same weights. What it changes is how a scenario known by its point forecast
+becomes a density — the baseline **moved** to the forecast, where the first paper tilts it — and
+the number of variables: growth and core inflation together, joined by a Gaussian copula. This
+part is on `main` (version 0.2.0-DEV) and not in the release 0.1.1.
+
+```julia
+ru = ScenarioSynthesis.RisksAndUncertainty.dec2007     # the inputs of the second paper
+ru.scenarios                                           # Scenario("Credit crunch"; median = -0.35, method = :shift), ...
+
+# The baseline of that paper: the 70% interval centred on the staff forecast.
+symmetric(target) = fit_skewt(target; fixed = (location = last(target)[2], shape = 0, dof = 50)).distribution
+baseline = symmetric(ru.baseline)                      # SkewT(1.3, 1.146, 0.0, 50.0)
+
+# Against the New York Fed's Blackbook of December 2007, without a backstop: the paper's first table.
+result = synthesize(ru.blackbook, baseline, ru.scenarios; backstop = false)
+residual_divergence(result)                            # 0.070: how far the synthesis stays from the reference
+
+location_shift(baseline, -0.35)                        # the credit crunch: SkewT(-0.35, 1.146, 0.0, 50.0)
+```
+
+Two variables: a density for each and a correlation make a joint distribution, and `synthesize`
+takes joint distributions like any others.
+
+```julia
+ru = ScenarioSynthesis.RisksAndUncertainty.dec2018
+baseline = GaussianCopulaDistribution([symmetric(ru.baseline), symmetric(ru.baseline_inflation)],
+                                      ru.correlation)
+ru.joint_scenarios                                     # Scenario("Foreign slowdown"; median = [1.6, 1.7], method = :shift), ...
+
+growth = fit_skewt(ru.outlook_at_risk).distribution
+probs, cpi = ru.outlook_at_risk_cpi                    # the reference has CPI inflation, the Tealbook core PCE
+core = ScenarioSynthesis.RisksAndUncertainty.core_pce_percentiles(cpi, ru.var_quantiles.cpi, ru.var_quantiles.core_pce)
+inflation = fit_skewt(probs => core; fixed = (dof = ru.inflation_dof,)).distribution
+reference = GaussianCopulaDistribution([growth, inflation], ru.correlation)
+
+result = synthesize(reference, baseline, ru.joint_scenarios; backstop = false, variables = ru.variables)
+plot_synthesis(result)                                 # regions of highest density, and each variable
+plot_contours("Reference" => reference, "Synthesis" => mixture(result))
+```
+
+For two variables the computation is exact, on a grid, in about a second; `method =
+MonteCarlo(n)` works on draws from the reference, as the paper does, in any number of variables.
+The paper's three result tables have five panels, one for each reference, and print 100 numbers: the package gives 80 to the printed digit, 17
+more within one unit of the last digit, and three effective sample sizes a few tenths of a point
+lower than published. What the text of the paper leaves out or states differently from its own
+computations — the strength of the prior above all, 0.05 in the text and `0.005 / K` in the
+tables — is listed in the methodology, §14.
+
 ## Building blocks
 
 **Scenarios.** A scenario is a name and what is known about it.
@@ -120,6 +178,7 @@ Scenario("Credit crunch"; percentiles = [0.15, 0.5, 0.85] => [-1.6, -0.35, 0.9])
 Scenario("Model B", Normal(1.2, 1.5))                             # a full predictive density
 Scenario("Deep recession"; score = y -> y < 0, target = 0.8)      # an expected value: here a probability
 Scenario("Credit crunch"; mean = -0.35)                           # a point forecast, taken as the mean
+Scenario("Credit crunch"; median = -0.35, method = :shift)        # the baseline moved, not tilted (on main)
 ```
 
 **Entropic tilting.** A scenario known by a few percentiles gets the density closest to the baseline
@@ -298,9 +357,18 @@ package gives 226 to the printed digit and 26 more within one unit of the last d
 matched: the effective sample sizes of Table 5, which the paper's Monte Carlo estimate overstates
 (by ten points for the baseline; see the methodology, §10.5).
 
+On `main`, for the next version — the method of *Risks and Uncertainty in Monetary Policy*:
+
+- scenarios as the baseline moved to a point forecast, and the residual divergence;
+- joint distributions of several variables from a density for each and a Gaussian copula;
+- the synthesis of several variables, on draws in any number of them and exactly for two;
+- contour plots, and the plots of a synthesis for two variables;
+- the inputs of that paper's case study and the replication of its tables.
+
 Still to come:
 
-- Several outcome variables at once.
+- Entropic tilting of a joint density on percentiles of its variables, which the first paper
+  describes and neither applies.
 
 The order of work and the acceptance criteria are in
 [`docs/method/implementation.md`](docs/method/implementation.md); what each release contains is
@@ -337,6 +405,10 @@ julia --project=docs docs/make.jl                            # the site, into do
 Adrian, T., Giannone, D., Luciani, M. and West, M. (2025). *Scenario Synthesis and Macroeconomic Risk.*
 [arXiv:2505.05193](https://arxiv.org/abs/2505.05193). Also Finance and Economics Discussion Series
 2025-036, Board of Governors of the Federal Reserve System, <https://doi.org/10.17016/FEDS.2025.036>.
+
+Adrian, T., Giannone, D., Luciani, M. and West, M. (2026). *Risks and Uncertainty in Monetary Policy.*
+[arXiv:2606.16708](https://arxiv.org/abs/2606.16708). Also Finance and Economics Discussion Series
+2026-061, Board of Governors of the Federal Reserve System.
 
 This package is an independent implementation and is not affiliated with the authors or their
 institutions.

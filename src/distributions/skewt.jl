@@ -129,19 +129,24 @@ function _loglower(z::T, α::T, ν::T) where {T<:Real}
     φmax = π * _mass_below_location(α)
     iszero(z) && return log(φmax / π)
     rtol = max(T(1.0e-13), 100 * eps(T))
-    if isinf(ν)
-        c = z^2 / 2
-        I, _ = quadgk(φ -> exp(-c / tan(φ)^2), zero(T), T(φmax); rtol)
-        return -c + log(I / π)
-    else
-        c = 1 / (1 + ν / z^2)
-        h = ν / 2
-        # exp(-h log1p(·)) rather than (1 + ·)^(-h): accurate when c is tiny and h is large.
-        I, _ = quadgk(φ -> exp(-h * log1p(c / tan(φ)^2)), zero(T), T(φmax); rtol)
-        # log(1 + z²/ν), also when z² overflows.
-        logfactor = isfinite(z^2) ? log1p(z^2 / ν) : 2 * log(abs(z)) - log(ν)
-        return -h * logfactor + log(I / π)
-    end
+    isinf(ν) && return _loglower_normal(z^2 / 2, T(φmax), rtol)
+    h = ν / 2
+    # log(1 + z²/ν), also when z² overflows.
+    logfactor = isfinite(z^2) ? log1p(z^2 / ν) : 2 * log(abs(z)) - log(ν)
+    return -h * logfactor + log(_loglower_integral(1 / (1 + ν / z^2), h, T(φmax), rtol) / π)
+end
+
+# The two integrals, each in a function of its own: a variable assigned in both branches of one
+# function and used inside the integrand is boxed, which made every evaluation allocate.
+function _loglower_normal(c::T, φmax::T, rtol::T) where {T<:Real}
+    I, _ = quadgk(φ -> exp(-c / tan(φ)^2), zero(T), φmax; rtol)
+    return -c + log(I / π)
+end
+
+# exp(-h log1p(·)) rather than (1 + ·)^(-h): accurate when c is tiny and h is large.
+function _loglower_integral(c::T, h::T, φmax::T, rtol::T) where {T<:Real}
+    I, _ = quadgk(φ -> exp(-h * log1p(c / tan(φ)^2)), zero(T), φmax; rtol)
+    return I
 end
 
 # The upper tail follows from the reflection P(Z > z; α) = P(Z ≤ −z; −α).

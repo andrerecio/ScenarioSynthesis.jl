@@ -11,6 +11,7 @@ synthesize
 SynthesisResult
 summary_table
 mixture
+residual_divergence
 ```
 
 ## Scenarios
@@ -20,6 +21,13 @@ Scenario
 scenario_density
 backstop
 redundant
+```
+
+## Location shift and several variables
+
+```@docs
+location_shift
+GaussianCopulaDistribution
 ```
 
 ## Entropic tilting
@@ -69,10 +77,14 @@ plot_densities
 plot_densities!
 plot_cdfs
 plot_cdfs!
+plot_contours
+plot_contours!
 ```
 
 ## Data
 
 ```@docs
 ScenarioSynthesis.Tealbook
+ScenarioSynthesis.RisksAndUncertainty
+ScenarioSynthesis.RisksAndUncertainty.core_pce_percentiles
 ```

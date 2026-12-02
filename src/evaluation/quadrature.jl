@@ -20,6 +20,19 @@ are then extended outwards until they contribute less than `rtol`. There is no s
   Jumps elsewhere are still found by the halving, at the cost of more nodes.
 
 The densities need `logpdf`, `quantile`, `minimum` and `maximum`.
+
+# Two variables
+
+Joint distributions of two variables built from marginals and a Gaussian copula
+([`GaussianCopulaDistribution`](@ref), and mixtures of them) are evaluated on a grid: each axis
+is cut as described above for the marginals of that variable, tails included, and the nodes are
+all the pairs. On such a grid a joint density is a product of quantities computed once on each
+axis, so the marginal distribution functions are evaluated a few hundred times in all. To keep
+the grid small there are at most 8 nodes on a piece, and `breakpoints` apply to both axes. The
+accuracy is that of the pieces, which are chosen for the marginals: about `1e-8` on the
+misclassification rate in the cases tested, not a tolerance that is enforced. An effective sample
+size is exactly 0 when it is for one of the two marginals. For three variables or more, and for
+other joint distributions, use [`MonteCarlo`](@ref).
 """
 struct Quadrature <: EvaluationMethod
     rtol::Float64
@@ -191,14 +204,19 @@ mutable struct _Accumulator
     rows::Vector{Float64}    # component masses, one node after the other
     npanels::Int
     converged::Bool
+    # The pieces themselves, kept only on request: the grid for two variables is built on them.
+    panels::Union{Nothing,Vector{_Panel}}
 end
 
-_Accumulator(K::Int) = _Accumulator(zeros(3K + 2), zeros(K, K), Float64[], Float64[], Float64[], 0, true)
+_Accumulator(K::Int, keep::Bool = false) =
+    _Accumulator(zeros(3K + 2), zeros(K, K), Float64[], Float64[], Float64[], 0, true,
+                 keep ? _Panel[] : nothing)
 
 function _store!(acc::_Accumulator, P::_Panel, scale::Vector{Float64})
     K = size(P.lq, 2)
     acc.npanels += 1
     acc.q .+= P.q
+    acc.panels === nothing || push!(acc.panels, P)
     @inbounds for i in eachindex(P.x), k in 1:K
         lk = P.lq[i, k]
         lk == -Inf && continue
@@ -228,6 +246,7 @@ function _merge!(acc::_Accumulator, sub::_Accumulator)
     append!(acc.rows, sub.rows)
     acc.npanels += sub.npanels
     acc.converged &= sub.converged
+    acc.panels === nothing || append!(acc.panels, sub.panels)
     return acc
 end
 
@@ -299,7 +318,7 @@ function _extend!(acc::_Accumulator, ctx::_QuadContext, edge::Float64, width::Fl
     for _ in 1:_MAX_TAIL_PANELS
         a, b = dir > 0 ? (edge, edge + width) : (edge - width, edge)
         (isfinite(a) && isfinite(b)) || break
-        sub = _Accumulator(K)
+        sub = _Accumulator(K, acc.panels !== nothing)
         _refine!(sub, ctx, _panel(ctx, a, b), copy(acc.q), 0)
         negligible = _negligible(sub, acc, ctx.rtol)
         settled = negligible && lastnegligible && _nonincreasing(sub, last)
@@ -329,6 +348,22 @@ function discretize(reference::ContinuousUnivariateDistribution,
     all(d -> d isa ContinuousUnivariateDistribution, components) ||
         throw(ArgumentError("quadrature needs continuous univariate distributions as components"))
 
+    acc = _quadrature(reference, components, method)
+    acc.converged ||
+        @warn "Quadrature did not reach its tolerance; the design is returned with `converged = false`." rtol = method.rtol
+
+    n = length(acc.x)
+    order = sortperm(acc.x)
+    M = permutedims(reshape(acc.rows, K, n))[order, :]
+    mass = acc.q[2:(K + 1)]
+    return EvaluationDesign(acc.x[order], acc.β[order], M, mass, copy(mass), acc.q[1], acc.C,
+                            acc.converged)
+end
+
+# The integrals of one variable: every piece refined, both tails extended. With `keep` the
+# accumulator also holds the pieces.
+function _quadrature(reference, components, method::Quadrature; keep::Bool = false)
+    K = length(components)
     gx, gw = gauss(method.order)
     ctx = _QuadContext(reference, components, gx, gw, method.rtol)
     points = _mesh(reference, components, method)
@@ -337,24 +372,16 @@ function discretize(reference::ContinuousUnivariateDistribution,
     panels = [_panel(ctx, points[i], points[i + 1]) for i in 1:(length(points) - 1)]
     scale = zeros(3K + 2)
     foreach(P -> scale .+= P.q, panels)
-    acc = _Accumulator(K)
+    acc = _Accumulator(K, keep)
     foreach(P -> _refine!(acc, ctx, P, scale, 0), panels)
 
     width = (points[end] - points[1]) / 8
     _extend!(acc, ctx, points[1], width, -1)
     _extend!(acc, ctx, points[end], width, +1)
 
-    acc.converged ||
-        @warn "Quadrature did not reach its tolerance; the design is returned with `converged = false`." rtol = method.rtol
-
-    n = length(acc.x)
-    order = sortperm(acc.x)
-    M = permutedims(reshape(acc.rows, K, n))[order, :]
     C = acc.C
     for k in 1:K, j in 1:(k - 1)
         C[k, j] = C[j, k]
     end
-    mass = acc.q[2:(K + 1)]
-    return EvaluationDesign(acc.x[order], acc.β[order], M, mass, copy(mass), acc.q[1], C,
-                            acc.converged)
+    return acc
 end

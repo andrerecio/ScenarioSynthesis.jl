@@ -1,0 +1,292 @@
+#! format: off
+# The case study of the second paper, Adrian, Giannone, Luciani and West (2026): methodology §13.
+# Scenarios are the baseline moved to their forecasts, the baseline is symmetric, there is no
+# backstop.
+
+@testsnippet RisksSetup begin
+    using Distributions
+    using StableRNGs
+
+    RU = ScenarioSynthesis.RisksAndUncertainty
+    within(a, b, tol) = size(a) == size(b) && all(abs.(a .- b) .<= tol)
+
+    # The baseline of the paper: symmetric around the staff forecast, 50 degrees of freedom, the
+    # scale from the 70 percent interval.
+    symmetric(target) = fit_skewt(target; fixed = (location = last(target)[2], shape = 0, dof = 50)).distribution
+    moved(pairs) = [Scenario(name; median = forecast, method = :shift) for (name, forecast) in pairs]
+
+    # Published tables (methodology §13.4), one row per component: ESS%, EMR, weight. The last
+    # row is the synthesis.
+    BLACKBOOK_2007 = [57.9 0.396 0.238
+                      54.0 0.383 0.009
+                      37.1 0.313 0.238
+                      61.5 0.407 0.238
+                      62.7 0.410 0.238
+                      56.9 0.393 0.011
+                      60.3 0.404 0.027]
+    SPF_2007 = [61.1 0.419 0.313
+                47.4 0.379 0.007
+                14.3 0.221 0.013
+                76.7 0.456 0.313
+                83.2 0.469 0.313
+                57.1 0.408 0.009
+                71.0 0.443 0.031]
+    OAR_2018 = [90.6 0.481 0.476
+                15.5 0.229 0.069
+                62.7 0.434 0.153
+                79.2 0.465 0.133
+                83.0 0.471 0.169]
+    TVMR_2018 = [91.8 0.493 0.871
+                  0.2 0.137 0.003
+                 62.9 0.464 0.086
+                 33.3 0.426 0.018
+                 39.9 0.438 0.022]
+    JOINT_2018 = [69.5 0.459 0.376
+                  13.1 0.225 0.060
+                  48.2 0.415 0.152
+                  17.3 0.347 0.006
+                  60.8 0.444 0.030
+                  70.1 0.462 0.376]
+    # ESS% and EMR of the synthesis in each table.
+    SYNTHESIS = (blackbook = (69.3, 0.430), spf = (74.5, 0.452), oar = (96.0, 0.492),
+                 tvmr = (88.6, 0.491), joint = (79.9, 0.477))
+
+    # The three columns of a result, as in the tables.
+    columns(result) = hcat(100 .* ess(result.design), emr(result.design), result.mode.weights)
+    # Components at the weight of the baseline.
+    tied(result) = result.names[findall(w -> abs(w - result.mode.weights[1]) < 1e-6, result.mode.weights)]
+
+    # The two references of the joint analysis of December 2018.
+    function joint_2018()
+        ru = RU.dec2018
+        probs, cpi = ru.outlook_at_risk_cpi
+        core = RU.core_pce_percentiles(cpi, ru.var_quantiles.cpi, ru.var_quantiles.core_pce;
+                                       shift = last(ru.baseline_inflation)[2] - ru.cpi_projection)
+        growth = fit_skewt(ru.outlook_at_risk).distribution
+        inflation = fit_skewt(probs => core; fixed = (dof = ru.inflation_dof,)).distribution
+        reference = GaussianCopulaDistribution([growth, inflation], ru.correlation)
+        baseline = GaussianCopulaDistribution([symmetric(ru.baseline), symmetric(ru.baseline_inflation)],
+                                              ru.correlation)
+        return reference, baseline, core
+    end
+end
+
+@testitem "Risks and Uncertainty: the inputs" tags = [:risks, :shift] setup = [RisksSetup] begin
+    # The baselines: location at the forecast, no skewness, and the scale in closed form from
+    # the 70 percent interval, (P85 − P15) / (2 T₅₀⁻¹(0.85)).
+    t85 = quantile(TDist(50), 0.85)
+    for (target, scale_printed) in (RU.dec2007.baseline => 1.1, RU.dec2018.baseline => 1.3,
+                                    RU.dec2018.baseline_inflation => 0.8)
+        probs, values = target
+        b = symmetric(target)
+        @test collect(params(b))[[1, 3, 4]] == [values[2], 0.0, 50.0]
+        @test scale(b) ≈ (values[3] - values[1]) / (2 * t85) rtol = 1e-8
+        @test round(scale(b); digits = 1) == scale_printed
+    end
+    @test scale(symmetric(RU.dec2007.baseline)) ≈ 1.1458 atol = 5e-5
+    # A symmetric density cannot match an interval that is not: for December 2018 growth the
+    # interval is 1.2 to 3.9 around 2.4, and the fitted one is 1.05 to 3.75.
+    b18 = symmetric(RU.dec2018.baseline)
+    @test quantile.(b18, [0.15, 0.85]) ≈ [1.05, 3.75] atol = 1e-6
+
+    # The scenario sets: the six and the four of the analyses of growth, the five of the joint one.
+    @test length(RU.dec2007.scenarios) == 6
+    @test "More room to grow" in [s.name for s in RU.dec2007.scenarios]
+    @test first.(RU.dec2007.excluded) == ["With better export performance"]
+    @test [s.name for s in RU.dec2018.scenarios] == ["Financial-based recession", "Stronger supply side",
+                                                    "Greater interest rate sensitivity", "Foreign slowdown"]
+    @test [s.name for s in RU.dec2018.joint_scenarios][3] == "Supply constraints"
+    @test all(s -> s isa Scenario{ScenarioSynthesis._LocationShift}, RU.dec2007.scenarios)
+    # The first paper keeps the other one of the two scenarios with the same forecast.
+    @test "With better export performance" in [s.name for s in ScenarioSynthesis.Tealbook.dec2007.scenarios]
+
+    # The references of December 2007 are the authors' fitted distributions; printed to one decimal.
+    for (exact, printed) in (RU.dec2007.blackbook => RU.dec2007.published.blackbook,
+                             RU.dec2007.spf => RU.dec2007.published.spf)
+        @test within(collect(params(exact))[1:3], collect(params(printed))[1:3], 0.05 + 1e-9)
+    end
+    @test dof(RU.dec2007.spf) ≈ 8.8 atol = 0.05
+    @test dof(RU.dec2007.blackbook) ≈ 14.43 atol = 0.005                 # printed as 14.3
+    # What they say about a recession: the Blackbook a quarter, the survey 7 percent.
+    @test cdf(RU.dec2007.blackbook, 0.0) ≈ 0.25 atol = 0.01
+    @test cdf(RU.dec2007.spf, 0.0) ≈ 0.07 atol = 0.005
+
+    # The references of December 2018 for growth, fitted from the percentiles.
+    oar = fit_skewt(RU.dec2018.outlook_at_risk).distribution
+    @test within(collect(params(oar)), collect(params(RU.dec2018.published.outlook_at_risk)), 0.05)
+    # The Tealbook's own assessment: with the degrees of freedom of the paper the rest agrees
+    # with the printed parameters; left free, they run to the bound.
+    tvmr = fit_skewt(RU.dec2018.tealbook_risk; fixed = (dof = RU.dec2018.tealbook_risk_dof,)).distribution
+    @test within(collect(params(tvmr)), collect(params(RU.dec2018.published.tealbook_risk)), 0.06)
+    @test dof(fit_skewt(RU.dec2018.tealbook_risk).distribution) == 50.0
+
+    # From CPI to core PCE inflation: the median stays, the range shrinks by the ratio of the
+    # ranges in the model, the asymmetry of each pair of percentiles is kept.
+    ru = RU.dec2018
+    probs, cpi = ru.outlook_at_risk_cpi
+    core = RU.core_pce_percentiles(cpi, ru.var_quantiles.cpi, ru.var_quantiles.core_pce)
+    @test within(core, [0.9485, 1.3097, 1.72, 2.1511, 2.5645], 5e-5)
+    @test core[3] == cpi[3]
+    for (lower, upper) in ((1, 5), (2, 4))
+        ratio = (ru.var_quantiles.core_pce[upper] - ru.var_quantiles.core_pce[lower]) /
+                (ru.var_quantiles.cpi[upper] - ru.var_quantiles.cpi[lower])
+        @test core[upper] - core[lower] ≈ ratio * (cpi[upper] - cpi[lower]) rtol = 1e-12
+        @test (core[upper] + core[lower] - 2core[3]) / (core[upper] - core[lower]) ≈
+              (cpi[upper] + cpi[lower] - 2cpi[3]) / (cpi[upper] - cpi[lower]) rtol = 1e-10
+    end
+    # The same model quantiles for both: nothing changes; a shift moves everything.
+    @test RU.core_pce_percentiles(cpi, ru.var_quantiles.cpi, ru.var_quantiles.cpi) ≈ cpi
+    @test RU.core_pce_percentiles(cpi, ru.var_quantiles.cpi, ru.var_quantiles.core_pce; shift = 0.3) ≈ core .+ 0.3
+    @test_throws ArgumentError RU.core_pce_percentiles(cpi[1:4], ru.var_quantiles.cpi[1:4], ru.var_quantiles.core_pce[1:4])
+    @test_throws DimensionMismatch RU.core_pce_percentiles(cpi, ru.var_quantiles.cpi[1:3], ru.var_quantiles.core_pce)
+    # The fitted reference for inflation, and the parameters printed in the paper's figure,
+    # which are those of the CPI percentiles before the conversion (methodology §14).
+    inflation = fit_skewt(probs => core; fixed = (dof = ru.inflation_dof,)).distribution
+    @test collect(params(inflation)) ≈ [1.308, 0.747, 1.007, 30.0] atol = 2e-3
+    unconverted = fit_skewt(probs => cpi; fixed = (dof = ru.inflation_dof,)).distribution
+    @test round.(collect(params(unconverted)); digits = 1) == [0.9, 1.4, 1.0, 30.0]
+    @test abs(ru.correlation) < 0.01
+end
+
+@testitem "Risks and Uncertainty: December 2007, two references" tags = [:risks, :shift, :replication] setup = [RisksSetup] begin
+    ru = RU.dec2007
+    baseline = symmetric(ru.baseline)
+
+    blackbook = synthesize(ru.blackbook, baseline, ru.scenarios; backstop = false)
+    @test !blackbook.has_backstop && length(blackbook.names) == 7
+    exact = columns(blackbook)
+    @test within(exact[:, 1], BLACKBOOK_2007[:, 1], 0.1)
+    @test within(exact[:, 2], BLACKBOOK_2007[:, 2], 0.001)
+    @test within(exact[:, 3], BLACKBOOK_2007[:, 3], 0.001)
+    @test 100 * blackbook.mode.ess ≈ SYNTHESIS.blackbook[1] atol = 0.1
+    @test blackbook.mode.emr ≈ SYNTHESIS.blackbook[2] atol = 0.001
+    # Three scenarios are held at the weight of the baseline; maximum likelihood puts a quarter
+    # on each of the four and nothing on the rest.
+    @test tied(blackbook) == ["Baseline", "Credit crunch", "Stronger domestic demand", "More room to grow"]
+    @test within(blackbook.mle.weights, [0.25, 0, 0.25, 0.25, 0.25, 0, 0], 1e-6)
+    # What the paper says of it: residual divergence 0.070, and 30.7 percent of the reference
+    # not covered.
+    @test residual_divergence(blackbook) ≈ 0.070 atol = 0.0005
+    @test 100 * (1 - blackbook.mode.ess) ≈ 30.7 atol = 0.1
+
+    spf = synthesize(ru.spf, baseline, ru.scenarios; backstop = false)
+    exact = columns(spf)
+    @test within(exact[:, 1], SPF_2007[:, 1], 0.1)
+    @test within(exact[:, 2], SPF_2007[:, 2], 0.001)
+    @test within(exact[:, 3], SPF_2007[:, 3], 0.001)
+    @test 100 * spf.mode.ess ≈ SYNTHESIS.spf[1] atol = 0.1
+    @test spf.mode.emr ≈ SYNTHESIS.spf[2] atol = 0.001
+    @test tied(spf) == ["Baseline", "Stronger domestic demand", "More room to grow"]
+    @test residual_divergence(spf) ≈ 0.048 atol = 0.0005
+    @test 100 * (1 - spf.mode.ess) ≈ 25.5 atol = 0.1
+    # The survey gives the credit crunch almost nothing, the Blackbook as much as the baseline.
+    @test spf.mode.weights[3] < 0.02 < 0.2 < blackbook.mode.weights[3]
+
+    # The percentiles of a scenario are those of the baseline, moved: the half-width is 1.2.
+    table = summary_table(blackbook)
+    @test table.P50[1:7] ≈ [1.3, 0.95, -0.35, 1.7, 1.9, 1.2, 1.55] atol = 1e-9
+    @test all(i -> isapprox(table.P85[i] - table.P15[i], 2.4; atol = 1e-6), 1:7)
+
+    # The text of the paper gives ε = 0.05; its tables are computed with 0.005 / K, the default
+    # here. With 0.05 no weight can be below ε / (1 + K ε) = 0.037, and the table has 0.009.
+    large = synthesize(ru.blackbook, baseline, ru.scenarios; backstop = false, epsilon = 0.05)
+    @test minimum(large.mode.weights) > 0.05 / (1 + 7 * 0.05)
+    @test minimum(BLACKBOOK_2007[:, 3]) < 0.05 / (1 + 7 * 0.05)
+    @test blackbook.mode.epsilon == 0.005 / 7
+
+    # On draws from the reference, as in the paper.
+    sampled = synthesize(ru.blackbook, baseline, ru.scenarios; backstop = false,
+                         method = MonteCarlo(100_000; rng = StableRNG(2026)))
+    @test within(sampled.mode.weights, blackbook.mode.weights, 0.01)
+    @test within(emr(sampled.design), emr(blackbook.design), 0.003)
+
+    # The published one-decimal parameters do not reproduce the table: the effective sample
+    # sizes move by more than a point.
+    rounded = synthesize(ru.published.blackbook, ru.published.baseline, ru.scenarios; backstop = false)
+    @test maximum(abs, columns(rounded)[:, 1] .- BLACKBOOK_2007[:, 1]) > 0.5
+end
+
+@testitem "Risks and Uncertainty: December 2018, growth" tags = [:risks, :shift, :replication] setup = [RisksSetup] begin
+    ru = RU.dec2018
+    baseline = symmetric(ru.baseline)
+
+    oar = synthesize(fit_skewt(ru.outlook_at_risk).distribution, baseline, ru.scenarios; backstop = false)
+    exact = columns(oar)
+    @test within(exact[:, 1], OAR_2018[:, 1], 0.1)
+    @test within(exact[:, 2], OAR_2018[:, 2], 0.001)
+    @test within(exact[:, 3], OAR_2018[:, 3], 0.0015)
+    @test 100 * oar.mode.ess ≈ SYNTHESIS.oar[1] atol = 0.1
+    @test oar.mode.emr ≈ SYNTHESIS.oar[2] atol = 0.001
+    @test tied(oar) == ["Baseline"]
+    @test argmax(oar.mode.weights) == 1
+
+    # The Tealbook's own assessment as reference, with the degrees of freedom of the paper. The
+    # published effective sample sizes are estimates on draws: they agree to half a point.
+    reference = fit_skewt(ru.tealbook_risk; fixed = (dof = ru.tealbook_risk_dof,)).distribution
+    tvmr = synthesize(reference, baseline, ru.scenarios; backstop = false)
+    exact = columns(tvmr)
+    @test within(exact[:, 1], TVMR_2018[:, 1], 0.3)
+    @test within(exact[:, 2], TVMR_2018[:, 2], 0.0015)
+    @test within(exact[:, 3], TVMR_2018[:, 3], 0.0015)
+    @test 100 * tvmr.mode.ess ≈ SYNTHESIS.tvmr[1] atol = 0.5
+    @test tvmr.mode.emr ≈ SYNTHESIS.tvmr[2] atol = 0.001
+    # Against it the baseline is enough: maximum likelihood gives it everything, and the
+    # synthesis is no closer to the reference than the baseline alone.
+    @test within(tvmr.mle.weights, [1.0, 0, 0, 0, 0], 1e-6)
+    @test tvmr.mode.emr < emr(tvmr.design, 1)
+    @test tvmr.mode.ess < ess(tvmr.design, 1)
+
+    # The two scenarios left out have the forecast of the baseline: moved to it, they are the
+    # baseline.
+    pairs = redundant(baseline, [ru.scenarios; moved(ru.excluded)])
+    @test Set((p.first, p.second) for p in pairs) ==
+          Set([("Baseline", "Supply constraints"), ("Baseline", "Lower oil prices"),
+               ("Supply constraints", "Lower oil prices")])
+end
+
+@testitem "Risks and Uncertainty: December 2018, growth and inflation" tags = [:risks, :copula, :joint, :replication] setup = [RisksSetup] begin
+    ru = RU.dec2018
+    reference, baseline, core = joint_2018()
+
+    # By quadrature in two variables. The published table is computed on a million draws.
+    result = synthesize(reference, baseline, ru.joint_scenarios; backstop = false, variables = ru.variables)
+    @test result.design.converged
+    exact = columns(result)
+    @test within(exact[:, 1], JOINT_2018[:, 1], 0.2)
+    @test within(exact[:, 2], JOINT_2018[:, 2], 0.001)
+    @test within(exact[:, 3], JOINT_2018[:, 3], 0.001)
+    @test 100 * result.mode.ess ≈ SYNTHESIS.joint[1] atol = 0.2
+    @test result.mode.emr ≈ SYNTHESIS.joint[2] atol = 0.001
+    @test tied(result) == ["Baseline", "Foreign slowdown"]
+    # Supply constraints is the scenario that the analysis of growth alone could not use: it has
+    # the growth of the baseline. With inflation it is a scenario of its own, and gets almost
+    # nothing.
+    @test result.names[4] == "Supply constraints" && result.mode.weights[4] < 0.01
+    table = summary_table(result)
+    @test table[Symbol("P50_GDP growth")][1:6] ≈ [2.4, -0.7, 3.1, 2.4, 1.5, 1.6] atol = 1e-9
+    @test table[Symbol("P50_Core PCE inflation")][1:6] ≈ [2.0, 1.9, 2.0, 2.6, 2.0, 1.7] atol = 1e-9
+
+    # On draws from the reference, as in the paper.
+    sampled = synthesize(reference, baseline, ru.joint_scenarios; backstop = false,
+                         method = MonteCarlo(20_000; rng = StableRNG(2026)))
+    @test within(sampled.mode.weights, result.mode.weights, 0.01)
+    @test within(emr(sampled.design), emr(result.design), 0.004)
+    @test sampled.mode.emr ≈ result.mode.emr atol = 0.002
+
+    # The parameters printed in the paper for the inflation reference are those of the CPI
+    # percentiles before the conversion. They do not give the published table: the reference is
+    # then twice as wide, and Supply constraints gets fourteen percent.
+    probs, cpi = ru.outlook_at_risk_cpi
+    wide = GaussianCopulaDistribution(
+        [reference.marginals[1], fit_skewt(probs => cpi; fixed = (dof = ru.inflation_dof,)).distribution],
+        ru.correlation)
+    other = synthesize(wide, baseline, ru.joint_scenarios; backstop = false)
+    @test other.mode.weights[4] > 0.1
+    @test abs(emr(other.design, 1) - JOINT_2018[1, 2]) > 0.02
+
+    # The scenario left out differs from the baseline by a tenth of a point of inflation: not
+    # the same density, but close to it.
+    pairs = redundant(baseline, [ru.joint_scenarios; moved(ru.joint_excluded)]; atol = 5e-3)
+    @test [(p.first, p.second) for p in pairs] == [("Baseline", "Lower oil prices")]
+    @test isempty(redundant(baseline, [ru.joint_scenarios; moved(ru.joint_excluded)]; atol = 1e-3))
+end

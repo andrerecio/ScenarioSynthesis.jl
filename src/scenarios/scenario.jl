@@ -17,9 +17,15 @@ struct _ScoreTargets{S<:Tuple}
     breakpoints::Vector{Float64}
 end
 
+# A point forecast for each variable, to be reached by moving the baseline (§12.2).
+struct _LocationShift
+    median::Vector{Float64}
+end
+
 """
     Scenario(name, distribution)
     Scenario(name; median)
+    Scenario(name; median, method = :shift)
     Scenario(name; median, band = (0.15, 0.85))
     Scenario(name; percentiles = probs => values)
     Scenario(name; mean)
@@ -30,6 +36,10 @@ An alternative scenario: a name and what is known about the outcome under it.
 - `Scenario(name, distribution)`: a fully specified predictive density, used as it is.
 - `Scenario(name; median = m)`: only a point forecast, taken as the median. Its density is the
   entropic tilt of the baseline to that median.
+- `Scenario(name; median = m, method = :shift)`: the same information used the other way, as in
+  Adrian, Giannone, Luciani and West (2026): the density is the baseline moved to that median,
+  shape unchanged (see [`location_shift`](@ref)). For a baseline of several variables `m` has
+  one forecast for each, and this is the only construction available.
 - `Scenario(name; median = m, band = (0.15, 0.85))`: a point forecast with an uncertainty band
   borrowed from the baseline — the two band percentiles are placed at the same distances from the
   median as in the baseline — and the density is the tilt to the three percentiles.
@@ -47,6 +57,8 @@ The density of a scenario given a baseline is returned by [`scenario_density`](@
 
 ```julia
 Scenario("Credit crunch"; median = -0.35)
+Scenario("Credit crunch"; median = -0.35, method = :shift)
+Scenario("Foreign slowdown"; median = [1.6, 1.7], method = :shift)     # growth and inflation
 Scenario("Credit crunch"; median = -0.35, band = (0.15, 0.85))
 Scenario("Credit crunch"; percentiles = [0.15, 0.5, 0.85] => [-1.6, -0.35, 0.9])
 Scenario("Model B", Normal(1.2, 1.5))
@@ -62,13 +74,26 @@ struct Scenario{S}
     Scenario{S}(name::String, spec::S) where {S} = new{S}(name, spec)
 end
 
-Scenario(name::AbstractString, d::ContinuousUnivariateDistribution) =
+Scenario(name::AbstractString, d::Union{ContinuousUnivariateDistribution,ContinuousMultivariateDistribution}) =
     Scenario{typeof(d)}(String(name), d)
 
-function Scenario(name::AbstractString; median::Union{Nothing,Real} = nothing,
+function Scenario(name::AbstractString; median::Union{Nothing,Real,AbstractVector{<:Real}} = nothing,
                   band::Union{Nothing,Tuple{Real,Real}} = nothing, percentiles = nothing,
                   mean::Union{Nothing,Real} = nothing, score = nothing, target = nothing,
-                  breakpoints = Float64[])
+                  breakpoints = Float64[], method::Symbol = :tilt)
+    method in (:tilt, :shift) ||
+        throw(ArgumentError("`method` must be :tilt or :shift; got :$method"))
+    if method === :shift
+        (median !== nothing && band === nothing && percentiles === nothing && mean === nothing &&
+         score === nothing && target === nothing && isempty(breakpoints)) ||
+            throw(ArgumentError("a scenario built by moving the baseline (`method = :shift`) takes a `median` and nothing else"))
+        values = median isa Real ? [Float64(median)] : collect(Float64, median)
+        !isempty(values) && all(isfinite, values) ||
+            throw(ArgumentError("the median must be finite; got $median"))
+        return Scenario{_LocationShift}(String(name), _LocationShift(values))
+    end
+    median isa AbstractVector &&
+        throw(ArgumentError("a median for several variables needs `method = :shift`: tilting is defined for one variable"))
     given = (percentiles !== nothing) + (median !== nothing || band !== nothing) +
             (mean !== nothing) + (score !== nothing || target !== nothing)
     given <= 1 ||
@@ -116,6 +141,8 @@ function Base.show(io::IO, s::Scenario)
         print(io, join(("$(_percent_label(p)) = $v" for (p, v) in zip(spec.probs, spec.values)), ", "))
     elseif spec isa _MedianBand
         print(io, "median = ", spec.median, ", band = ", spec.band)
+    elseif spec isa _LocationShift
+        print(io, "median = ", length(spec.median) == 1 ? spec.median[1] : spec.median, ", method = :shift")
     elseif spec isa _ScoreTargets
         q = length(spec.targets)
         spec.scores === (identity,) ? print(io, "mean = ", spec.targets[1]) :
@@ -130,10 +157,31 @@ end
     scenario_density(baseline, scenario)
 
 Predictive density of `scenario` given the `baseline`: the scenario's own distribution if it has
-one, otherwise the entropic tilt of the baseline to the scenario's percentiles or scores (see
-[`tilt`](@ref)).
+one; the baseline moved to the scenario's point forecast if it was built with `method = :shift`
+(see [`location_shift`](@ref)); otherwise the entropic tilt of the baseline to the scenario's
+percentiles or scores (see [`tilt`](@ref)).
 """
 scenario_density(::ContinuousUnivariateDistribution, s::Scenario{<:ContinuousUnivariateDistribution}) = s.spec
+
+scenario_density(::ContinuousMultivariateDistribution, s::Scenario{<:ContinuousMultivariateDistribution}) = s.spec
+
+function scenario_density(baseline::ContinuousUnivariateDistribution, s::Scenario{_LocationShift})
+    length(s.spec.median) == 1 ||
+        throw(DimensionMismatch("scenario \"$(s.name)\" has forecasts for $(length(s.spec.median)) variables but the baseline has one"))
+    return location_shift(baseline, s.spec.median[1])
+end
+
+function scenario_density(baseline::GaussianCopulaDistribution, s::Scenario{_LocationShift})
+    length(s.spec.median) == length(baseline) ||
+        throw(DimensionMismatch("scenario \"$(s.name)\" has forecasts for $(length(s.spec.median)) variables but the baseline has $(length(baseline))"))
+    return location_shift(baseline, s.spec.median)
+end
+
+scenario_density(baseline::ContinuousMultivariateDistribution, s::Scenario) =
+    throw(ArgumentError("scenario \"$(s.name)\" cannot be built on a baseline of several variables: give a joint distribution, or point forecasts with `method = :shift` on a GaussianCopulaDistribution"))
+
+scenario_density(::ContinuousUnivariateDistribution, s::Scenario{<:ContinuousMultivariateDistribution}) =
+    throw(ArgumentError("scenario \"$(s.name)\" is a distribution of several variables but the baseline has one"))
 
 scenario_density(baseline::ContinuousUnivariateDistribution, s::Scenario{_PercentileTargets}) =
     tilt(baseline, s.spec.probs => s.spec.values)
@@ -150,9 +198,10 @@ function scenario_density(baseline::ContinuousUnivariateDistribution, s::Scenari
 end
 
 _as_density(baseline, s::Scenario) = scenario_density(baseline, s)
-_as_density(baseline, d::ContinuousUnivariateDistribution) = d
+_as_density(::ContinuousUnivariateDistribution, d::ContinuousUnivariateDistribution) = d
+_as_density(::ContinuousMultivariateDistribution, d::ContinuousMultivariateDistribution) = d
 _as_density(baseline, x) =
-    throw(ArgumentError("expected a Scenario or a continuous univariate distribution; got $(typeof(x))"))
+    throw(ArgumentError("expected a Scenario or a continuous distribution of the same variables as the baseline; got $(typeof(x))"))
 
 function _middle(x::Vector{Float64})
     s = sort(x)
@@ -174,11 +223,27 @@ largest if it is above, and their median at one half. With the default `probs` t
 lowest 15th percentile, the median of the medians and the highest 85th percentile.
 
 A large weight on the backstop in a synthesis signals an incomplete scenario set.
-"""
-backstop(baseline::ContinuousUnivariateDistribution, scenarios; probs = (0.15, 0.5, 0.85)) =
-    _build_backstop(baseline, scenarios, probs)
 
-function _build_backstop(baseline, scenarios, probs)
+For a baseline of several variables (a [`GaussianCopulaDistribution`](@ref)) the backstop is built
+variable by variable in this way and keeps the dependence of the baseline.
+"""
+backstop(baseline::Union{ContinuousUnivariateDistribution,GaussianCopulaDistribution}, scenarios;
+         probs = (0.15, 0.5, 0.85)) = _build_backstop(baseline, scenarios, probs)
+
+function _build_backstop(baseline::GaussianCopulaDistribution, scenarios, probs)
+    densities = [_as_density(baseline, s) for s in scenarios]
+    isempty(densities) && throw(ArgumentError("a backstop needs at least one scenario"))
+    all(d -> d isa GaussianCopulaDistribution && length(d) == length(baseline), densities) ||
+        throw(ArgumentError("the backstop of several variables needs scenarios that are GaussianCopulaDistributions of the same variables"))
+    marginals = [_build_backstop(m, [d.marginals[k] for d in densities], probs)
+                 for (k, m) in enumerate(baseline.marginals)]
+    return GaussianCopulaDistribution(marginals, baseline.correlation)
+end
+
+_build_backstop(baseline::ContinuousMultivariateDistribution, scenarios, probs) =
+    throw(ArgumentError("the backstop of several variables is built on a GaussianCopulaDistribution baseline; pass `backstop = false` or a distribution to use as backstop"))
+
+function _build_backstop(baseline::ContinuousUnivariateDistribution, scenarios, probs)
     densities = [_as_density(baseline, s) for s in scenarios]
     isempty(densities) && throw(ArgumentError("a backstop needs at least one scenario"))
     levels = collect(Float64, probs)

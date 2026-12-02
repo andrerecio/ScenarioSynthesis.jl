@@ -3,7 +3,10 @@
 What is needed to write the complete `ScenarioSynthesis.jl`, and in which order. The method itself is
 specified in [`methodology.md`](methodology.md); section and equation numbers below (§, (x.y)) refer to
 it, and [P], [M] are the sources defined in its §1: the paper *Scenario Synthesis and Macroeconomic
-Risk* (arXiv:2505.05193 / FEDS 2025-036) and the authors' MATLAB replication files.
+Risk* (arXiv:2505.05193 / FEDS 2025-036) and the authors' MATLAB replication files. [P2] and [M2]
+are the second paper by the same authors, *Risks and Uncertainty in Monetary Policy*
+(arXiv:2606.16708 / FEDS 2026-061), and its replication package; the package implements both
+papers, by the author's decision of 2 December 2026 (until then the second was not a source).
 
 **Status: milestones M1 (the skew-$t$ distribution), M2 (evaluation design, quadrature evaluator,
 EMR and ESS), M3 (the weight optimiser) and M4 (entropic tilting on percentiles, backstop, scenario
@@ -13,7 +16,13 @@ sample-based procedure as a replication script) and M7 (entropic tilting on gene
 redundancy diagnostic) and M8 (plots as a Makie extension, the figures of [P], the documentation
 site, continuous integration) are implemented and tested; the method of [P] runs end to end in one
 dimension, from published percentiles to the result table and its figures, by quadrature or on
-draws. M9 is not started.** API names for the remaining milestone are *planned* and may change.
+draws. M10 (scenarios as the baseline moved to a point forecast, the residual divergence, the
+inputs of [P2] and its two result tables for one variable), M11 (joint distributions from marginals
+and a Gaussian copula, the Monte Carlo evaluator in any number of variables, the synthesis of
+several variables), M12 (a deterministic evaluator for two variables; the bivariate table of
+[P2]) and M13 (contour plots and the two-variable forms of the figures) are implemented and
+tested: the method of [P2] runs end to end and reproduces its three result tables. M9 is not
+started.** API names for the remaining milestone are *planned* and may change.
 
 This plan merges two independent designs: the one drafted while writing the methodology, and a separate
 design review. Where they disagreed, the choice and the reason are in
@@ -51,6 +60,21 @@ The paper's application is univariate. The core (evaluation design, concordance,
 Carlo evaluator) is written so that it does not assume a scalar outcome; multivariate tilting on
 per-dimension percentiles (methodology §9) comes last and has no published target.
 
+And for the method of [P2] (methodology §12–§14):
+
+- Scenario densities as the baseline moved to a point forecast, next to tilting and selectable
+  scenario by scenario.
+- Joint distributions of several variables from any marginals and a Gaussian copula; scenarios
+  as point forecasts for each variable.
+- The synthesis of several variables: on draws from the reference in any dimension, as in [P2],
+  and deterministically for two.
+- The residual divergence.
+- Replication of the case study of [P2]: its three result tables, five panels with one reference each.
+
+Not in scope: what [P2] does before the synthesis with models and data the package does not have
+(the vector autoregression behind the copula correlation and behind the conversions, the reading
+of the Blackbook chart; methodology §12.7). Their results are inputs.
+
 ## 2. Components
 
 | # | Component | Purpose | Spec |
@@ -67,6 +91,11 @@ per-dimension percentiles (methodology §9) comes last and has no published targ
 | C10 | Plots | density / c.d.f. comparisons as in [P, Fig. 1–4] (Makie extension) | — |
 | C11 | Replication | scripts and tests for [P] Tables 3–6 | §10.4 |
 | C12 | Multivariate tilting | per-dimension percentile scores by Newton | §9 |
+| C13 | Location shift | a scenario as the baseline moved to its point forecast; residual divergence | §12.2–12.3 |
+| C14 | Joint distributions | marginals and a Gaussian copula: density, draws, moving every marginal | §12.4 |
+| C15 | Evaluation of several variables | Monte Carlo in any dimension; a grid for two variables; the synthesis, its table and backstop | §12.5–12.6 |
+| C16 | Data and replication of [P2] | inputs, the CPI-to-core-PCE conversion, the three result tables | §12.7, §13 |
+| C17 | Plots of two variables | regions of highest density; the synthesis and the scenarios for two variables | — |
 
 ## 3. Planned public API
 
@@ -130,6 +159,33 @@ plot_densities(items...; limits, axis = (;), figure = (;))       # items: d or "
 plot_cdfs(items...)
 plot_densities!(ax, items...; kwargs...)                         # into an axis; kwargs to lines!
 plot_cdfs!(ax, items...; kwargs...)
+
+# C13  location shift, residual divergence          (built, M10)
+location_shift(baseline, median)                    # the baseline moved; a SkewT stays a SkewT
+Scenario(name; median = m, method = :shift)         # the same forecast, by moving and not by tilting
+residual_divergence(result; weights = :mode)        # 0.5 - EMR of the synthesis, (12.3)
+
+# C14  joint distributions                          (built, M11)
+GaussianCopulaDistribution(marginals, correlation)  # <: ContinuousMultivariateDistribution; a matrix,
+                                                    #    or one number for two variables
+location_shift(joint, medians)                      # every marginal moved, the copula unchanged
+Scenario(name; median = [m1, m2], method = :shift)  # a point forecast for each variable
+
+# C15  several variables                            (built, M11 and M12)
+discretize(reference, components, MonteCarlo(n))    # any joint distributions with rand and logpdf
+discretize(reference, components, Quadrature())     # two variables, copula distributions and mixtures
+synthesize(reference, baseline, scenarios; variables = ["growth", "inflation"], ...)
+summary_table(result)                               # percentile columns for each variable: P50_growth, ...
+backstop(joint_baseline, scenarios)                 # variable by variable, with the copula of the baseline
+
+# C16  data of [P2]                                 (built, M10)
+ScenarioSynthesis.RisksAndUncertainty.dec2007, .dec2018
+ScenarioSynthesis.RisksAndUncertainty.core_pce_percentiles(cpi, var_cpi, var_core; shift = 0)
+
+# C17  plots of two variables                       (built, M13)
+plot_contours(items...; probs = (0.5, 0.9), limits = nothing, npoints = 200)
+plot_contours!(ax, items...; kwargs...)             # kwargs to contour!
+plot_synthesis(result); plot_scenarios(result)      # joint panel and marginals; one panel a scenario
 ```
 
 `SynthesisResult` carries: component names and densities; the reference; the design; the two
@@ -565,6 +621,61 @@ separate polish.
 - Not done: a recipe for Makie's own `plot`; plots of the weights (a bar chart of a table that is
   already short); interactive plots.
 
+### 4.7 Location shift and several variables (C13–C15, C17)
+
+As built (M10–M13: `src/distributions/copula.jl`, `src/evaluation/grid.jl`, the methods for
+joint distributions in `montecarlo.jl`, `scenario.jl`, `synthesis.jl`, `plots.jl`; tests in
+`test/test_shift.jl`, `test_copula.jl`, `test_risks.jl`, `test_plots.jl`).
+
+- **Shift.** `location_shift(d, m)` returns `d` moved by `m − median(d)`: a `SkewT` with another
+  location for a `SkewT`, Distributions' affine wrapper otherwise. The median of a symmetric
+  skew-$t$ is taken to be its location, so that a forecast is hit exactly and a scenario with
+  the forecast of the baseline is the baseline object itself. A scenario keeps the forecast, not
+  the density (`_LocationShift`), and becomes a density when it meets a baseline, like a tilt.
+- **Copula density.** $\log p(y)=\sum_k\log f_k(y_k)-\tfrac12\log|\rho|-\tfrac12z'(\rho^{-1}-I)z$
+  with $z_k=\Phi^{-1}(F_k(y_k))$ formed from the logarithm of the nearer tail
+  (`norminvlogcdf(logcdf)` below the median, `norminvlogccdf(logccdf)` above). No clamping: at
+  $y=\pm60$ scales the score is still exact and the density finite. $\rho^{-1}-I$, the Cholesky
+  factor and $\log|\rho|$ are computed once in the constructor, which refuses a matrix that is
+  not a positive definite correlation matrix.
+- **Draws.** $z=L\varepsilon$, then the quantile of each marginal at $\Phi(z_k)$, from the upper
+  tail when $z_k>0$. The cost is the quantile of the marginals: about 20 µs for a skew-$t$.
+- **Skew-$t$ distribution function, eight times faster.** Its integrand closed over a variable
+  assigned in two branches, which Julia boxes: every evaluation of the integrand allocated. The
+  two integrals are now in functions of their own; results are bit for bit the same. Without
+  this the Monte Carlo evaluator of two variables took 18 s for $2\times10^4$ draws, with it 3 s.
+- **Monte Carlo, any dimension.** The draws are the columns of a matrix and each is a node; the
+  rest is the code of one variable (`_importance_design`). Any `ContinuousMultivariateDistribution`
+  with `rand` and `logpdf` works, not only copula distributions.
+- **Grid for two variables** (methodology §12.6). `Quadrature` on joint distributions: each axis
+  is cut into the final pieces of the quadrature of one variable run on the marginals
+  (`_quadrature(...; keep = true)` hands them back), with at most 8 Gauss–Legendre nodes a
+  piece. Log densities on the grid are formed from vectors on each axis; the cross moments are
+  summed in logs before negligible nodes are dropped; $C_{jj}$ is infinite when it is for a
+  marginal. The first version cut the axes at quantiles only, without the tail extension: the
+  effective sample size of a component 2.5 standard deviations from the reference was wrong in
+  the fifth digit, because $\int p_j^2/p$ lives beyond where either density has mass. The design
+  is refused above $6\times10^7$ entries (nodes times densities) with a pointer to `MonteCarlo`.
+- **What the grid does not guarantee.** The pieces are chosen for the marginals. `converged` is
+  false, with a warning, when a density does not integrate to one within $10^{-6}$ or the
+  outermost pieces hold more than that share of an integral. It is not an adaptive rule in two
+  dimensions: a reference and a component with very different dependence could need more.
+- **Synthesis.** `synthesize` is one method for both cases; the components are univariate or
+  multivariate according to the baseline. The distance of each component from the baseline is
+  by quadrature wherever a grid exists, otherwise by the method of the synthesis. Percentile
+  columns come from the marginals (`_marginal`), which are known for copula distributions,
+  normal distributions and mixtures of them, and `missing` otherwise.
+- **Backstop of several variables.** Built for each variable from that variable's scenario
+  percentiles as in one dimension, with the copula of the baseline. [P2] defines none; [M2]
+  fits a symmetric skew-$t$ instead of tilting (methodology §14, item 9).
+- **Contours.** `_contour_data` evaluates a density on an even grid and returns the levels whose
+  upper sets hold given probabilities (cells sorted by density, masses accumulated): the regions
+  of highest density. A range that does not hold the probability asked for is an error, not a
+  wrong contour. Tested without Makie against the disc of a bivariate normal.
+- Not done: tilting a joint density (C12); the t copula that [M2] has as an unused option; the
+  exponents $\gamma_k$ of the "ignoring dependence" variant, which are not density ratios; a
+  script that redraws the figures of [P2]; Monte Carlo standard errors.
+
 ## 5. Dependencies
 
 Policy agreed with the author: a small core built on Distributions.jl, optimisers in-house, plotting
@@ -589,8 +700,10 @@ so they add nothing to the install. Each is added to `[deps]` in the milestone t
 QuadGK, Random, LinearAlgebra, Printf (M2 added none: it uses the Gauss nodes of QuadGK; M3 added
 LinearAlgebra for the Cholesky factorisation; M4 added Printf, a standard library, for the result
 table; M6 added none, and the test environment gained Random and Printf, which the replication
-script loads). The Student-$t$ functions of StatsFuns work for non-integer and infinite $\nu$; see
-§4.1 for their far-tail accuracy.
+script loads; M10–M13 added none: the copula uses the normal functions of StatsFuns and the
+Cholesky factorisation of LinearAlgebra, the contours Makie's `contour!`). The Student-$t$
+functions of StatsFuns work for non-integer and infinite $\nu$; see §4.1 for their far-tail
+accuracy.
 
 Not used: Optim/JuMP/Ipopt (in-house optimiser), Roots, LsqFit, Tables.jl.
 
@@ -602,13 +715,13 @@ Single module file with `include`s by topic, as in the author's other packages.
 
 ```
 src/ScenarioSynthesis.jl
-src/distributions/   skewt.jl  quantile_fit.jl  tilted.jl  score_tilt.jl  moments.jl
+src/distributions/   skewt.jl  quantile_fit.jl  tilted.jl  score_tilt.jl  moments.jl  copula.jl
 src/scenarios/       scenario.jl  redundancy.jl      (the backstop is in scenario.jl)
-src/evaluation/      design.jl  quadrature.jl  montecarlo.jl  concordance.jl
-src/optimize/        objective.jl  barrier.jl
+src/evaluation/      design.jl  quadrature.jl  montecarlo.jl  grid.jl  concordance.jl
+src/optimize/        objective.jl  weights.jl
 src/synthesis.jl     (results and their display are in it)
 src/plots.jl         (the plot functions, declared and documented; where a curve is evaluated)
-src/data/tealbook.jl
+src/data/            tealbook.jl  risks_and_uncertainty.jl
 ext/ScenarioSynthesisMakieExt.jl
 test/                test_*.jl (TestItems, tagged)   fixtures/published_tables.toml
 scripts/             replicate_paper.jl  paper_figures.jl
@@ -635,6 +748,17 @@ skew-$t$ distributions of [P, Table 3] as `SkewT`s with their one-decimal parame
 Dec-2007 baseline scale, 1.1, is the rounding of 1.146; the replication tests use the latter. The
 published tables are matrices in the test file rather than a TOML fixture.
 
+For [P2] (M10, `src/data/risks_and_uncertainty.jl`): `RisksAndUncertainty.dec2007` and
+`.dec2018`, laid out like the Tealbook datasets, with the scenarios as shifts. What is in them
+beyond numbers from public documents comes from [M2] and cannot be recomputed here (methodology
+§12.7 and §13): the skew-$t$ parameters of the Blackbook and survey references of December 2007,
+the model quantiles used by the conversion from CPI to core PCE inflation, the copula
+correlation, and the degrees of freedom at which two of the authors' fits stopped. These are
+facts read from a package licensed CC BY-ND 4.0, with attribution in the docstring; no code of
+it is adapted. The two Tealbook datasets are kept apart from `ScenarioSynthesis.Tealbook`
+because the scenario sets differ between the papers (methodology §14, item 6) and because a
+scenario there is a tilt and here a shift.
+
 ## 8. Tests and replication targets
 
 TestItems with tags; `StableRNG` wherever random numbers are drawn.
@@ -651,6 +775,10 @@ TestItems with tags; `StableRNG` wherever random numbers are drawn.
 | EMR / ESS | identical densities → 0.5 and 100%; $N(0,1)$ vs $N(a,1)$: ESS $=e^{-a^2}$, KL $=a^2/2$, bounds (3.4), $\pi_{pf}(a=1)=0.398$; $U(0,1)$ vs $U(0,2)$: $1/3$ by quadrature, $0.5$ with self-normalised weights (documents the pitfall) |
 | Optimiser | reference built as a known mixture returns the mixing probabilities with $\pi_{pf}=0.5$; brute-force grid for $K\le3$; KKT residuals and multiplier signs; identity $\lambda_0=\sum\alpha_jg_j+K\epsilon$; floor (4.8); exact ties under the modal constraint; duplicate columns |
 | Evaluators | Monte Carlo within a few standard errors of quadrature; the sample formulas (8.1)–(8.2) reproduced exactly on the draws; what a sample cannot see (mass outside the support, a divergent $\int p_j^2/p$) |
+| Shift | a skew-$t$ moved is a skew-$t$ with the same scale, shape and tails; every percentile moves alike; skewed baselines (the median moves, not the location); other families; shift against tilt to the same median; ESS from a normal baseline $e^{-\delta^2/\sigma^2}$; the residual divergence |
+| Copula | normal marginals give the multivariate normal, tails included; zero correlation gives the product; bounded supports; draws have the marginals and the score correlation; arguments |
+| Several variables | two normals with common covariance: ESS $e^{-\Delta^2}$ and the EMR of one variable at distance $\Delta$, on the grid to $10^{-8}$ and on draws in two and three variables; a component far out in the tail of the reference; a heavier-tailed marginal gives ESS 0; a reference that is a mixture of the components returns its weights; table, mixture, backstop, redundancy and error messages of the synthesis |
+| Contours | levels of a bivariate normal against $(1-p)/2\pi$; ranges; a range too narrow is refused |
 
 **Replication of [P]**
 
@@ -661,6 +789,19 @@ TestItems with tags; `StableRNG` wherever random numbers are drawn.
 | Table 5, Dec 2018 (Tealbook reference) | fitted densities | same, **except IS%**: the published values are Monte Carlo estimates biased upwards (baseline: 77.7 published, 67.8 by quadrature with the fitted densities, 74–80 by the paper's estimator; methodology §10.5); $\hat\alpha=(1,0,\dots,0)$ |
 | Table 6, Dec 2007 (P15/P50/P85) | fitted densities, tails from (6.5) | same |
 | Figures 1–5 | fitted densities | visual: `scripts/paper_figures.jl`; a test runs it and checks that every figure is written |
+
+**Replication of [P2]** (`test/test_risks.jl`; methodology §13.4–13.5)
+
+| Target | Inputs | Criterion |
+|---|---|---|
+| Baselines | forecast and 70 percent interval | scale by the closed form (12.1); printed parameter to one decimal |
+| December 2007, Blackbook and survey references | reference parameters of [M2], six scenarios as shifts, no backstop | ESS% within 0.1, EMR and $\alpha^*$ within 0.001; which weights are tied at $\alpha_0$; $\hat\alpha$; residual divergence 0.070 and 0.048; with $\epsilon=0.05$ no weight below the floor (4.8) |
+| December 2018, growth, two references | fitted references ($\nu=30.8$ for the Tealbook's) | Outlook-at-Risk: ESS% within 0.1, EMR 0.001, $\alpha^*$ 0.0015. Tealbook: ESS% within 0.3 (synthesis 0.5), the published values being estimates on draws |
+| December 2018, growth and inflation | converted percentiles, $\rho$ from [M2] | by the grid: ESS% within 0.2, EMR and $\alpha^*$ within 0.001; on $2\times10^4$ draws: weights within 0.01 of the grid; the unconverted CPI percentiles do *not* give the table |
+
+Of the 100 numbers the five panels print, 80 are reproduced to the digit, 17 within one unit and 3
+further away, all three effective sample sizes against the Tealbook reference. A change that
+moves these counts has changed a result.
 
 Already established without any package code (methodology §10.5): from published one-decimal
 parameters, quadrature and the closed-form tilt reproduce the Dec-2007 panel of Table 4 — $\hat\alpha$
@@ -694,6 +835,12 @@ tight tolerance to catch regressions.
 | Result table | `NamedTuple` of columns | Tables.jl dependency: outside the agreed dependency set, and not needed |
 | Input data | Julia constants | TOML files under `data/`: file I/O at load time for a few dozen numbers |
 | Sample-only inputs (no density) | not supported directly — fit a density first | kernel density extension: possible later, not core |
+| Shift or tilt | a keyword of the scenario, `method = :shift`, default `:tilt` | a keyword of `synthesize`: the two can then not be mixed in one set, and a scenario would mean different things in different calls. A second scenario type: more names for the same information |
+| Joint distributions | marginals and a Gaussian copula, as in [P2] | the multivariate skew-$t$ of Azzalini and Capitanio: its marginals cannot be set ([P2, appendix A.2]). A t copula: in [M2] as an option never used in a published result |
+| Name of the joint distribution | `GaussianCopulaDistribution` | `GaussianCopula`: the name of the copula itself in Copulas.jl, which this is not — it is the distribution of the variables |
+| Deterministic evaluator for two variables | product grid on the pieces of the two quadratures of one variable | Monte Carlo only, as in [P2]: 3 s and sampling noise where the grid takes a fraction of a second and none; the docs examples and the replication test need neither a seed nor many draws. Adaptive cubature: a new dependency, and every node would cost two distribution functions |
+| Data of [P2] | a module of its own, `RisksAndUncertainty` | more fields in `Tealbook`: the scenario sets and the construction differ between the papers |
+| Auxiliary constructions of [P2] | the conversion from CPI to core PCE inflation is a function of the data module; the rest are inputs | a vector autoregression in the package: far outside its subject |
 | Monte Carlo standard errors | later, optional | — |
 
 ## 10. Milestones
@@ -711,13 +858,25 @@ Each is independently testable. Risk: L / M / H.
 | M7 | Newton tilting for general scores; redundancy diagnostic | tilting tests pass — **done** | M |
 | M8 | Makie extension, figures of [P], Documenter site, CI, README examples | docs build; CI green on 1.10 and current — **done** (suite and site pass locally on 1.10 and 1.13; the workflow itself runs for the first time when pushed) | L |
 | M9 | Multivariate tilting on per-dimension percentiles | tests on synthetic joint densities | M (no published target) |
+| M10 | [P2]: scenarios by location shift, residual divergence, inputs of [P2] | the table of December 2007 and that of December 2018 for growth, two references each, within tolerance — **done** | L (prototyped with the existing package) |
+| M11 | [P2]: Gaussian-copula joint distributions, Monte Carlo evaluator and synthesis in any number of variables | copula tests pass; the bivariate table to sampling error — **done** | M |
+| M12 | Deterministic evaluator for two variables (not in [P2]) | closed forms to $10^{-8}$; the bivariate table within tolerance without draws — **done** | M (tails of $\int p_j^2/p$) |
+| M13 | Contour plots; `plot_synthesis` and `plot_scenarios` for two variables; documentation page for [P2] | figures render; docs build — **done** | L |
 
 ## 11. Open questions
 
 1. **Documentation site**: built and deployed by CI to the `gh-pages` branch; GitHub Pages has
    to be switched on for that branch once, in the settings of the repository.
-2. **Multivariate use** (M9): [P] describes it but gives no application and no way to build joint
-   densities. Worth doing, or stop at the univariate case study?
+2. **Multivariate use**: answered by [P2] for joint densities built from marginals and a copula,
+   with scenarios as shifts (M11–M12). What remains of M9 is tilting a *joint* density on
+   percentiles of its variables, which neither paper applies. Worth doing?
+4. **A script and figures for [P2]**, as `scripts/replicate_paper.jl` and `paper_figures.jl` are
+   for [P]: the tables are pinned by tests, the figures are not redrawn.
+5. **The exponents $\gamma_k$** of [P2, appendix A.2], which weight the variables differently:
+   not density ratios, so not a synthesis in the sense of §2. Leave out, or add as a separate
+   diagnostic?
+6. **Three variables or more deterministically**: the grid grows with the power of the dimension;
+   Monte Carlo is the method there. Sparse grids are possible and not planned.
 3. **Outlook-at-Risk percentiles**: resolved. The values of [M] were compared on 2 December 2026
    with the file behind the New York Fed's interactive page and are the published ones rounded
    to two decimals (methodology §10.2).
