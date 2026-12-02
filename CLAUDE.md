@@ -10,7 +10,8 @@ predictive density, a baseline forecast and a set of alternative scenarios, find
 that make the scenario mixture best match the reference, with concordance measured by the expected
 misclassification rate (EMR).
 
-**Status: version 0.1.0 is released (tag `v0.1.0`); `main` is `0.2.0-DEV`. Milestone M8 of nine
+**Status: versions 0.1.0 and 0.1.1 are released (tags `v0.1.0`, `v0.1.1`); between releases
+`main` is `0.2.0-DEV`. Milestone M8 of nine
 — the method runs end to end in one dimension, from published percentiles to the result table
 and its plots, by quadrature or on draws, and reproduces the paper's Tables 3–6 and Figures
 1–5.** Implemented:
@@ -46,7 +47,7 @@ and its plots, by quadrature or on draws, and reproduces the paper's Tables 3–
 - the documentation site (`docs/make.jl`, `docs/src/`) and CI (`.github/workflows/CI.yml`:
   tests on Julia 1.10 and the current release, docs build, deployment to `gh-pages` from
   `main` and from tags). The site is live: `https://andrerecio.github.io/ScenarioSynthesis.jl/`
-  with `/stable/`, `/dev/` and `/v0.1.0/`; GitHub redirects that address to the author's own
+  with `/stable/`, `/dev/` and one folder a release (`/v0.1.1/`); GitHub redirects that address to the author's own
   domain, so a link check sees a 301 first;
 - `docs/src/tealbook_2019.md`: the method on the November 2019 Tealbook, which the paper does
   not cover. The page reads its results in words (which scenarios are tied with the baseline,
@@ -82,7 +83,9 @@ on those by itself: close and reopen one.
 Releases: between releases `main` carries the next version with `-DEV` (`0.2.0-DEV`). A release
 is a pull request that sets the version in `Project.toml`, dates the entry in `CHANGELOG.md` and
 updates the pinned install command in the README; then a signed tag `vX.Y.Z` on the merge
-commit, pushed, and a GitHub release with the changelog entry as notes. Released so far: 0.1.0.
+commit, pushed, and a GitHub release with the changelog entry as notes. Released so far: 0.1.0, 0.1.1
+(a patch release from `main` sets the patch version in the pull request, and a second pull
+request puts `0.2.0-DEV` back).
 The package is not in Julia's General registry, by the author's decision (2 December 2026): do
 not propose registering it or add TagBot; it is installed from its URL.
 
