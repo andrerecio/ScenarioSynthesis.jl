@@ -4,7 +4,7 @@ Changes that matter to someone using the package. Versions follow
 [semantic versioning](https://semver.org); before 1.0 a change of the second number may break
 code written for the one before.
 
-## Unreleased
+## 0.2.0 — 2026-12-02
 
 The method of the authors' second paper, Adrian, Giannone, Luciani and West (2026), *Risks and
 Uncertainty in Monetary Policy*, next to that of the first. Nothing computed by 0.1.1 changes.
