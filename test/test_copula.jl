@@ -1,0 +1,294 @@
+#! format: off
+# Several variables: joint distributions from marginals and a Gaussian copula, their evaluation
+# on a grid and on draws, and the synthesis: methodology §12.4 and §12.6.
+
+@testsnippet JointSetup begin
+    using Distributions
+    using LinearAlgebra
+    using StableRNGs
+
+    within(a, b, tol) = size(a) == size(b) && all(abs.(a .- b) .<= tol)
+    # Two normal variables with standard deviations 1 and 2 and correlation 0.5: the copula
+    # distribution is then the bivariate normal, for which everything is known.
+    COVARIANCE = [1.0 1.0; 1.0 4.0]
+    NORMALS = GaussianCopulaDistribution([Normal(0, 1), Normal(0, 2)], 0.5)
+    # Skewed and heavy-tailed marginals.
+    SKEWED = GaussianCopulaDistribution([SkewT(0.0, 1.0, -0.8, 8.0), SkewT(1.0, 0.5, 1.5, 12.0)], 0.6)
+    # Distance between two normal distributions with the same covariance, in standard deviations.
+    mahalanobis(δ, Σ) = sqrt(dot(δ, Σ \ δ))
+end
+
+@testitem "Copula: the distribution" tags = [:copula] setup = [JointSetup] begin
+    using ScenarioSynthesis: _normal_score
+
+    @test NORMALS isa ContinuousMultivariateDistribution
+    @test length(NORMALS) == 2
+    @test NORMALS.correlation == [1.0 0.5; 0.5 1.0]
+    @test params(NORMALS) == (NORMALS.marginals, NORMALS.correlation)
+    @test mean(SKEWED) == [mean(m) for m in SKEWED.marginals]
+    @test var(SKEWED) == [var(m) for m in SKEWED.marginals]
+    @test occursin("correlation = 0.5", sprint(show, NORMALS))
+    # At the prompt: the marginals and the correlation, not what the constructor derived.
+    shown = sprint(show, MIME"text/plain"(), NORMALS)
+    @test occursin("of 2 variables", shown)
+    @test occursin("correlation: 0.5", shown)
+    @test !occursin("logdet", shown)
+
+    # With normal marginals it is the multivariate normal, far tails included.
+    mvn = MvNormal(zeros(2), COVARIANCE)
+    for x in ([0.0, 0.0], [0.3, -1.2], [-2.5, 4.0], [8.0, -7.0], [30.0, -30.0])
+        @test logpdf(NORMALS, x) ≈ logpdf(mvn, x) rtol = 1e-11
+    end
+    @test pdf(NORMALS, [0.3, -1.2]) ≈ pdf(mvn, [0.3, -1.2]) rtol = 1e-11
+    # Three variables, a correlation matrix.
+    R = [1.0 0.3 -0.2; 0.3 1.0 0.4; -0.2 0.4 1.0]
+    three = GaussianCopulaDistribution([Normal(1, 2), Normal(0, 1), Normal(-1, 0.5)], R)
+    σ = [2.0, 1.0, 0.5]
+    @test logpdf(three, [0.5, 0.2, -1.3]) ≈ logpdf(MvNormal([1.0, 0.0, -1.0], R .* (σ * σ')), [0.5, 0.2, -1.3]) rtol = 1e-11
+    @test occursin("3 variables", sprint(show, three))
+
+    # Without correlation the variables are independent: the density is the product.
+    independent = GaussianCopulaDistribution(SKEWED.marginals, 0.0)
+    x = [-0.7, 1.4]
+    @test logpdf(independent, x) ≈ logpdf(SKEWED.marginals[1], x[1]) + logpdf(SKEWED.marginals[2], x[2]) rtol = 1e-13
+    @test logpdf(SKEWED, x) != logpdf(independent, x)
+    # Far in the tails the density is still finite and consistent.
+    @test logpdf(independent, [-60.0, 45.0]) ≈ logpdf(SKEWED.marginals[1], -60.0) + logpdf(SKEWED.marginals[2], 45.0) rtol = 1e-12
+    @test isfinite(logpdf(SKEWED, [-60.0, 45.0]))
+    # Columns of a matrix are outcomes.
+    X = [0.0 -0.7; 1.0 1.4]
+    @test logpdf(SKEWED, X) ≈ [logpdf(SKEWED, X[:, 1]), logpdf(SKEWED, X[:, 2])]
+
+    # Marginals with a bounded support: no density outside it.
+    bounded = GaussianCopulaDistribution([Gamma(2.0, 1.0), Normal()], 0.3)
+    @test logpdf(bounded, [-1.0, 0.0]) == -Inf
+    @test isfinite(logpdf(bounded, [1.0, 0.0]))
+    @test insupport(bounded, [1.0, 0.0]) && !insupport(bounded, [-1.0, 0.0])
+
+    # Draws: each variable has its marginal (its distribution function at the draws is uniform)
+    # and the normal scores have the correlation of the copula.
+    rng = StableRNG(11)
+    @test length(rand(rng, SKEWED)) == 2
+    n = 4000
+    Y = rand(rng, SKEWED, n)
+    @test size(Y) == (2, n)
+    for k in 1:2
+        u = cdf.(SKEWED.marginals[k], Y[k, :])
+        @test mean(u) ≈ 0.5 atol = 0.015
+        @test var(u) ≈ 1 / 12 atol = 0.006
+    end
+    scores = [_normal_score(SKEWED.marginals[k], Y[k, i]) for k in 1:2, i in 1:n]
+    @test cor(scores[1, :], scores[2, :]) ≈ 0.6 atol = 0.03
+    # The same generator gives the same draws.
+    @test rand(StableRNG(5), SKEWED, 3) == rand(StableRNG(5), SKEWED, 3)
+
+    # Moved: every marginal to its new median, the dependence unchanged.
+    moved = location_shift(SKEWED, [0.5, -1.0])
+    @test [median(m) for m in moved.marginals] ≈ [0.5, -1.0] atol = 1e-10
+    @test moved.correlation == SKEWED.correlation
+    @test [scale(m) for m in moved.marginals] == [1.0, 0.5]
+    δ = [0.5, -1.0] .- median.(SKEWED.marginals)
+    @test logpdf(moved, [0.2, 0.3]) ≈ logpdf(SKEWED, [0.2, 0.3] .- δ) rtol = 1e-10
+    @test_throws DimensionMismatch location_shift(SKEWED, [0.5])
+    @test_throws ArgumentError location_shift(SKEWED, 0.5)
+
+    # Arguments.
+    @test_throws ArgumentError GaussianCopulaDistribution([Normal(), Normal()], 1.0)
+    @test_throws ArgumentError GaussianCopulaDistribution([Normal(), Normal(), Normal()], 0.5)
+    @test_throws DimensionMismatch GaussianCopulaDistribution([Normal(), Normal()], R)
+    @test_throws ArgumentError GaussianCopulaDistribution([Normal(), Normal()], [1.0 0.5; 0.4 1.0])
+    @test_throws ArgumentError GaussianCopulaDistribution([Normal(), Normal()], [2.0 0.5; 0.5 1.0])
+    @test_throws ArgumentError GaussianCopulaDistribution([Normal(), Normal()], [1.0 1.0; 1.0 1.0])
+    @test_throws ArgumentError GaussianCopulaDistribution([Normal(), Poisson(2.0)], 0.5)
+    @test_throws ArgumentError GaussianCopulaDistribution(Normal[], zeros(0, 0))
+end
+
+@testitem "Joint: quadrature in two variables against closed forms" tags = [:copula, :joint, :evaluation] setup = [JointSetup] begin
+    using ScenarioSynthesis: _normal_score
+
+    # Two normal distributions with the same covariance, a distance Δ apart (in standard
+    # deviations): the effective sample size is exp(−Δ²), and the misclassification rate is that
+    # of two normal distributions of one variable the same distance apart.
+    δ = [0.8, -0.5]
+    Δ = mahalanobis(δ, COVARIANCE)
+    moved = location_shift(NORMALS, δ)
+    design = discretize(NORMALS, [moved])
+    @test design.converged
+    @test eltype(design.nodes) == Vector{Float64} && length(first(design.nodes)) == 2
+    @test design.refmass ≈ 1 atol = 1e-8
+    @test captured_mass(design) ≈ [1.0] atol = 1e-8
+    @test ess(design, 1) ≈ exp(-Δ^2) rtol = 1e-7
+    @test emr(design, 1) ≈ emr(Normal(), Normal(Δ, 1)) rtol = 1e-8
+    # Far apart: the integral behind the effective sample size lies out in the tails, beyond
+    # where either density has any mass to speak of, and is found there.
+    far = [-2.5, 1.0]
+    @test ess(NORMALS, location_shift(NORMALS, far)) ≈ exp(-mahalanobis(far, COVARIANCE)^2) rtol = 1e-8
+    # A component with heavier tails than the reference in one variable has no effective sample
+    # size, as for that variable alone; the other way round it has one.
+    thin = GaussianCopulaDistribution([Normal(), Normal()], 0.3)
+    heavy = GaussianCopulaDistribution([Normal(), TDist(3)], 0.3)
+    @test ess(Normal(), TDist(3)) == 0
+    @test ess(thin, heavy) == 0
+    @test 0.3 < emr(thin, heavy) < 0.5
+    @test 0.3 < ess(heavy, thin) < 1
+    # The two-density forms take joint distributions too.
+    @test ess(NORMALS, moved) == ess(design, 1)
+    @test emr(NORMALS, moved) == emr(design, 1)
+    @test emr(NORMALS, NORMALS) ≈ 0.5 atol = 1e-9
+
+    # On a design of the distribution against itself: the mass is one, each variable has the mean
+    # of its marginal, and the normal scores have the correlation of the copula.
+    own = discretize(SKEWED, [SKEWED])
+    @test sum(own.β) ≈ 1 atol = 1e-8
+    @test ess(own, 1) ≈ 1 atol = 1e-8
+    @test sum(own.β .* first.(own.nodes)) ≈ mean(SKEWED.marginals[1]) atol = 1e-7
+    @test sum(own.β .* last.(own.nodes)) ≈ mean(SKEWED.marginals[2]) atol = 1e-7
+    z1 = [_normal_score(SKEWED.marginals[1], x[1]) for x in own.nodes]
+    z2 = [_normal_score(SKEWED.marginals[2], x[2]) for x in own.nodes]
+    @test sum(own.β .* z1 .* z2) ≈ 0.6 atol = 1e-7
+
+    # A reference that is a mixture of the components is matched exactly by its own weights.
+    other = location_shift(SKEWED, [1.5, 0.2])
+    mixed = discretize(MixtureModel([SKEWED, other], [0.3, 0.7]), [SKEWED, other])
+    @test emr(mixed, [0.3, 0.7]) ≈ 0.5 atol = 1e-8
+    @test ess(mixed, [0.3, 0.7]) ≈ 1 atol = 1e-7
+    @test synthesis_weights(mixed; epsilon = 0, modal_baseline = false).weights ≈ [0.3, 0.7] atol = 1e-5
+
+    # A lower order gives the same answer: the pieces of the grid are short.
+    coarse = discretize(NORMALS, [moved], Quadrature(order = 5))
+    @test length(coarse.β) < length(design.β)
+    @test emr(coarse, 1) ≈ emr(design, 1) atol = 1e-8
+
+    # What quadrature does not cover says so, and names the method that does.
+    three = GaussianCopulaDistribution([Normal(), Normal(), Normal()], Matrix(1.0I, 3, 3))
+    err = try discretize(three, [three]) catch e; e end
+    @test err isa ArgumentError && occursin("MonteCarlo", err.msg)
+    err = try discretize(MvNormal(zeros(2), COVARIANCE), [NORMALS]) catch e; e end
+    @test err isa ArgumentError && occursin("MonteCarlo", err.msg)
+    @test_throws ArgumentError discretize(NORMALS, [three])
+    @test_throws ArgumentError discretize(NORMALS, [Normal()])
+    @test_throws ArgumentError discretize(NORMALS, GaussianCopulaDistribution[])
+end
+
+@testitem "Joint: on draws, in any number of variables" tags = [:copula, :joint, :montecarlo] setup = [JointSetup] begin
+    # Two variables: the sample agrees with the grid.
+    δ = [0.5, -0.4]
+    moved = location_shift(NORMALS, δ)
+    exact = discretize(NORMALS, [moved])
+    sample = discretize(NORMALS, [moved], MonteCarlo(40_000; rng = StableRNG(1)))
+    @test length(sample.β) == 40_000 && length(first(sample.nodes)) == 2
+    @test emr(sample, 1) ≈ emr(exact, 1) atol = 0.004
+    @test ess(sample, 1) ≈ ess(exact, 1) atol = 0.02
+    @test captured_mass(sample) ≈ [1.0] atol = 0.02
+
+    # Three variables, where there is no grid: against the closed form for normal distributions.
+    R = [1.0 0.3 -0.2; 0.3 1.0 0.4; -0.2 0.4 1.0]
+    three = GaussianCopulaDistribution([Normal(), Normal(), Normal()], R)
+    shift = [0.3, -0.2, 0.25]
+    Δ = mahalanobis(shift, R)
+    design = discretize(three, [location_shift(three, shift)], MonteCarlo(40_000; rng = StableRNG(2)))
+    @test length(first(design.nodes)) == 3
+    @test emr(design, 1) ≈ emr(Normal(), Normal(Δ, 1)) atol = 0.004
+    @test ess(design, 1) ≈ exp(-Δ^2) atol = 0.02
+
+    # Any joint distribution that can be drawn from and has a density, not only copulas.
+    mvn = MvNormal(zeros(2), COVARIANCE)
+    away = MvNormal(δ, COVARIANCE)
+    generic = discretize(mvn, [away], MonteCarlo(40_000; rng = StableRNG(3)))
+    @test emr(generic, 1) ≈ emr(exact, 1) atol = 0.004
+    @test emr(mvn, away; method = MonteCarlo(40_000; rng = StableRNG(3))) == emr(generic, 1)
+
+    @test_throws ArgumentError discretize(NORMALS, [three], MonteCarlo(100; rng = StableRNG(1)))
+    @test_throws ArgumentError discretize(NORMALS, [Normal()], MonteCarlo(100; rng = StableRNG(1)))
+end
+
+@testitem "Joint: the synthesis of two variables" tags = [:copula, :joint, :synthesis] setup = [JointSetup] begin
+    # A reference wider than the baseline and off to one side, and three scenarios around it.
+    reference = GaussianCopulaDistribution([SkewT(1.8, 1.4, -0.6, 6.0), Normal(2.1, 0.9)], 0.3)
+    baseline = GaussianCopulaDistribution([Normal(2.0, 1.0), Normal(2.0, 0.7)], 0.3)
+    scenarios = [Scenario("Recession"; median = [-0.5, 1.6], method = :shift),
+                 Scenario("Boom"; median = [3.2, 2.4], method = :shift),
+                 Scenario("Stagflation"; median = [1.0, 3.0], method = :shift)]
+
+    result = synthesize(reference, baseline, scenarios; backstop = false, variables = ["growth", "inflation"])
+    @test result.names == ["Baseline", "Recession", "Boom", "Stagflation"]
+    @test result.variables == ["growth", "inflation"]
+    @test all(d -> d isa GaussianCopulaDistribution, result.densities)
+    @test sum(result.mode.weights) ≈ 1
+    @test all(result.mode.weights[1] .>= result.mode.weights .- 1e-12)
+    # The synthesis is closer to the reference than any one component.
+    @test result.mode.emr > maximum(emr(result.design))
+    @test residual_divergence(result) == 0.5 - result.mode.emr
+    # Distance from the baseline: both are normal here, so ESS = exp(−Δ²).
+    Σ = [1.0 0.3 * 0.7; 0.3 * 0.7 0.49]
+    @test result.tilting_ess[2] ≈ exp(-mahalanobis([-2.5, -0.4], Σ)^2) rtol = 1e-6
+    @test result.tilting_ess[1] == 1.0
+
+    # The table has the percentiles of each variable.
+    table = summary_table(result)
+    @test keys(table)[1:7] == (:name, :P15_growth, :P50_growth, :P85_growth, :P15_inflation, :P50_inflation, :P85_inflation)
+    @test table.P50_growth[1:4] ≈ [2.0, -0.5, 3.2, 1.0] atol = 1e-10
+    @test table.P50_inflation[1:4] ≈ [2.0, 1.6, 2.4, 3.0] atol = 1e-10
+    @test table.P85_inflation[1] ≈ quantile(Normal(2.0, 0.7), 0.85) atol = 1e-10
+    # The rows of the synthesis: percentiles of the marginal of the mixture.
+    growth = MixtureModel([d.marginals[1] for d in result.densities], result.mode.weights)
+    @test table.P50_growth[end] ≈ quantile(growth, 0.5) atol = 1e-8
+    @test table.name[end] == "Synthesis (posterior mode)"
+    # Without names the variables are numbered.
+    @test keys(summary_table(synthesize(reference, baseline, scenarios; backstop = false)))[2] == :P15_1
+    printed = sprint(show, MIME"text/plain"(), result)
+    @test occursin("P50_inflation", printed) && occursin("Stagflation", printed)
+
+    # The synthesis as a distribution of both variables.
+    f = mixture(result)
+    @test length(f) == 2
+    x = [1.5, 2.2]
+    @test pdf(f, x) ≈ sum(result.mode.weights .* [pdf(d, x) for d in result.densities]) rtol = 1e-10
+
+    # On draws: the same weights, to sampling error.
+    sampled = synthesize(reference, baseline, scenarios; backstop = false,
+                         method = MonteCarlo(20_000; rng = StableRNG(7)))
+    @test within(sampled.mode.weights, result.mode.weights, 0.02)
+    @test sampled.mode.emr ≈ result.mode.emr atol = 0.003
+    @test sampled.tilting_ess ≈ result.tilting_ess                       # still by quadrature
+
+    # The backstop: built variable by variable from the percentiles of the scenarios, with the
+    # dependence of the baseline.
+    with_backstop = synthesize(reference, baseline, scenarios)
+    @test with_backstop.names[end] == "Backstop" && with_backstop.has_backstop
+    b = with_backstop.densities[end]
+    @test b isa GaussianCopulaDistribution && b.correlation == baseline.correlation
+    z = quantile(Normal(), 0.85)
+    @test quantile.(b.marginals[1], [0.15, 0.5, 0.85]) ≈ [-0.5 - z, 1.0, 3.2 + z] atol = 1e-8
+    @test quantile.(b.marginals[2], [0.15, 0.5, 0.85]) ≈ [1.6 - 0.7z, 2.4, 3.0 + 0.7z] atol = 1e-8
+    @test backstop(baseline, scenarios).marginals[1] == b.marginals[1]
+    @test with_backstop.mode.emr >= result.mode.emr - 1e-9
+
+    # Scenarios given as joint distributions; a backstop given as one.
+    given = synthesize(reference, baseline, [location_shift(baseline, [-0.5, 1.6])];
+                       backstop = location_shift(reference, [2.0, 2.0]))
+    @test given.names == ["Baseline", "Scenario 1", "Backstop"]
+    @test given.densities[2] == result.densities[2] || logpdf(given.densities[2], x) ≈ logpdf(result.densities[2], x)
+
+    # Scenarios that cannot be told apart, in two variables.
+    twins = [scenarios; Scenario("Boom again"; median = [3.2, 2.4], method = :shift)]
+    pairs = redundant(baseline, twins)
+    @test [(p.first, p.second) for p in pairs] == [("Boom", "Boom again")]
+
+    # What cannot be built says why.
+    @test_throws ArgumentError synthesize(reference, baseline, [Scenario("Tilt"; median = 1.0)])
+    @test_throws DimensionMismatch synthesize(reference, baseline, [Scenario("One"; median = [1.0], method = :shift)])
+    @test_throws ArgumentError synthesize(Normal(), baseline, scenarios)
+    @test_throws ArgumentError synthesize(reference, Normal(), scenarios)
+    @test_throws ArgumentError synthesize(reference, baseline, scenarios; backstop = Normal())
+    @test_throws DimensionMismatch synthesize(reference, baseline, scenarios; variables = ["growth"])
+    @test_throws ArgumentError synthesize(reference, baseline, [Normal()])
+    # A baseline that is not built from marginals has no percentiles to build a backstop from.
+    mvn = MvNormal([2.0, 2.0], [1.0 0.2; 0.2 0.5])
+    @test_throws ArgumentError synthesize(mvn, mvn, [MvNormal([1.0, 2.0], [1.0 0.2; 0.2 0.5])];
+                                          method = MonteCarlo(1000; rng = StableRNG(1)))
+    plain = synthesize(mvn, mvn, [MvNormal([1.0, 2.0], [1.0 0.2; 0.2 0.5])]; backstop = false,
+                       method = MonteCarlo(5000; rng = StableRNG(1)))
+    @test plain.mode.weights[1] > 0.9
+    @test summary_table(plain).P50_1[1:2] ≈ [2.0, 1.0] atol = 1e-10
+end

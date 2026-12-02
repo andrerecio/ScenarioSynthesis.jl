@@ -64,6 +64,12 @@ The result of [`synthesize`](@ref) against its reference, in two panels: densiti
 cumulative distribution functions on the right. Each shows the reference, the baseline, and the
 synthesis under the posterior-mode and the maximum-likelihood weights. Returns a `Figure`.
 
+For a synthesis of two variables the figure has the joint densities on the left, each drawn by
+the outlines of its regions of highest density as in [`plot_contours`](@ref) (with the keyword
+`probs` of that function), and the densities of each variable on the right. `limits` is then a
+range for each variable, `((low, high), (low, high))`. With more variables there is one panel of
+densities for each.
+
 Needs a Makie backend: `using CairoMakie` (or GLMakie, WGLMakie) first. `limits` and `npoints`
 are as in [`plot_densities`](@ref).
 
@@ -92,10 +98,58 @@ baseline, the backstop included, and each is headed by its posterior-mode weight
 and a collection of [`Scenario`](@ref)s (or distributions) the densities are built as
 [`synthesize`](@ref) would build them.
 
+For two variables each panel has the outlines of the regions of highest density of the scenario
+over those of the baseline, as in [`plot_contours`](@ref), whose keywords `probs` and `limits`
+apply.
+
 Needs a Makie backend: `using CairoMakie` (or GLMakie, WGLMakie) first. `ncols` is the number of
 panels in a row; the other keywords are as in [`plot_densities`](@ref).
 """
 function plot_scenarios end
+
+"""
+    plot_contours(items...; probs = (0.5, 0.9), limits = nothing, npoints = 200,
+                  axis = (;), figure = (;), kwargs...)
+
+Joint distributions of two variables, each drawn by the outlines of its regions of highest
+density: with the default `probs`, the smallest region that holds half of the probability and
+the smallest that holds 90 percent of it. Returns a `Figure`.
+
+Each item is a distribution of two variables, such as a [`GaussianCopulaDistribution`](@ref) or
+the [`mixture`](@ref) of a synthesis, or a pair `label => distribution`, which puts it in the
+legend.
+
+Needs a Makie backend: `using CairoMakie` (or GLMakie, WGLMakie) first.
+
+# Keywords
+
+- `probs`: the probabilities of the regions to outline.
+- `limits`: the range of each variable, `((low, high), (low, high))`. By default each runs from
+  the 1st to the 99th percentile of the marginal distributions, the widest over all of them; it
+  must be given for distributions whose marginals the package does not know.
+- `npoints`: number of points in each direction at which the densities are evaluated.
+- `axis`, `figure`: keywords for Makie's `Axis` and `Figure`.
+- Any other keyword goes to Makie's `contour!` and applies to every distribution.
+
+# Examples
+
+```julia
+using CairoMakie, ScenarioSynthesis
+baseline = GaussianCopulaDistribution([SkewT(2.4, 1.3, 0.0, 50.0), SkewT(2.0, 0.76, 0.0, 50.0)], 0.3)
+plot_contours("Baseline" => baseline, "Recession" => location_shift(baseline, [-0.7, 1.9]))
+```
+"""
+function plot_contours end
+
+"""
+    plot_contours!(ax, items...; probs = (0.5, 0.9), limits = nothing, npoints = 200, kwargs...)
+
+Draw the outlines of the regions of highest density of joint distributions of two variables into
+the Makie axis `ax`: see [`plot_contours`](@ref). Returns the plot objects, one for each
+distribution. Give `limits` when the axis shows more than one call's worth of distributions, so
+that all are evaluated on the same range.
+"""
+function plot_contours! end
 
 # Points at which the density of `d` has, or may have, a jump: for a tilt, the points that cut
 # the baseline into pieces. The ends of a bounded support are left to the grid: next to one the
@@ -142,6 +196,63 @@ function _plot_limits(distributions, limits)
     return lo, hi
 end
 
+# Ranges of the two variables of joint distributions: those given, or for each variable the
+# widest 1st-to-99th percentile range of the marginals.
+function _joint_limits(distributions, limits)
+    all(d -> d isa ContinuousMultivariateDistribution && length(d) == 2, distributions) ||
+        throw(ArgumentError("contours are for distributions of two variables"))
+    if limits === nothing
+        return ntuple(2) do k
+            marginals = [_marginal(d, k) for d in distributions]
+            any(isnothing, marginals) &&
+                throw(ArgumentError("the marginals of one of the distributions are not known: give `limits = ((low, high), (low, high))`"))
+            _plot_limits(marginals, nothing)
+        end
+    end
+    (length(limits) == 2 && all(l -> length(l) == 2, limits)) ||
+        throw(ArgumentError("`limits` must be ((low, high), (low, high)), a range for each variable; got $limits"))
+    return (_plot_limits(ContinuousUnivariateDistribution[], limits[1]),
+            _plot_limits(ContinuousUnivariateDistribution[], limits[2]))
+end
+
+# The density of a distribution of two variables at every pair of `xs` and `ys`.
+function _density_grid(d, xs::Vector{Float64}, ys::Vector{Float64})
+    _on_grid(d) && return exp.(_grid_logdensity(d, (xs, ys)))
+    return [Float64(pdf(d, [x, y])) for x in xs, y in ys]
+end
+
+# The levels of the density whose upper sets hold the probabilities `probs`: the regions of
+# highest density. `density` is on an even grid whose cells have area `cell`.
+function _region_levels(density::AbstractMatrix{<:Real}, cell::Real, probs)
+    values = sort!([isfinite(v) ? Float64(v) : 0.0 for v in vec(density)]; rev = true)
+    held = cumsum(values) .* cell
+    return map(collect(Float64, probs)) do p
+        0 < p < 1 || throw(ArgumentError("`probs` must be strictly between 0 and 1; got $p"))
+        i = searchsortedfirst(held, p)
+        i <= length(values) ||
+            throw(ArgumentError("the range of the plot holds $(round(100 * held[end]; digits = 1)) percent of a distribution, less than the $(round(100 * p; digits = 1)) percent of a region asked for: widen `limits` or lower `probs`"))
+        values[i]
+    end
+end
+
+# Even grid on the two ranges, the density on it and the levels to draw, lowest first.
+function _contour_data(d, span, probs, npoints::Integer)
+    npoints >= 10 || throw(ArgumentError("`npoints` must be at least 10; got $npoints"))
+    xs = collect(range(span[1]...; length = npoints))
+    ys = collect(range(span[2]...; length = npoints))
+    density = _density_grid(d, xs, ys)
+    levels = _region_levels(density, (xs[2] - xs[1]) * (ys[2] - ys[1]), probs)
+    return xs, ys, density, sort!(unique(levels))
+end
+
+# Name of a variable on an axis: the one given, or its number.
+_variable_label(v::AbstractString) = all(isdigit, v) ? "Variable $v" : String(v)
+
+_labelled_joint(item::Pair{<:Any,<:ContinuousMultivariateDistribution}) = (string(item.first), item.second)
+_labelled_joint(d::ContinuousMultivariateDistribution) = (nothing, d)
+_labelled_joint(x) = throw(ArgumentError(
+    "expected a distribution of two variables or a pair `label => distribution`; got a $(typeof(x))"))
+
 # An item of a plot: a distribution, with or without a label.
 _labelled(item::Pair{<:Any,<:ContinuousUnivariateDistribution}) = (string(item.first), item.second)
 _labelled(d::ContinuousUnivariateDistribution) = (nothing, d)
@@ -149,7 +260,7 @@ _labelled(x) = throw(ArgumentError(
     "expected a distribution or a pair `label => distribution`; got a $(typeof(x))"))
 
 const _PLOT_FUNCTIONS = (plot_densities, plot_densities!, plot_cdfs, plot_cdfs!, plot_synthesis,
-                         plot_scenarios)
+                         plot_scenarios, plot_contours, plot_contours!)
 
 # Without a Makie backend the functions above have no methods: say why.
 function __init__()

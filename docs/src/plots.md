@@ -59,6 +59,27 @@ plot_cdfs("Reference" => reference, "Baseline" => baseline, "Credit crunch" => c
 Without `limits` the range runs from the 1st to the 99th percentile of the distributions, the
 widest over all of them.
 
+## Two variables
+
+For joint distributions of two variables, [`plot_contours`](@ref) draws the outlines of the
+regions of highest density: the smallest region that holds half of the probability, and the
+smallest that holds nine tenths of it.
+
+```@example plots
+growth = SkewT(2.4, 1.29, 0.0, 50.0)
+inflation = SkewT(2.0, 0.76, 0.0, 50.0)
+joint = GaussianCopulaDistribution([growth, inflation], 0.3)
+recession = location_shift(joint, [-0.7, 1.9])
+plot_contours("Baseline" => joint, "Recession" => recession; probs = (0.5, 0.9),
+              axis = (; xlabel = "GDP growth", ylabel = "Core inflation"))
+```
+
+[`plot_synthesis`](@ref) and [`plot_scenarios`](@ref) take the result of a synthesis of two
+variables as they take one of a single variable, and draw these regions; `limits` is then a
+range for each variable, `((low, high), (low, high))`. Examples are on the page of
+[the second paper](risks_and_uncertainty.md). [`plot_contours!`](@ref) draws into an axis of
+one's own.
+
 ## Figures of one's own
 
 [`plot_densities!`](@ref) and [`plot_cdfs!`](@ref) draw into an existing axis, and pass their

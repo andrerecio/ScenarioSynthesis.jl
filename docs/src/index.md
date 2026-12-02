@@ -11,6 +11,10 @@ the package finds the weights on the baseline and the scenarios that make their 
 as possible to the reference, and measures how much of the risk in the reference no scenario
 covers.
 
+It also implements the authors' second paper on the method, *Risks and Uncertainty in Monetary
+Policy* (2026, [arXiv:2606.16708](https://arxiv.org/abs/2606.16708)): scenarios as the baseline
+moved to a point forecast, and the joint analysis of growth and inflation.
+
 ## Installation
 
 The package is not registered. From the Julia package prompt:
@@ -90,17 +94,25 @@ over-dispersed **backstop** scenario is added to detect *scenario-set incomplete
 reference supports but no scenario covers — and the effective sample size of the synthesis
 measures how incomplete the set is.
 
+The second paper builds the scenario densities differently — each is the baseline **moved** to
+the scenario's forecast, with its width and tails unchanged — and takes ``y`` to be a pair,
+growth and inflation, with joint densities made of a density for each variable and a Gaussian
+copula. Mixture, criterion and weights are the same.
+
 ## Where to go next
 
 - [The case study of the paper](case_study.md): the analysis of the paper step by step, with its tables
   and figures.
 - [A new forecast round: November 2019](tealbook_2019.md): the method on a Tealbook the paper does
   not cover, from the inputs to a scenario of one's own.
+- [The second paper: location shifts and two variables](risks_and_uncertainty.md): the analysis
+  of *Risks and Uncertainty in Monetary Policy*, with its tables — December 2007 against two
+  references of the time, December 2018 for growth and inflation jointly.
 - [Building blocks](guide.md): scenarios, tilting, the skew-``t`` distribution, concordance and
   weights, each on its own.
 - [Plots](plots.md): the plotting functions.
 - [Method](methodology.md): the formulas, the inputs and the published
-  tables, with what differs between the paper and its replication files.
+  tables of both papers, with what differs between each paper and its replication files.
 - [Reference](api.md): every exported name.
 
 ## Citation
@@ -109,6 +121,10 @@ Adrian, T., Giannone, D., Luciani, M. and West, M. (2025). *Scenario Synthesis a
 Risk.* [arXiv:2505.05193](https://arxiv.org/abs/2505.05193). Also Finance and Economics
 Discussion Series 2025-036, Board of Governors of the Federal Reserve System,
 <https://doi.org/10.17016/FEDS.2025.036>.
+
+Adrian, T., Giannone, D., Luciani, M. and West, M. (2026). *Risks and Uncertainty in Monetary
+Policy.* [arXiv:2606.16708](https://arxiv.org/abs/2606.16708). Also Finance and Economics
+Discussion Series 2026-061, Board of Governors of the Federal Reserve System.
 
 This package is an independent implementation and is not affiliated with the authors or their
 institutions.

@@ -36,8 +36,14 @@ Scenario("Model B", Normal(1.2, 1.5))                             # a full predi
 Scenario("Deep recession"; score = y -> y < 0, target = 0.8)      # an expected value: here a probability
 ```
 
+```@example guide
+Scenario("Credit crunch"; median = -0.35, method = :shift)        # the baseline moved to the forecast, not tilted
+```
+
 A scenario that is not a density becomes one only when the baseline is known, with
-[`scenario_density`](@ref); [`synthesize`](@ref) does it for you.
+[`scenario_density`](@ref); [`synthesize`](@ref) does it for you. Moving the baseline is the
+construction of the authors' second paper: see
+[The second paper: location shifts and two variables](risks_and_uncertainty.md).
 
 ## Entropic tilting
 

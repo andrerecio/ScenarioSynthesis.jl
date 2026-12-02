@@ -62,6 +62,57 @@
     @test_throws ArgumentError _labelled(1.0)
 end
 
+@testitem "Plots: regions of highest density" tags = [:plots, :copula] begin
+    using Distributions
+    using ScenarioSynthesis: _contour_data, _density_grid, _joint_limits, _labelled_joint,
+                             _region_levels, _variable_label
+
+    # Two independent standard normal variables: the region of highest density that holds the
+    # probability p is a disc, on whose edge the density is (1 − p) / 2π.
+    normal = GaussianCopulaDistribution([Normal(), Normal()], 0.0)
+    xs, ys, density, levels = _contour_data(normal, ((-6.0, 6.0), (-6.0, 6.0)), (0.5, 0.9), 400)
+    @test size(density) == (400, 400) && xs == ys
+    @test levels ≈ [0.1, 0.5] ./ (2π) rtol = 0.01                       # lowest first
+    @test issorted(levels)
+    # The same from the density of any joint distribution, node by node.
+    mvn = MvNormal(zeros(2), [1.0 0.0; 0.0 1.0])
+    @test _density_grid(mvn, xs[1:40:end], ys[1:40:end]) ≈ density[1:40:end, 1:40:end] rtol = 1e-10
+    correlated = GaussianCopulaDistribution([Normal(0, 1), Normal(0, 2)], 0.5)
+    @test _density_grid(correlated, [0.3, -1.0], [0.5]) ≈
+          [pdf(MvNormal(zeros(2), [1.0 1.0; 1.0 4.0]), [x, 0.5]) for x in [0.3, -1.0], _ in 1:1] rtol = 1e-10
+
+    # Levels from a table of densities: the cells are taken from the highest down.
+    table = [4.0 1.0; 3.0 2.0]
+    @test _region_levels(table, 0.1, (0.4, 0.7, 0.95)) == [4.0, 3.0, 1.0]
+    @test _region_levels([4.0 NaN; 3.0 Inf], 0.1, (0.4,)) == [4.0]
+    @test_throws ArgumentError _region_levels(table, 0.05, (0.9,))        # the table holds half
+    @test_throws ArgumentError _region_levels(table, 0.1, (1.0,))
+    # A range too narrow for the region asked for says so.
+    err = try _contour_data(normal, ((-1.0, 1.0), (-1.0, 1.0)), (0.9,), 100) catch e; e end
+    @test err isa ArgumentError && occursin("widen `limits`", err.msg)
+    @test_throws ArgumentError _contour_data(normal, ((-6.0, 6.0), (-6.0, 6.0)), (0.5,), 5)
+
+    # Ranges: given, or from the marginals.
+    wide = GaussianCopulaDistribution([Normal(0, 1), Normal(10, 2)], 0.3)
+    span = _joint_limits([normal, wide], nothing)
+    @test span[1] == (quantile(Normal(), 0.01), quantile(Normal(), 0.99))
+    @test span[2] == (quantile(Normal(), 0.01), quantile(Normal(10, 2), 0.99))
+    @test _joint_limits([normal], ((-1, 2), (0, 3))) === ((-1.0, 2.0), (0.0, 3.0))
+    @test _joint_limits([mvn], nothing)[1] == span[1]                    # a normal has marginals too
+    @test_throws ArgumentError _joint_limits([normal], (-1, 2))
+    @test_throws ArgumentError _joint_limits([normal], ((2, -1), (0, 3)))
+    @test_throws ArgumentError _joint_limits([Normal()], nothing)
+    @test_throws ArgumentError _joint_limits([MvTDist(4.0, zeros(2), [1.0 0.0; 0.0 1.0])], nothing)
+    three = GaussianCopulaDistribution([Normal(), Normal(), Normal()], [1.0 0 0; 0 1 0; 0 0 1])
+    @test_throws ArgumentError _joint_limits([three], nothing)
+
+    @test _labelled_joint("Baseline" => normal) == ("Baseline", normal)
+    @test _labelled_joint(normal) == (nothing, normal)
+    @test_throws ArgumentError _labelled_joint(Normal())
+    @test _variable_label("2") == "Variable 2"
+    @test _variable_label("GDP growth") == "GDP growth"
+end
+
 @testitem "Plots: the Makie extension" tags = [:plots] begin
     # Before a backend is loaded the functions have no methods, and the error says what to do.
     if Base.get_extension(ScenarioSynthesis, :ScenarioSynthesisMakieExt) === nothing
@@ -144,6 +195,94 @@ end
     @test_throws ArgumentError plot_scenarios(result; ncols = 0)
 end
 
+@testitem "Plots: two variables" tags = [:plots, :copula, :joint] begin
+    using CairoMakie
+    using Distributions
+
+    axes_of(fig) = filter(x -> x isa Axis, fig.content)
+    count_of(T, ax) = count(p -> p isa T, ax.scene.plots)
+    legends(fig) = count(x -> x isa Legend, fig.content)
+    function renders(fig)
+        file = joinpath(mktempdir(), "figure.png")
+        save(file, fig)
+        return read(file)[1:4] == UInt8[0x89, 0x50, 0x4e, 0x47]
+    end
+
+    reference = GaussianCopulaDistribution([SkewT(1.8, 1.4, -0.6, 6.0), Normal(2.1, 0.9)], 0.3)
+    baseline = GaussianCopulaDistribution([Normal(2.0, 1.0), Normal(2.0, 0.7)], 0.3)
+    scenarios = [Scenario("Recession"; median = [-0.5, 1.6], method = :shift),
+                 Scenario("Boom"; median = [3.2, 2.4], method = :shift),
+                 Scenario("Stagflation"; median = [1.0, 3.0], method = :shift)]
+
+    # Outlines of the regions of highest density: one contour plot for each distribution.
+    fig = plot_contours("Reference" => reference, "Baseline" => baseline, location_shift(baseline, [3.2, 2.4]))
+    ax = only(axes_of(fig))
+    @test count_of(Contour, ax) == 3
+    @test legends(fig) == 1                                              # the two that are named
+    @test renders(fig)
+    @test legends(plot_contours(reference)) == 0
+    fig = plot_contours("Baseline" => baseline; limits = ((-2, 6), (0, 4)), probs = (0.5,),
+                        axis = (; xlabel = "Growth"), linestyle = :dash)
+    ax = only(axes_of(fig))
+    @test ax.xlabel[] == "Growth"
+    @test (ax.limits[][1]...,) == (-2.0, 6.0) && (ax.limits[][2]...,) == (0.0, 4.0)
+    @test renders(fig)
+    # Any joint distribution with a density, given the range.
+    @test renders(plot_contours(MvTDist(4.0, zeros(2), [1.0 0.3; 0.3 1.0]); limits = ((-4, 4), (-4, 4))))
+    # Into an axis of one's own.
+    fig = Figure()
+    ax = Axis(fig[1, 1])
+    drawn = plot_contours!(ax, reference, baseline; limits = ((-3, 7), (0, 4)))
+    @test length(drawn) == 2 && all(p -> p isa Contour, drawn)
+    @test_throws ArgumentError plot_contours()
+    @test_throws ArgumentError plot_contours(Normal())
+    @test_throws ArgumentError plot_contours!(ax)
+
+    # A synthesis of two variables: the joint densities, and the densities of each variable.
+    result = synthesize(reference, baseline, scenarios; backstop = false, variables = ["Growth", "Inflation"])
+    fig = plot_synthesis(result)
+    panels = axes_of(fig)
+    @test length(panels) == 3
+    @test [ax.title[] for ax in panels] == ["Growth", "Inflation", "Joint density"]
+    @test count_of(Lines, panels[1]) == 4 && count_of(Lines, panels[2]) == 4
+    @test count_of(Contour, panels[3]) == 3
+    @test panels[3].xlabel[] == "Growth" && panels[3].ylabel[] == "Inflation"
+    @test legends(fig) == 1
+    @test renders(fig)
+    @test renders(plot_synthesis(result; limits = ((-4, 7), (0, 4.5)), probs = (0.25, 0.5, 0.8)))
+    # A range that does not hold the regions asked for is refused, not drawn wrong.
+    @test_throws ArgumentError plot_synthesis(result; limits = ((1, 3), (1.5, 2.5)))
+    @test_throws ArgumentError plot_synthesis(result; limits = (-4, 7, 1))
+
+    # The scenarios over the baseline, each headed by its weight.
+    fig = plot_scenarios(result; ncols = 3)
+    panels = axes_of(fig)
+    @test [ax.title[] for ax in panels] == ["Recession", "Boom", "Stagflation"]
+    @test all(ax -> count_of(Contour, ax) == 2, panels)
+    @test startswith(panels[1].subtitle[], "weight ")
+    @test panels[1].ylabel[] == "Inflation" && panels[2].xlabel[] == "Growth"
+    @test renders(fig)
+    fig = plot_scenarios(baseline, scenarios[1:2])
+    @test [ax.title[] for ax in axes_of(fig)] == ["Recession", "Boom"]
+    @test axes_of(fig)[1].ylabel[] == "Variable 2"
+    @test renders(fig)
+    @test_throws ArgumentError plot_scenarios(baseline, Scenario[])
+
+    # Three variables: the densities of each, and no joint panel.
+    R = [1.0 0.3 -0.2; 0.3 1.0 0.4; -0.2 0.4 1.0]
+    three = GaussianCopulaDistribution([Normal(), Normal(), Normal()], R)
+    using StableRNGs
+    wide = synthesize(GaussianCopulaDistribution([Normal(0.2, 1.3), Normal(), Normal(0, 1.2)], R), three,
+                      [Scenario("Up"; median = [1.0, 0.5, 0.0], method = :shift)]; backstop = false,
+                      method = MonteCarlo(5000; rng = StableRNG(1)))
+    fig = plot_synthesis(wide)
+    panels = axes_of(fig)
+    @test length(panels) == 3 && all(ax -> count_of(Lines, ax) == 4, panels)
+    @test [ax.title[] for ax in panels] == ["Variable 1", "Variable 2", "Variable 3"]
+    @test renders(fig)
+    @test_throws ArgumentError plot_scenarios(wide)
+end
+
 @testitem "Plots: the figures of the paper" tags = [:plots, :replication] begin
     # scripts/paper_figures.jl is not part of the package. It is loaded into a module of its own
     # and run: every figure must be built and written.
@@ -157,6 +296,24 @@ end
     output = IOBuffer()
     Core.eval(paper, :(main([$directory]; io = $output)))
     names = ["figure1", "figure2", "figure3_dec2007", "figure3_dec2018", "figure4", "figure5"]
+    @test readdir(directory) == names .* ".png"
+    @test all(name -> filesize(joinpath(directory, name * ".png")) > 10_000, names)
+    @test split(String(take!(output)), '\n'; keepempty = false) == joinpath.(directory, names .* ".png")
+end
+
+@testitem "Plots: the figures of the second paper" tags = [:plots, :replication, :risks] begin
+    # scripts/risks_figures.jl redraws the figures of the case study of the second paper. Like
+    # the script for the first, it is loaded into a module of its own and run.
+    using CairoMakie
+    script = joinpath(pkgdir(ScenarioSynthesis), "scripts", "risks_figures.jl")
+    @test isfile(script)
+    paper = Module(:RisksFigures)
+    Base.include(paper, script)
+
+    directory = mktempdir()
+    output = IOBuffer()
+    Core.eval(paper, :(main([$directory]; io = $output)))
+    names = "risks_figure" .* string.(3:9)
     @test readdir(directory) == names .* ".png"
     @test all(name -> filesize(joinpath(directory, name * ".png")) > 10_000, names)
     @test split(String(take!(output)), '\n'; keepempty = false) == joinpath.(directory, names .* ".png")

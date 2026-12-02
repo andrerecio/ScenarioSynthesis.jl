@@ -61,14 +61,15 @@ function redundant(design::EvaluationDesign; atol::Real = 1.0e-6)
     return _redundant(design, collect(1:_ncomponents(design)), atol)
 end
 
-function redundant(baseline::ContinuousUnivariateDistribution, scenarios; atol::Real = 1.0e-6,
+function redundant(baseline::_Density, scenarios; atol::Real = 1.0e-6,
                    baseline_name::AbstractString = "Baseline")
     names = String[baseline_name]
-    densities = ContinuousUnivariateDistribution[baseline]
+    densities = _Density[baseline]
     for (j, s) in enumerate(scenarios)
         push!(names, s isa Scenario ? s.name : "Scenario $j")
         push!(densities, _as_density(baseline, s))
     end
+    densities = [d for d in densities]                 # narrowed to the type they share
     # Against their equal-weight mixture, which covers every one of them.
     design = discretize(MixtureModel(densities), densities, Quadrature())
     return _redundant(design, names, atol)

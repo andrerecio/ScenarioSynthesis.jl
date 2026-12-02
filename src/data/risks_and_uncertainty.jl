@@ -1,0 +1,160 @@
+# Inputs of the case study of the second paper: docs/method/methodology.md §13.1–13.3.
+
+"""
+    ScenarioSynthesis.RisksAndUncertainty
+
+Inputs of the case study of Adrian, Giannone, Luciani and West (2026), *Risks and Uncertainty in
+Monetary Policy*: the December 2007 Greenbook against two references of the time, the New York
+Fed's Blackbook and the Survey of Professional Forecasters, and the December 2018 Tealbook
+against the Outlook-at-Risk and the Tealbook's own assessment, for growth alone and for growth
+and core inflation jointly.
+
+In that paper a scenario is the baseline moved to its point forecast, the baseline is symmetric
+around the staff forecast, and there is no backstop. The scenarios here are therefore defined
+with `method = :shift`, and the baselines are fitted with location, shape and degrees of freedom
+fixed (see the examples).
+
+Two datasets, each a `NamedTuple`.
+
+`RisksAndUncertainty.dec2007`, growth in 2008:
+
+- `description`.
+- `baseline`: `probs => values`, the staff forecast and the bounds of its 70 percent interval.
+- `scenarios`: the six scenarios of the paper, as [`Scenario`](@ref)s moved to their forecasts.
+- `excluded`: the scenario left out, as `name => forecast`.
+- `blackbook`, `spf`: the two reference distributions, skew-t distributions with the parameters
+  in the authors' replication files. They cannot be rebuilt from public numbers: the authors read
+  the Blackbook histogram off a chart and converted both references from annual averages to
+  growth over the four quarters with a large Bayesian vector autoregression.
+- `published`: the skew-t parameters as printed in the paper, to one decimal.
+
+`RisksAndUncertainty.dec2018`, growth and core PCE inflation in 2019:
+
+- `description`, `variables`.
+- `baseline`, `baseline_inflation`: `probs => values` for growth and for core PCE inflation.
+- `scenarios`, `excluded`: the four scenarios of the analysis of growth alone, and the two left
+  out of it.
+- `joint_scenarios`, `joint_excluded`: the five scenarios of the joint analysis, with a forecast
+  for each variable, and the one left out.
+- `outlook_at_risk`, `tealbook_risk`: `probs => values`, percentiles of the two references for
+  growth.
+- `outlook_at_risk_cpi`: percentiles of the Outlook-at-Risk for CPI inflation, which the paper
+  converts into percentiles for core PCE inflation: see [`core_pce_percentiles`](@ref).
+- `var_quantiles`: what the conversion needs, quantiles of CPI and of core PCE inflation in the
+  forecasts of the authors' vector autoregression, at the probabilities of the Outlook-at-Risk.
+- `cpi_projection`: the Tealbook's projection of CPI inflation, which centres the conversion.
+- `correlation`: the correlation of the Gaussian copula between growth and core inflation, from
+  the same vector autoregression.
+- `tealbook_risk_dof`, `inflation_dof`: degrees of freedom at which the authors' fits of two of
+  the references stopped. They are weakly identified and are needed to reproduce the tables.
+- `published`: the skew-t parameters as printed in the paper.
+
+# Examples
+
+```julia
+ru = ScenarioSynthesis.RisksAndUncertainty.dec2007
+symmetric(target) = fit_skewt(target; fixed = (location = last(target)[2], shape = 0, dof = 50)).distribution
+baseline = symmetric(ru.baseline)
+synthesize(ru.blackbook, baseline, ru.scenarios; backstop = false)     # the paper's first table
+```
+"""
+module RisksAndUncertainty
+
+using ..ScenarioSynthesis: Scenario, SkewT
+
+const _BASELINE_PROBS = [0.15, 0.50, 0.85]
+const _OAR_PROBS = [0.10, 0.25, 0.50, 0.75, 0.90]
+const _TVMR_PROBS = [0.05, 0.15, 0.50, 0.85, 0.95]
+
+_moved(pairs) = [Scenario(name; median = forecast, method = :shift) for (name, forecast) in pairs]
+
+"""
+    ScenarioSynthesis.RisksAndUncertainty.core_pce_percentiles(cpi, var_cpi, var_core; shift = 0)
+
+Percentiles of a predictive distribution of core PCE inflation derived from those of CPI
+inflation, as in Adrian, Giannone, Luciani and West (2026): `cpi` holds an odd number of
+percentiles at probabilities symmetric around one half, the median in the middle. `var_cpi` and
+`var_core` are the quantiles of the two inflation rates at the same probabilities in the
+forecasts of a model that has both.
+
+For each pair of probabilities `(τ, 1 - τ)` the distance between the two percentiles is scaled by
+the ratio of the corresponding distances in the model, core over CPI, and the pair is placed
+around the median so as to keep the asymmetry of the CPI distribution. `shift` is then added to
+every percentile: the difference between the projections of the two inflation rates.
+
+# Examples
+
+```julia
+ru = ScenarioSynthesis.RisksAndUncertainty.dec2018
+probs, cpi = ru.outlook_at_risk_cpi
+core = ScenarioSynthesis.RisksAndUncertainty.core_pce_percentiles(
+    cpi, ru.var_quantiles.cpi, ru.var_quantiles.core_pce;
+    shift = last(ru.baseline_inflation)[2] - ru.cpi_projection)
+reference = fit_skewt(probs => core; fixed = (dof = ru.inflation_dof,)).distribution
+```
+"""
+function core_pce_percentiles(cpi::AbstractVector{<:Real}, var_cpi::AbstractVector{<:Real},
+                              var_core::AbstractVector{<:Real}; shift::Real = 0.0)
+    n = length(cpi)
+    isodd(n) || throw(ArgumentError("an odd number of percentiles is needed, the median in the middle; got $n"))
+    length(var_cpi) == n && length(var_core) == n ||
+        throw(DimensionMismatch("the model quantiles must match the $n percentiles"))
+    q = collect(Float64, cpi)
+    mid = (n + 1) ÷ 2
+    for lower in 1:(mid - 1)
+        upper = n + 1 - lower
+        ratio = (var_core[upper] - var_core[lower]) / (var_cpi[upper] - var_cpi[lower])
+        range = (cpi[upper] - cpi[lower]) * ratio
+        asymmetry = (cpi[upper] + cpi[lower] - 2 * cpi[mid]) / (cpi[upper] - cpi[lower])
+        q[lower] = cpi[mid] + range * (asymmetry - 1) / 2
+        q[upper] = q[lower] + range
+    end
+    return q .+ shift
+end
+
+const dec2007 = (
+    description = "December 2007 Greenbook: real GDP growth in 2008, Q4 over Q4, percent",
+    baseline = _BASELINE_PROBS => [0.10, 1.30, 2.50],
+    scenarios = _moved(["Greater housing correction" => 0.95,
+                        "Credit crunch" => -0.35,
+                        "Stronger domestic demand" => 1.70,
+                        "More room to grow" => 1.90,
+                        "Greater cost pressure" => 1.20,
+                        "Market-based federal funds rate" => 1.55]),
+    excluded = ["With better export performance" => 1.90],
+    blackbook = SkewT(4.214887661, 3.591812139, -2.311981546, 14.43207879),
+    spf = SkewT(3.010497361, 1.525678754, -0.5742662034, 8.803071906),
+    published = (blackbook = SkewT(4.2, 3.6, -2.3, 14.3), spf = SkewT(3.0, 1.5, -0.6, 8.8),
+                 baseline = SkewT(1.3, 1.1, 0.0, 50.0)),
+)
+
+const dec2018 = (
+    description = "December 2018 Tealbook: real GDP growth and core PCE inflation in 2019, Q4 over Q4, percent",
+    variables = ["GDP growth", "Core PCE inflation"],
+    baseline = _BASELINE_PROBS => [1.20, 2.40, 3.90],
+    baseline_inflation = _BASELINE_PROBS => [1.20, 2.00, 2.80],
+    scenarios = _moved(["Financial-based recession" => -0.7,
+                        "Stronger supply side" => 3.1,
+                        "Greater interest rate sensitivity" => 1.5,
+                        "Foreign slowdown" => 1.6]),
+    excluded = ["Supply constraints" => 2.4, "Lower oil prices" => 2.4],
+    joint_scenarios = _moved(["Financial-based recession" => [-0.7, 1.9],
+                              "Stronger supply side" => [3.1, 2.0],
+                              "Supply constraints" => [2.4, 2.6],
+                              "Greater interest rate sensitivity" => [1.5, 2.0],
+                              "Foreign slowdown" => [1.6, 1.7]]),
+    joint_excluded = ["Lower oil prices" => [2.4, 1.9]],
+    outlook_at_risk = _OAR_PROBS => [-0.03, 1.14, 2.12, 3.03, 4.01],
+    tealbook_risk = _TVMR_PROBS => [0.7, 1.3, 2.5, 3.6, 4.3],
+    outlook_at_risk_cpi = _OAR_PROBS => [0.24, 0.93, 1.72, 2.55, 3.34],
+    var_quantiles = (cpi = [0.5501810196, 1.363340932, 2.237971364, 3.121887842, 3.892910119],
+                     core_pce = [0.9657423946, 1.385997843, 1.844499774, 2.299413302, 2.708349422]),
+    cpi_projection = 2.0,
+    correlation = 0.004986686402,
+    tealbook_risk_dof = 30.8,
+    inflation_dof = 30.0,
+    published = (outlook_at_risk = SkewT(2.5, 1.3, -0.3, 3.0), tealbook_risk = SkewT(2.2, 1.1, 0.4, 30.8),
+                 baseline = SkewT(2.4, 1.3, 0.0, 50.0), baseline_inflation = SkewT(2.0, 0.8, 0.0, 50.0)),
+)
+
+end # module RisksAndUncertainty

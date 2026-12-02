@@ -22,7 +22,8 @@ on such a design are the sample estimators of the paper, with sampling error of 
   where the reference has none; [`captured_mass`](@ref) reports it. `false` keeps the weights
   `p_j(y) / (n p(y))` as they are, for properly normalised densities.
 
-The reference needs `rand` and `logpdf`, the components `logpdf`.
+The reference needs `rand` and `logpdf`, the components `logpdf`. Distributions of several
+variables are evaluated in the same way: this is the method that works in any dimension.
 
 Two limits of the sample estimators, neither of which shows in the numbers themselves: the
 effective sample size of a component with heavier tails than the reference is overstated,
@@ -87,13 +88,20 @@ function discretize(reference::ContinuousUnivariateDistribution,
     y = convert(Vector{Float64}, rand(method.rng, reference, n))
     cache = IdDict{Any,Vector{Float64}}()
     logp = _log_density!(cache, reference, y)
+    return _importance_design(y, logp, [_log_density!(cache, d, y) for d in components], method)
+end
+
+# The design of a sample: `nodes` drawn from the reference, with its log density `logp` and the
+# log density `logds[j]` of each component at them.
+function _importance_design(nodes::AbstractVector, logp::Vector{Float64},
+                            logds::Vector{Vector{Float64}}, method::MonteCarlo)
+    n, K = length(nodes), length(logds)
     all(isfinite, logp) ||
         throw(ArgumentError("the log density of the reference is not finite at one of its own draws"))
 
     M = Matrix{Float64}(undef, n, K)
     captured = Vector{Float64}(undef, K)
-    for (j, d) in enumerate(components)
-        logd = _log_density!(cache, d, y)
+    for (j, logd) in enumerate(logds)
         # Ratios relative to the largest one, so that nothing overflows before the normalisation.
         top = -Inf
         @inbounds for i in 1:n
@@ -127,5 +135,20 @@ function discretize(reference::ContinuousUnivariateDistribution,
 
     β = fill(1 / n, n)
     mass = vec(sum(M; dims = 1))
-    return EvaluationDesign(y, β, M, mass, captured, 1.0, _cross_moments(β, M), true)
+    return EvaluationDesign(nodes, β, M, mass, captured, 1.0, _cross_moments(β, M), true)
+end
+
+# Several variables: the draws are the columns of a matrix, and each is a node.
+function discretize(reference::ContinuousMultivariateDistribution,
+                    components::Union{AbstractVector,Tuple}, method::MonteCarlo)
+    K = length(components)
+    K >= 1 || throw(ArgumentError("at least one component is needed"))
+    d = length(reference)
+    all(c -> c isa ContinuousMultivariateDistribution && length(c) == d, components) ||
+        throw(ArgumentError("the components must be continuous distributions of the same $d variables as the reference"))
+    Y = convert(Matrix{Float64}, rand(method.rng, reference, method.n))
+    cache = IdDict{Any,Vector{Float64}}()
+    density(c) = get!(() -> convert(Vector{Float64}, logpdf(c, Y)), cache, c)
+    logp = density(reference)
+    return _importance_design(collect(eachcol(Y)), logp, [density(c) for c in components], method)
 end
