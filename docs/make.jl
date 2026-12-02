@@ -52,6 +52,7 @@ makedocs(;
                              size_threshold_ignore = ["methodology.md"]),
     pages = ["Home" => "index.md",
              "The case study of the paper" => "case_study.md",
+             "A new forecast round: November 2019" => "tealbook_2019.md",
              "Building blocks" => "guide.md",
              "Plots" => "plots.md",
              "Method" => "methodology.md",

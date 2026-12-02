@@ -94,6 +94,8 @@ measures how incomplete the set is.
 
 - [The case study of the paper](case_study.md): the analysis of the paper step by step, with its tables
   and figures.
+- [A new forecast round: November 2019](tealbook_2019.md): the method on a Tealbook the paper does
+  not cover, from the inputs to a scenario of one's own.
 - [Building blocks](guide.md): scenarios, tilting, the skew-``t`` distribution, concordance and
   weights, each on its own.
 - [Plots](plots.md): the plotting functions.

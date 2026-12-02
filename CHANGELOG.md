@@ -4,6 +4,13 @@ Changes that matter to someone using the package. Versions follow
 [semantic versioning](https://semver.org); before 1.0 a change of the second number may break
 code written for the one before.
 
+## Unreleased
+
+- Documentation: a page that applies the method to the November 2019 Tealbook, which the paper
+  does not cover, from the inputs to a scenario of one's own.
+- The Outlook-at-Risk percentiles shipped in `ScenarioSynthesis.Tealbook` have been checked
+  against the series the New York Fed publishes. No number changed.
+
 ## 0.1.0 — 2026-12-02
 
 First release. The method of Adrian, Giannone, Luciani and West (2025), *Scenario Synthesis and
