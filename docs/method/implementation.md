@@ -20,7 +20,8 @@ draws. M10 (scenarios as the baseline moved to a point forecast, the residual di
 inputs of [P2] and its two result tables for one variable), M11 (joint distributions from marginals
 and a Gaussian copula, the Monte Carlo evaluator in any number of variables, the synthesis of
 several variables), M12 (a deterministic evaluator for two variables; the bivariate table of
-[P2]) and M13 (contour plots and the two-variable forms of the figures) are implemented and
+[P2]), M13 (contour plots and the two-variable forms of the figures) and M14 (replication
+scripts for the tables and the figures of [P2]) are implemented and
 tested: the method of [P2] runs end to end and reproduces its three result tables. M9 is not
 started.** API names for the remaining milestone are *planned* and may change.
 
@@ -673,8 +674,19 @@ joint distributions in `montecarlo.jl`, `scenario.jl`, `synthesis.jl`, `plots.jl
   of highest density. A range that does not hold the probability asked for is an error, not a
   wrong contour. Tested without Makie against the disc of a bivariate normal.
 - Not done: tilting a joint density (C12); the t copula that [M2] has as an unused option; the
-  exponents $\gamma_k$ of the "ignoring dependence" variant, which are not density ratios; a
-  script that redraws the figures of [P2]; Monte Carlo standard errors.
+  exponents $\gamma_k$ of the "ignoring dependence" variant, which are not density ratios;
+  Monte Carlo standard errors.
+- **Replication scripts for [P2]** (M14). `scripts/replicate_risks.jl` prints the tables of
+  skew-$t$ parameters and each of the five panels three ways — published, exact, and on draws
+  from the reference repeated with different seeds — with the largest differences by column,
+  the effective sample sizes in detail, the count of published numbers reproduced, and the
+  published entries that the spread of the runs does not account for. There is no "authors'
+  procedure" to imitate here as there is for [P]: the densities are in closed form, so the
+  paper's computation *is* the Monte Carlo evaluator. What remains different is the optimiser:
+  the script takes the exact optimum on each sample. `scripts/risks_figures.jl` redraws Figures
+  3 to 9 (Figures 1 and 2 are reproductions of Federal Reserve exhibits); the regions of the
+  joint densities are those of the paper, 5 to 95 percent, outlined and not shaded. A test
+  loads each script into a module and runs it, the first on few draws.
 
 ## 5. Dependencies
 
@@ -724,7 +736,7 @@ src/plots.jl         (the plot functions, declared and documented; where a curve
 src/data/            tealbook.jl  risks_and_uncertainty.jl
 ext/ScenarioSynthesisMakieExt.jl
 test/                test_*.jl (TestItems, tagged)   fixtures/published_tables.toml
-scripts/             replicate_paper.jl  paper_figures.jl
+scripts/             replicate_paper.jl  paper_figures.jl  replicate_risks.jl  risks_figures.jl
 docs/method/         methodology.md  implementation.md
 docs/                Project.toml  make.jl  src/*.md      (the documentation site)
 .github/workflows/   CI.yml
@@ -862,6 +874,7 @@ Each is independently testable. Risk: L / M / H.
 | M11 | [P2]: Gaussian-copula joint distributions, Monte Carlo evaluator and synthesis in any number of variables | copula tests pass; the bivariate table to sampling error — **done** | M |
 | M12 | Deterministic evaluator for two variables (not in [P2]) | closed forms to $10^{-8}$; the bivariate table within tolerance without draws — **done** | M (tails of $\int p_j^2/p$) |
 | M13 | Contour plots; `plot_synthesis` and `plot_scenarios` for two variables; documentation page for [P2] | figures render; docs build — **done** | L |
+| M14 | Replication scripts for [P2]: its tables exact and on draws, its Figures 3–9 | the script on $10^6$ draws accounts for the published tables; every figure is written — **done** | L |
 
 ## 11. Open questions
 
@@ -870,8 +883,8 @@ Each is independently testable. Risk: L / M / H.
 2. **Multivariate use**: answered by [P2] for joint densities built from marginals and a copula,
    with scenarios as shifts (M11–M12). What remains of M9 is tilting a *joint* density on
    percentiles of its variables, which neither paper applies. Worth doing?
-4. **A script and figures for [P2]**, as `scripts/replicate_paper.jl` and `paper_figures.jl` are
-   for [P]: the tables are pinned by tests, the figures are not redrawn.
+4. **A script and figures for [P2]**: done (M14), `scripts/replicate_risks.jl` and
+   `scripts/risks_figures.jl`.
 5. **The exponents $\gamma_k$** of [P2, appendix A.2], which weight the variables differently:
    not density ratios, so not a synthesis in the sense of §2. Leave out, or add as a separate
    diagnostic?

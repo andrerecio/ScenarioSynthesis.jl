@@ -28,7 +28,8 @@ Uncertainty in Monetary Policy*, next to that of the first. Nothing computed by 
   with the conversion of CPI into core PCE percentiles, `core_pce_percentiles`. Its tables are
   reproduced: December 2007 against the Blackbook and the Survey of Professional Forecasters,
   December 2018 for growth against two references and for growth and inflation jointly. A page
-  of the documentation goes through them.
+  of the documentation goes through them, and two scripts in `scripts/` compare the published
+  tables with exact and simulated computations and redraw Figures 3 to 9.
 - The distribution function and the quantiles of `SkewT` are several times faster. Results are
   unchanged.
 - `SynthesisResult` has a new field, `variables`, and its `reference` and `densities` can be

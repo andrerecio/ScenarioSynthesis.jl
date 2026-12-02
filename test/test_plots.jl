@@ -300,3 +300,21 @@ end
     @test all(name -> filesize(joinpath(directory, name * ".png")) > 10_000, names)
     @test split(String(take!(output)), '\n'; keepempty = false) == joinpath.(directory, names .* ".png")
 end
+
+@testitem "Plots: the figures of the second paper" tags = [:plots, :replication, :risks] begin
+    # scripts/risks_figures.jl redraws the figures of the case study of the second paper. Like
+    # the script for the first, it is loaded into a module of its own and run.
+    using CairoMakie
+    script = joinpath(pkgdir(ScenarioSynthesis), "scripts", "risks_figures.jl")
+    @test isfile(script)
+    paper = Module(:RisksFigures)
+    Base.include(paper, script)
+
+    directory = mktempdir()
+    output = IOBuffer()
+    Core.eval(paper, :(main([$directory]; io = $output)))
+    names = "risks_figure" .* string.(3:9)
+    @test readdir(directory) == names .* ".png"
+    @test all(name -> filesize(joinpath(directory, name * ".png")) > 10_000, names)
+    @test split(String(take!(output)), '\n'; keepempty = false) == joinpath.(directory, names .* ".png")
+end

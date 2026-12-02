@@ -77,10 +77,13 @@ tables. The part for [P2] is not in a release yet.** Implemented:
   `plot_contours`, `plot_contours!` and the two-variable forms of `plot_synthesis` and
   `plot_scenarios`; the inputs `ScenarioSynthesis.RisksAndUncertainty`
   (`src/data/risks_and_uncertainty.jl`) with `core_pce_percentiles`; the replication of the
-  three result tables of [P2], five panels with one reference each, in `test/test_risks.jl`; the page `docs/src/risks_and_uncertainty.md`.
+  three result tables of [P2], five panels with one reference each, in `test/test_risks.jl`;
+  the page `docs/src/risks_and_uncertainty.md`;
+- `scripts/replicate_risks.jl` prints those tables next to the exact computation and to the
+  paper's own, on draws from the reference, repeated; `scripts/risks_figures.jl` redraws its
+  Figures 3–9. Neither is part of the package; a test loads each and runs it.
 
-Not yet: tilting a joint density on percentiles of its variables (M9); a script and figures for
-[P2] like those in `scripts/` for [P]. The milestone table in `docs/method/implementation.md` is the
+Not yet: tilting a joint density on percentiles of its variables (M9). The milestone table in `docs/method/implementation.md` is the
 source of truth for what is done, and `CHANGELOG.md` for what each release contains.
 
 ## Commands
@@ -90,9 +93,11 @@ julia --project=. -e 'using Pkg; Pkg.test()'                 # whole suite
 TI_TAGS=evaluation julia --project=. -e 'using Pkg; Pkg.test()'   # items with a tag (comma-separated list; tags so far: core, aqua, skewt, fit, tilting, scores, evaluation, montecarlo, weights, synthesis, replication, plots, moments, shift, copula, joint, risks)
 TI_NAME=Aqua julia --project=. -e 'using Pkg; Pkg.test()'    # items whose name contains the text
 julia --project=. scripts/replicate_paper.jl [draws] [runs]  # the paper's tables four ways; 10^6 and 8 by default, about two minutes
+julia --project=. scripts/replicate_risks.jl [draws] [runs]  # the second paper's tables three ways; 10^6 and 4 by default, about ten minutes
 julia --project=docs -e 'using Pkg; Pkg.instantiate()'       # once: the environment with Documenter and CairoMakie
 julia --project=docs docs/make.jl                            # the documentation site into docs/build; runs every example
 julia --project=docs scripts/paper_figures.jl [dir] [format] # the paper's figures; ./figures and png by default
+julia --project=docs scripts/risks_figures.jl [dir] [format] # the second paper's Figures 3–9, as risks_figureN
 julia +1.10 --project=. -e 'using Pkg; Pkg.test()'           # the oldest supported Julia (juliaup channel 1.10); see below
 ```
 
@@ -302,8 +307,10 @@ Facts that are easy to get wrong:
   the authors' procedure — tilts estimated on a baseline sample, percentiles by resampling —
   which exists only in `scripts/replicate_paper.jl`, on purpose: do not move it into
   `synthesize`. With indicator scores its twenty Newton steps equal a closed form, which the
-  script uses.
-- The script needs `Printf` and `Random` in `test/Project.toml` because a test includes it; it
+  script uses. For [P2] there is no such procedure to imitate: its densities are in closed form
+  and its computation is the Monte Carlo evaluator itself, which is what
+  `scripts/replicate_risks.jl` repeats.
+- The scripts need `Printf` and `Random` in `test/Project.toml` because tests include them; they
   must stay loadable into a bare module (no top-level side effects beyond the `main()` guard).
 - Sample estimates of the ESS look fine when they are wrong: a component heavier-tailed than
   the reference, or with mass outside its support, gives a plausible number. The tests in
@@ -337,10 +344,14 @@ And for the second paper:
 - The December 2007 scenario sets differ: [P2] keeps "More room to grow" and drops "With better
   export performance", [P] the reverse (same forecast, 1.9, so the same density). `Tealbook` and
   `RisksAndUncertainty` each follow their paper; do not merge them.
-- How close the replication of [P2] is: of the 100 numbers in the five panels of its three result tables, 80 to the printed
-  digit, 17 within one unit, 3 further away (effective sample sizes against the Tealbook
-  reference of 2018: 33.1/33.3, 39.7/39.9, 88.2/88.6). A change that moves these counts has
-  changed a result.
+- How close the replication of [P2] is: of the 100 numbers in the five panels of its three
+  result tables, 80 to the printed digit, 17 within one unit, 3 further away (effective sample
+  sizes against the Tealbook reference of 2018: 33.1/33.3, 39.7/39.9, 88.2/88.6). A change that
+  moves these counts has changed a result; the test of `scripts/replicate_risks.jl` pins them.
+  On four runs of 10⁶ draws every published number is within three standard deviations of the
+  runs, but those three sit at or just above the highest run: sampling accounts for them only
+  loosely, and the degrees of freedom of that reference (30.8) are the other candidate
+  (methodology §13.5).
 - A shift and a tilt to the same median are different densities: the shift moves every
   percentile, the tilt leaves the tails where the baseline's are (Credit crunch: P85 0.85 against
   1.98; distance from the baseline 16.5% against 28.8%). `tilting_ess` in a result is the

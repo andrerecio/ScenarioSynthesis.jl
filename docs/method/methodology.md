@@ -1663,10 +1663,35 @@ in that table the result also depends on degrees of freedom known to one decimal
 The bivariate table is reproduced by the grid of [§12.6](#126-evaluation-on-a-grid-for-two-variables)
 and, to sampling error, by $2\times10^4$ draws (weights within 0.01).
 
+**On draws, as in the paper** (`scripts/replicate_risks.jl`; four runs of $10^6$ draws from the
+reference with different seeds, the weights optimised exactly on each sample). Every one of the
+100 published numbers is within three standard deviations of the average of the runs, rounding
+allowed for. The spread of the runs is what the exact computation suggests:
+
+| Panel | ESS%, widest range over the runs | EMR | $\alpha^*$ |
+|---|---|---|---|
+| 2007, Blackbook | 0.08 | 0.0003 | 0.0002 |
+| 2007, survey | 0.09 | 0.0005 | 0.0002 |
+| 2018 growth, Outlook-at-Risk | 0.04 | 0.0002 | 0.0012 |
+| 2018 growth, Tealbook | 0.99 | 0.0034 | 0.0015 |
+| 2018 growth and inflation | 1.30 | 0.0003 | 0.0010 |
+
+Against the Blackbook, the survey and the Outlook-at-Risk a million draws fix every number of
+the panel to a tenth of a point. In the joint panel two effective sample sizes are looser
+(Foreign slowdown, 69.4 to 70.7, published 70.1, exact 70.2; the synthesis, 79.8 to 80.2,
+published 79.9, exact 80.0). In the Tealbook panel the effective sample sizes of the two scenarios in its lower tail run
+from 32.3 to 33.3 and from 38.9 to 39.9, and that of the synthesis from 87.8 to 88.3. The three
+published values the exact computation misses (33.3, 39.9, 88.6) are in that panel, each at or
+just above the highest of the four runs. Sampling error therefore accounts for them only
+loosely; the other candidate is the degrees of freedom of that reference, known to one decimal
+and at a point where the authors' search stalled
+([§14](#14-the-second-paper-and-its-code-discrepancies-and-quirks), item 4).
+
 What is needed for this agreement, none of it stated in [P2]: $\epsilon=0.005/K$; the references
 of December 2007 at the precision of [M2], not the printed one decimal (with one decimal the
-effective sample sizes move by more than a point); $\nu=30.8$ for the Tealbook reference; the
-*converted* percentiles for the inflation reference; $\nu=30$ for its fit.
+effective sample sizes move by up to 1.2 points against the survey reference and 0.2 against the
+Blackbook); $\nu=30.8$ for the Tealbook reference; the *converted* percentiles for the inflation
+reference; $\nu=30$ for its fit.
 
 ---
 

@@ -246,6 +246,21 @@ And [`plot_scenarios`](@ref) draws each scenario over the baseline, with its wei
 plot_scenarios(joint; ncols = 3)
 ```
 
+## Replication scripts
+
+Two scripts in the repository reproduce the published material of this paper in full. They are
+not part of the package.
+
+- `scripts/replicate_risks.jl` prints the paper's tables next to two computations of them:
+  exact, and on draws from the reference as in the paper, repeated several times, which shows
+  how much of a published digit is sampling error.
+- `scripts/risks_figures.jl` redraws Figures 3 to 9, those of the case study.
+
+```
+julia --project=. scripts/replicate_risks.jl
+julia --project=docs scripts/risks_figures.jl
+```
+
 ## How close the replication is
 
 The three result tables of the paper have five panels, one for each reference, and print 100

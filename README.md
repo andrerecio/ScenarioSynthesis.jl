@@ -363,7 +363,8 @@ On `main`, for the next version — the method of *Risks and Uncertainty in Mone
 - joint distributions of several variables from a density for each and a Gaussian copula;
 - the synthesis of several variables, on draws in any number of them and exactly for two;
 - contour plots, and the plots of a synthesis for two variables;
-- the inputs of that paper's case study and the replication of its tables.
+- the inputs of that paper's case study, the replication of its tables, and its Figures 3 to 9
+  redrawn.
 
 Still to come:
 
@@ -391,12 +392,22 @@ exact, on draws, and by the authors' own sampling procedure repeated several tim
 julia --project=. scripts/replicate_paper.jl                 # 10^6 draws, 8 runs: about two minutes
 ```
 
-`scripts/paper_figures.jl` redraws the paper's Figures 1 to 5. It and the documentation site use
-the environment in `docs/`, which has the plotting packages.
+`scripts/replicate_risks.jl` does the same for the second paper: its tables next to the exact
+computation and to the paper's own, on draws from the reference, repeated.
+
+```bash
+julia --project=. scripts/replicate_risks.jl                 # 10^6 draws, 4 runs: about ten minutes
+julia --project=. scripts/replicate_risks.jl 100000 3        # draws, runs: under a minute
+```
+
+`scripts/paper_figures.jl` redraws the first paper's Figures 1 to 5 and `scripts/risks_figures.jl`
+the second paper's Figures 3 to 9. They and the documentation site use the environment in
+`docs/`, which has the plotting packages.
 
 ```bash
 julia --project=docs -e 'using Pkg; Pkg.instantiate()'       # once
 julia --project=docs scripts/paper_figures.jl                # PNG files into ./figures
+julia --project=docs scripts/risks_figures.jl                # PNG files into ./figures
 julia --project=docs docs/make.jl                            # the site, into docs/build
 ```
 

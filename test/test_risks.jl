@@ -290,3 +290,46 @@ end
     @test [(p.first, p.second) for p in pairs] == [("Baseline", "Lower oil prices")]
     @test isempty(redundant(baseline, [ru.joint_scenarios; moved(ru.joint_excluded)]; atol = 1e-3))
 end
+
+@testitem "Risks and Uncertainty: the replication script" tags = [:risks, :replication, :montecarlo] begin
+    # scripts/replicate_risks.jl is not part of the package. It is loaded into a module of its own
+    # and run on small samples: the published tables next to the exact ones and to those computed
+    # on draws from the reference, as the paper does.
+    script = joinpath(pkgdir(ScenarioSynthesis), "scripts", "replicate_risks.jl")
+    @test isfile(script)
+    replication = Module(:RisksReplication)
+    Base.include(replication, script)
+
+    n, runs = 20_000, 2
+    result = Core.eval(replication, :(replicate(cases()[1]; n = $n, runs = $runs)))
+    rows = 8                                                           # seven components, the synthesis
+    @test size(result.published) == size(result.exact) == (rows, 3)
+    @test size(result.sampled) == (rows, 3, runs)
+    @test result.names[[1, 3, rows]] == ["Baseline", "Credit crunch", "Synthesis"]
+    @test result.sampled[:, :, 1] != result.sampled[:, :, 2]            # two different samples
+    @test result.residual ≈ 0.5 - result.exact[rows, 2]
+    @test sum(result.mle) ≈ 1
+
+    # Effective sample size in percent, misclassification rate, weight.
+    distance(a, b) = [maximum(x -> isnan(x) ? 0.0 : abs(x), a[:, c] .- b[:, c]) for c in 1:3]
+    @test all(distance(result.exact, result.published) .< [0.11, 0.001, 0.001])
+    for r in 1:runs
+        @test all(distance(result.sampled[:, :, r], result.exact) .< [2.0, 0.01, 0.03])
+        @test isnan(result.sampled[rows, 3, r])                         # the synthesis has no weight
+        @test sum(result.sampled[1:(rows - 1), 3, r]) ≈ 1
+    end
+    @test Core.eval(replication, :(agreement($(result.published), $(result.published)))) == [23, 0, 0]
+    @test Core.eval(replication, :(agreement($(result.published), $(result.exact)))) == [22, 1, 0]
+
+    # The whole report, on very few draws: the five panels, and how close the exact computation
+    # is to the hundred numbers the paper prints. The counts are those the documentation states.
+    output = IOBuffer()
+    Core.eval(replication, :(main(["2000", "2"]; io = $output)))
+    report = String(take!(output))
+    titles = Core.eval(replication, :([case.title for case in cases()]))
+    @test length(titles) == 5
+    @test all(title -> occursin(title, report), titles)
+    @test occursin("Skew-t parameters: printed in the paper, and used here", report)
+    @test occursin("of the 100 published numbers, the exact computation gives 80 to the printed digit, " *
+                   "17 within one unit of the last digit, 3 further away", report)
+end
