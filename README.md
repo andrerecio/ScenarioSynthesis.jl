@@ -11,18 +11,17 @@ statistical *predictive distributions*, which come without narratives.
 
 It implements both papers the authors have written on the method: the one above, and *Risks and
 Uncertainty in Monetary Policy* (2026), which builds the scenario densities in another way and
-analyses growth and inflation jointly. The second is on `main`, not yet in a release: see
-[Two papers](#two-papers).
+analyses growth and inflation jointly: see [Two papers](#two-papers).
 
-> **Status: version 0.1.1.** The method of the paper works end to end for one outcome variable,
-> from published percentiles to the result table: skew-$t$ densities fitted to percentiles, scenario
+> **Status: version 0.2.0.** The method of the first paper works end to end for one outcome
+> variable, from published percentiles to the result table: skew-$t$ densities fitted to percentiles, scenario
 > densities from point forecasts, the backstop scenario, the concordance measures and the optimal
 > weights, by deterministic quadrature or, as in the paper, on draws from the reference. The tables
 > of the paper are reproduced from its raw inputs, which have been checked against the documents
 > and series they come from. Scenarios can also be defined by other features
 > — a mean, a probability, any expected value — and scenarios that cannot be told apart are
-> reported. Results are plotted with Makie. On `main`, after 0.1.1: the method of the second
-> paper — scenarios as the baseline moved to a point forecast, and several variables at once
+> reported. Results are plotted with Makie. Since 0.2.0 the method of the second paper works
+> too — scenarios as the baseline moved to a point forecast, and several variables at once
 > through a Gaussian copula — with its tables reproduced. The
 > methodology is fully specified in [`docs/method/methodology.md`](docs/method/methodology.md) and
 > the build plan, with what is done and what is not, is in
@@ -31,7 +30,8 @@ analyses growth and inflation jointly. The second is on `main`, not yet in a rel
 
 Documentation: <https://andrerecio.github.io/ScenarioSynthesis.jl/stable/> — a walk through the
 paper's case study, a guide to each part, the plots, the method and the reference of every
-function, and the method applied to a Tealbook the paper does not cover, that of November 2019.
+function, the method applied to a Tealbook the paper does not cover, that of November 2019, and
+the analysis of the second paper.
 The pages for the code on `main` are under
 [`/dev/`](https://andrerecio.github.io/ScenarioSynthesis.jl/dev/).
 
@@ -40,10 +40,10 @@ The pages for the code on `main` are under
 The package is not registered. From the Julia package prompt (`]`):
 
 ```
-pkg> add https://github.com/andrerecio/ScenarioSynthesis.jl#v0.1.1
+pkg> add https://github.com/andrerecio/ScenarioSynthesis.jl#v0.2.0
 ```
 
-Without `#v0.1.1` you get the current state of `main`.
+Without `#v0.2.0` you get the current state of `main`.
 
 Julia 1.10 or later. Plots need a [Makie](https://docs.makie.org) backend such as CairoMakie,
 installed separately.
@@ -122,7 +122,7 @@ save("synthesis.png", plot_synthesis(result; limits = (-6, 8)))
 closeness and the same weights. What it changes is how a scenario known by its point forecast
 becomes a density — the baseline **moved** to the forecast, where the first paper tilts it — and
 the number of variables: growth and core inflation together, joined by a Gaussian copula. This
-part is on `main` (version 0.2.0-DEV) and not in the release 0.1.1.
+part came with version 0.2.0.
 
 ```julia
 ru = ScenarioSynthesis.RisksAndUncertainty.dec2007     # the inputs of the second paper
@@ -357,7 +357,7 @@ package gives 226 to the printed digit and 26 more within one unit of the last d
 matched: the effective sample sizes of Table 5, which the paper's Monte Carlo estimate overstates
 (by ten points for the baseline; see the methodology, §10.5).
 
-On `main`, for the next version — the method of *Risks and Uncertainty in Monetary Policy*:
+In version 0.2.0 — the method of *Risks and Uncertainty in Monetary Policy*:
 
 - scenarios as the baseline moved to a point forecast, and the residual divergence;
 - joint distributions of several variables from a density for each and a Gaussian copula;
