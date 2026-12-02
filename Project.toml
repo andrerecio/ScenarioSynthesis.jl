@@ -1,7 +1,7 @@
 name = "ScenarioSynthesis"
 uuid = "396b6d95-d55d-493f-a7f6-b2d168c0dfe6"
 authors = ["Andrea Recine"]
-version = "0.1.1"
+version = "0.2.0-DEV"
 
 [deps]
 Distributions = "31c24e10-a181-5473-b8eb-7969acd0382f"
