@@ -202,6 +202,76 @@ end
     @test result.mode.emr >= maximum(t.emr[1:1])                  # at least as good as the baseline alone
 end
 
+@testitem "Synthesis: December 2019, what the documentation says" tags = [:synthesis] setup = [SynthesisSetup] begin
+    # docs/src/tealbook_2019.md reads these results in words. Each statement there is pinned here.
+    using Distributions
+    tb = TB.dec2019
+    baseline = fitted_baseline(tb)
+    reference = fitted_reference(tb.outlook_at_risk)
+    own = fitted_reference(tb.tealbook_risk)
+    # Order: baseline, weaker labor demand, positive hysteresis, lower r*, stronger demand,
+    # foreign slowdown, easing of trade tensions, backstop.
+    below, above = [2, 6], [3, 5, 7]
+
+    # The references disagree with the baseline in opposite directions.
+    @test median(reference) < median(baseline) - 0.5 && std(reference) > 1.5 * std(baseline)
+    @test median(own) > median(baseline) && std(own) < std(baseline)
+    @test cdf(reference, 0) ≈ 0.16 atol = 0.005
+    @test cdf(baseline, 0) ≈ 0.043 atol = 0.002
+    @test cdf(own, 0) < 0.02
+
+    # One pair is nearly the same density, and nothing is identical.
+    @test isempty(redundant(baseline, tb.scenarios))
+    pairs = redundant(baseline, tb.scenarios; atol = 1e-3)
+    @test [(p.first, p.second) for p in pairs] ==
+          [("Weaker labor demand", "Lower long-run equilibrium federal funds rate")]
+    @test pairs[1].emr ≈ 0.4992 atol = 1e-4
+
+    # Against the Outlook-at-Risk the weight goes below the baseline.
+    result = synthesize(reference, baseline, tb.scenarios)
+    for w in (result.mode.weights, result.mle.weights)
+        @test within(w[below], fill(w[1], 2), 1e-8)               # held at the weight of the baseline
+    end
+    @test all(<(0.03), result.mode.weights[above])
+    @test all(==(0), result.mle.weights[[3, 4, 5, 7]])            # the twin of scenario 1 among them
+    @test result.mode.weights[4] ≈ 0.12 atol = 0.01
+    @test result.mode.weights[8] ≈ 0.07 atol = 0.01               # the backstop does not help
+    @test 1 - result.mode.ess ≈ 0.13 atol = 0.005
+    @test cdf(mixture(result), 0) ≈ 0.055 atol = 0.003
+
+    # Against the Tealbook's own assessment the reading reverses.
+    result_own = synthesize(own, baseline, tb.scenarios)
+    @test result_own.mode.weights[3] ≈ result_own.mode.weights[1] atol = 1e-8
+    @test result_own.mode.weights[7] ≈ 0.25 atol = 0.01
+    @test all(<(0.06), result_own.mode.weights[[2, 4, 6]])
+    # Within the rounding of that reference the effective sample size moves and the weights do not.
+    probs, values = tb.tealbook_risk
+    moved = map((-0.04, 0.04)) do widening
+        synthesize(fit_skewt(probs => values .+ widening .* [-1, -1, 0, 1, 1]).distribution, baseline, tb.scenarios)
+    end
+    @test moved[2].mode.ess - moved[1].mode.ess > 0.07
+    for r in moved
+        @test r.mode.weights[3] ≈ r.mode.weights[1] atol = 1e-8
+        @test r.mode.weights[7] ≈ 0.25 atol = 0.03
+    end
+
+    # Without the constraint the baseline gets nothing under maximum likelihood, for little gain.
+    free = synthesize(reference, baseline, tb.scenarios; modal_baseline = false)
+    @test free.mle.weights[1] == 0
+    @test 0 < free.mle.emr - result.mle.emr < 0.002
+
+    # A recession scenario fills part of the gap.
+    recession = Scenario("Recession"; score = y -> y < 0, target = 0.8)
+    wider = synthesize(reference, baseline, [tb.scenarios; recession])
+    @test wider.names[8] == "Recession"
+    @test wider.mode.weights[8] ≈ 0.07 atol = 0.01
+    @test wider.mode.weights[9] ≈ 0.14 atol = 0.01
+    @test cdf(mixture(wider), 0) ≈ 0.12 atol = 0.005
+    @test 1 - wider.mode.ess ≈ 0.10 atol = 0.006
+    @test wider.mode.emr ≈ 0.482 atol = 0.001
+    @test result.mode.emr ≈ 0.474 atol = 0.001
+end
+
 @testitem "Synthesis: the result" tags = [:synthesis] setup = [SynthesisSetup] begin
     reference = SkewT(2.7, 2.2, -0.5, 3.4)
     scenarios = [Scenario("Down"; median = -0.35), Scenario("Up"; median = 1.9), Scenario("Model B", Normal(1.0, 1.6))]

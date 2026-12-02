@@ -47,7 +47,12 @@ and its plots, by quadrature or on draws, and reproduces the paper's Tables 3–
   tests on Julia 1.10 and the current release, docs build, deployment to `gh-pages` from
   `main` and from tags). The site is live: `https://andrerecio.github.io/ScenarioSynthesis.jl/`
   with `/stable/`, `/dev/` and `/v0.1.0/`; GitHub redirects that address to the author's own
-  domain, so a link check sees a 301 first.
+  domain, so a link check sees a 301 first;
+- `docs/src/tealbook_2019.md`: the method on the November 2019 Tealbook, which the paper does
+  not cover. The page reads its results in words (which scenarios are tied with the baseline,
+  what the backstop gets, what a recession scenario adds), and every such statement is pinned
+  by the test item "Synthesis: December 2019, what the documentation says"
+  (`test/test_synthesis.jl`). Change the two together.
 
 Not yet: several variables (M9). The milestone table in `docs/method/implementation.md` is the
 source of truth for what is done, and `CHANGELOG.md` for what each release contains.

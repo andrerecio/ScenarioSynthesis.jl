@@ -25,7 +25,8 @@ statistical *predictive distributions*, which come without narratives.
 Documentation: <https://andrerecio.github.io/ScenarioSynthesis.jl/stable/> — a walk through the
 paper's case study, a guide to each part, the plots, the method and the reference of every
 function. The pages for the code on `main` are under
-[`/dev/`](https://andrerecio.github.io/ScenarioSynthesis.jl/dev/).
+[`/dev/`](https://andrerecio.github.io/ScenarioSynthesis.jl/dev/); they also have the method
+applied to a Tealbook the paper does not cover, that of November 2019.
 
 ## Installation
 
