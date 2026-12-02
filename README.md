@@ -5,7 +5,7 @@ A Julia library implementing the **Scenario Synthesis** of Adrian, Giannone, Luc
 use to describe macroeconomic risk — narrative *scenarios*, which come without probabilities, and
 statistical *predictive distributions*, which come without narratives.
 
-> **Status: work in progress.** The method of the paper works end to end for one outcome variable,
+> **Status: version 0.1.0.** The method of the paper works end to end for one outcome variable,
 > from published percentiles to the result table: skew-$t$ densities fitted to percentiles, scenario
 > densities from point forecasts, the backstop scenario, the concordance measures and the optimal
 > weights, by deterministic quadrature or, as in the paper, on draws from the reference. The tables
@@ -14,18 +14,23 @@ statistical *predictive distributions*, which come without narratives.
 > reported. Results are plotted with Makie. Not implemented yet: several variables at once. The
 > methodology is fully specified in [`docs/method/methodology.md`](docs/method/methodology.md) and
 > the build plan, with what is done and what is not, is in
-> [`docs/method/implementation.md`](docs/method/implementation.md).
+> [`docs/method/implementation.md`](docs/method/implementation.md). What each version brought is in
+> [`CHANGELOG.md`](CHANGELOG.md).
 
-Documentation: <https://andrerecio.github.io/ScenarioSynthesis.jl/dev/> — a walk through the paper's
-case study, a guide to each part, the plots, the method and the reference of every function.
+Documentation: <https://andrerecio.github.io/ScenarioSynthesis.jl/stable/> — a walk through the
+paper's case study, a guide to each part, the plots, the method and the reference of every
+function. The pages for the code on `main` are under
+[`/dev/`](https://andrerecio.github.io/ScenarioSynthesis.jl/dev/).
 
 ## Installation
 
 The package is not registered. From the Julia package prompt (`]`):
 
 ```
-pkg> add https://github.com/andrerecio/ScenarioSynthesis.jl
+pkg> add https://github.com/andrerecio/ScenarioSynthesis.jl#v0.1.0
 ```
+
+Without `#v0.1.0` you get the current state of `main`.
 
 Julia 1.10 or later. Plots need a [Makie](https://docs.makie.org) backend such as CairoMakie,
 installed separately.
