@@ -10,9 +10,10 @@ predictive density, a baseline forecast and a set of alternative scenarios, find
 that make the scenario mixture best match the reference, with concordance measured by the expected
 misclassification rate (EMR).
 
-**Status: milestone M8 of nine — the method runs end to end in one dimension, from published
-percentiles to the result table and its plots, by quadrature or on draws, and reproduces the
-paper's Tables 3–6 and Figures 1–5.** Implemented:
+**Status: version 0.1.0 is released (tag `v0.1.0`); `main` is `0.2.0-DEV`. Milestone M8 of nine
+— the method runs end to end in one dimension, from published percentiles to the result table
+and its plots, by quadrature or on draws, and reproduces the paper's Tables 3–6 and Figures
+1–5.** Implemented:
 
 - `SkewT` (`src/distributions/skewt.jl`; `test/test_skewt.jl`) and its fit to percentiles,
   `fit_skewt` → `SkewTFit` (`src/distributions/quantile_fit.jl`; `test/test_fit.jl`);
@@ -24,6 +25,8 @@ paper's Tables 3–6 and Figures 1–5.** Implemented:
   `Scenario(name; mean)` and `Scenario(name; score, target)`, and the diagnostic for scenarios
   that cannot be told apart, `redundant` (`src/scenarios/redundancy.jl`; both in
   `test/test_scores.jl`);
+- moments of the tilted distributions, `mean`, `var`, `std`, `skewness`, `kurtosis`
+  (`src/distributions/moments.jl`; `test/test_moments.jl`);
 - the evaluation layer, `EvaluationDesign`, `discretize` with `Quadrature` (deterministic, the
   default) or `MonteCarlo` (draws from the reference, the paper's method), `emr`, `ess`,
   `captured_mass` (`src/evaluation/`; `test/test_evaluation.jl`, `test/test_montecarlo.jl`);
@@ -42,10 +45,12 @@ paper's Tables 3–6 and Figures 1–5.** Implemented:
   the paper's Figures 1–5 with them;
 - the documentation site (`docs/make.jl`, `docs/src/`) and CI (`.github/workflows/CI.yml`:
   tests on Julia 1.10 and the current release, docs build, deployment to `gh-pages` from
-  `main`).
+  `main` and from tags). The site is live: `https://andrerecio.github.io/ScenarioSynthesis.jl/`
+  with `/stable/`, `/dev/` and `/v0.1.0/`; GitHub redirects that address to the author's own
+  domain, so a link check sees a 301 first.
 
-Not yet: several variables (M9). The milestone
-table in `docs/method/implementation.md` is the source of truth for what is done.
+Not yet: several variables (M9). The milestone table in `docs/method/implementation.md` is the
+source of truth for what is done, and `CHANGELOG.md` for what each release contains.
 
 ## Commands
 
@@ -73,7 +78,8 @@ Releases: between releases `main` carries the next version with `-DEV` (`0.2.0-D
 is a pull request that sets the version in `Project.toml`, dates the entry in `CHANGELOG.md` and
 updates the pinned install command in the README; then a signed tag `vX.Y.Z` on the merge
 commit, pushed, and a GitHub release with the changelog entry as notes. Released so far: 0.1.0.
-The package is not in the General registry.
+The package is not in Julia's General registry, by the author's decision (2 December 2026): do
+not propose registering it or add TagBot; it is installed from its URL.
 
 To run the suite on 1.10 locally, do it in a copy of the tree without `Manifest.toml` (the one
 in the working directory is written by the current Julia and is not committed):
@@ -82,7 +88,9 @@ in the working directory is written by the current Julia and is not committed):
 A Kaimon MCP session can be used for Julia work (`start_session` on this project, then `ex`). The
 shell command guard on this machine has blocked long inline `julia - <<EOF` and `python3 - <<EOF`
 scripts (short ones pass) and redirects to `$TMPDIR`; prefer Kaimon for exploratory
-numerics, the file-editing tools for edits, and literal scratch paths for temporary files. After a
+numerics, the file-editing tools for edits, and literal scratch paths for temporary files. It
+also refuses to delete a branch (`git branch -d`) and to write inside `.git/`: leave those to
+the author. After a
 source edit Revise can lag one evaluation behind: if a Kaimon cell reports stale behaviour or a
 missing new name, run it again before debugging.
 
@@ -116,6 +124,13 @@ missing new name, run it again before debugging.
 - `paper/arXiv-2606.16708v1/` — a **different, later paper** by the same authors (*Risks and
   Uncertainty in Monetary Policy*), placed there by mistake. It is not a source for this package: do
   not take methods, defaults or tables from it.
+
+`replication/`, at the root, is local too, and is **not** ignored: it shows as untracked and must
+stay that way (stage files by name, never `git add -A`). It holds a Typst document that sets
+every table and figure of the paper next to the package's (`replication.typ`, built with
+`julia --project=docs replication/make.jl` and then
+`typst compile --root . replication/replication.typ`). It embeds the paper's own figures from
+`docs/reference/`, which is why it cannot be committed as it is.
 
 Implement from the paper's formulas as written in `methodology.md`. The MATLAB code is a source of
 input numbers (`auxfiles/AGLW_SelectRBS.m`) and a black box for comparing outputs — do not port it
@@ -201,8 +216,11 @@ Facts that are easy to get wrong:
   examples run at every build, so keep them fast (no `MonteCarlo(10^6)`).
 - `cdf(TDist(ν), x)` from Distributions/StatsFuns loses relative accuracy in far tails (about
   eps·x²/ν). Do not use it as a reference in tail tests; `SkewT(0, 1, 0, ν)` is accurate there.
-- The spec already reproduces the Dec-2007 panel of the paper's Table 4 by quadrature (methodology
-  §10.5); that table is the first replication target for the code.
+- How close the replication is: of the 264 numbers printed in the paper's Tables 4–6, the exact
+  computation gives 226 to the printed digit, 26 within one unit of the last digit and 12 further
+  away (ten of them effective sample sizes relative to the reference, six of those in Table 5).
+  All twelve are within the sampling error of the authors' procedure (methodology §10.5). A
+  change that moves these counts has changed a result.
 - ESS is `(mass'α)² / (α' C α)` from the design's cross-moment matrix `C = ∫ p_j p_k / p`, not a sum
   over nodes: the integrand of `C` can peak where the densities underflow, so it is accumulated in
   logs over a wider range than the stored nodes. `C[j, j] = Inf` (ESS exactly 0) is a legitimate

@@ -1,5 +1,9 @@
 # ScenarioSynthesis.jl
 
+[![CI](https://github.com/andrerecio/ScenarioSynthesis.jl/actions/workflows/CI.yml/badge.svg?branch=main)](https://github.com/andrerecio/ScenarioSynthesis.jl/actions/workflows/CI.yml)
+[![Documentation, stable](https://img.shields.io/badge/docs-stable-blue.svg)](https://andrerecio.github.io/ScenarioSynthesis.jl/stable/)
+[![Documentation, dev](https://img.shields.io/badge/docs-dev-blue.svg)](https://andrerecio.github.io/ScenarioSynthesis.jl/dev/)
+
 A Julia library implementing the **Scenario Synthesis** of Adrian, Giannone, Luciani and West
 (*Scenario Synthesis and Macroeconomic Risk*, 2025): a way to connect the two tools policy institutions
 use to describe macroeconomic risk — narrative *scenarios*, which come without probabilities, and
@@ -9,7 +13,8 @@ statistical *predictive distributions*, which come without narratives.
 > from published percentiles to the result table: skew-$t$ densities fitted to percentiles, scenario
 > densities from point forecasts, the backstop scenario, the concordance measures and the optimal
 > weights, by deterministic quadrature or, as in the paper, on draws from the reference. The tables
-> of the paper are reproduced from its raw inputs. Scenarios can also be defined by other features
+> of the paper are reproduced from its raw inputs, which have been checked against the documents
+> and series they come from. Scenarios can also be defined by other features
 > — a mean, a probability, any expected value — and scenarios that cannot be told apart are
 > reported. Results are plotted with Makie. Not implemented yet: several variables at once. The
 > methodology is fully specified in [`docs/method/methodology.md`](docs/method/methodology.md) and
@@ -270,23 +275,35 @@ and the effective sample size of the synthesis measures how incomplete the set i
 
 ## Roadmap
 
-Done: the skew-$t$ distribution and its fit to published percentiles; EMR and effective sample size
-by deterministic quadrature and by Monte Carlo importance sampling; optimal weights (maximum likelihood and posterior mode, with or without
-the constraint that no scenario outweighs the baseline); scenario densities from medians or sets of
-percentiles by entropic tilting, and from means, probabilities or other expected values; the
-backstop; a diagnostic for redundant scenarios; the one-call synthesis and its table; the inputs of
-the paper's case study; the replication of the paper's Tables 3 to 6 from those inputs; plots as a
-Makie extension, and the paper's Figures 1 to 5 redrawn with them; a documentation site; tests on
-Julia 1.10 and the current release at every change. One
-column is deliberately not matched: the effective sample sizes of Table 5, which the paper's Monte
-Carlo estimate overstates (by ten points for the baseline; see the methodology, §10.5).
+In version 0.1.0:
+
+- the skew-$t$ distribution and its fit to published percentiles;
+- scenario densities from medians or sets of percentiles by entropic tilting, and from means,
+  probabilities or other expected values, with their moments; the backstop; a diagnostic for
+  redundant scenarios;
+- the expected misclassification rate and the effective sample size, by deterministic quadrature
+  and by Monte Carlo importance sampling;
+- optimal weights: maximum likelihood and posterior mode, with or without the constraint that no
+  scenario outweighs the baseline;
+- the one-call synthesis and its table;
+- plots as a Makie extension;
+- the inputs of the paper's case study, the replication of its Tables 3 to 6 from them, and its
+  Figures 1 to 5 redrawn;
+- a documentation site, and tests on Julia 1.10 and the current release at every change.
+
+How close the replication is: of the 264 numbers printed in the paper's Tables 4 to 6, the
+package gives 226 to the printed digit and 26 more within one unit of the last digit. The other
+12 are within the sampling error of the authors' own simulation. One group is deliberately not
+matched: the effective sample sizes of Table 5, which the paper's Monte Carlo estimate overstates
+(by ten points for the baseline; see the methodology, §10.5).
 
 Still to come:
 
 - Several outcome variables at once.
 
 The order of work and the acceptance criteria are in
-[`docs/method/implementation.md`](docs/method/implementation.md).
+[`docs/method/implementation.md`](docs/method/implementation.md); what each release contains is
+in [`CHANGELOG.md`](CHANGELOG.md).
 
 ## Development
 
