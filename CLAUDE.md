@@ -22,8 +22,9 @@ The two share the mixture, the EMR and the weights. Keep them apart everywhere e
 an input or a table of one is never taken from the other, and each has its own data module.
 
 **Status: versions 0.1.0, 0.1.1, 0.2.0 and 0.2.1 are released (tags `v0.1.0` to `v0.2.1`);
-between releases `main` is `0.3.0-DEV`. Milestones M1–M8 and M10–M14 of fourteen (M9, tilting a
-joint density, is not started)
+between releases `main` is `0.3.0-DEV`. Milestones M1–M8 and M10–M14 of the first fourteen (M9,
+tilting a joint density, is not started), and M15–M16 of the four of the vector autoregression
+(below)
 — the method of [P] runs end to end in one dimension, from published percentiles to the result
 table and its plots, by quadrature or on draws, and reproduces the paper's Tables 3–6 and Figures
 1–5; the method of [P2] runs end to end in one and two variables and reproduces its three result
@@ -83,6 +84,16 @@ tables. [P] is in every release, [P2] since 0.2.0.** Implemented:
   paper's own, on draws from the reference, repeated; `scripts/risks_figures.jl` redraws its
   Figures 3–9. Neither is part of the package; a test loads each and runs it.
 
+- the vector autoregression behind the inputs of [P2] (the author's decision of 3 December 2026;
+  until then out of scope), not yet in a release: `fit_bvar` → `BVARFit`, `bvar_draws` →
+  `BVARDraws`, `bvar_forecast` (`src/bvar/bvar.jl`; `test/test_bvar.jl`, on simulated data
+  only). Its specification is a document of its own, `docs/method/bvar.md`, cited in the code
+  as "bvar §n": the priors of Giannone, Lenza and Primiceri (2015) [GLP], the settings of the
+  authors' run, the comparison with their results, and milestones M15–M18. M15 (model, priors,
+  marginal likelihood, mode) and M16 (sampler, draws, simulation) are done; M17 (the objects of
+  [P2] for December 2018) has been run locally and agrees only in part (below); M18
+  (conditional forecasts, the conversion of the references of December 2007) is not started.
+
 Not yet: tilting a joint density on percentiles of its variables (M9), on hold by the author's
 decision of 3 December 2026: do not start it unasked. The milestone table in `docs/method/implementation.md` is the
 source of truth for what is done, and `CHANGELOG.md` for what each release contains.
@@ -91,7 +102,7 @@ source of truth for what is done, and `CHANGELOG.md` for what each release conta
 
 ```bash
 julia --project=. -e 'using Pkg; Pkg.test()'                 # whole suite
-TI_TAGS=evaluation julia --project=. -e 'using Pkg; Pkg.test()'   # items with a tag (comma-separated list; tags so far: core, aqua, skewt, fit, tilting, scores, evaluation, montecarlo, weights, synthesis, replication, plots, moments, shift, copula, joint, risks)
+TI_TAGS=evaluation julia --project=. -e 'using Pkg; Pkg.test()'   # items with a tag (comma-separated list; tags so far: core, aqua, skewt, fit, tilting, scores, evaluation, montecarlo, weights, synthesis, replication, plots, moments, shift, copula, joint, risks, bvar)
 TI_NAME=Aqua julia --project=. -e 'using Pkg; Pkg.test()'    # items whose name contains the text
 julia --project=. scripts/replicate_paper.jl [draws] [runs]  # the paper's tables four ways; 10^6 and 8 by default, about two minutes
 julia --project=. scripts/replicate_risks.jl [draws] [runs]  # the second paper's tables three ways; 10^6 and 4 by default, about ten minutes
@@ -142,8 +153,11 @@ missing new name, run it again before debugging.
   §2–§11 are [P]; §12 (shift, copula, residual divergence, the grid evaluator), §13 (inputs and
   tables) and §14 (discrepancies) are [P2]; §15 the references. Comments in the code cite these
   numbers: renumbering a section means changing them.
+- `docs/method/bvar.md` — the specification of the vector autoregression, with its own section
+  numbers ("bvar §n" in the code), its milestones M15–M18 and, in §12.1, what the package gives
+  on the authors' data.
 - `docs/method/implementation.md` — component inventory, planned API, numerical methods, dependency
-  list, test strategy, milestones M1–M14 and open questions. Follow the milestone order; update the
+  list, test strategy, milestones M1–M18 and open questions. Follow the milestone order; update the
   document when a decision changes.
 
 ## Reference material (local only)
@@ -397,6 +411,43 @@ And for the second paper:
   baseline's copula — the package's own construction, [P2] defines none.
 - `plot_contours` draws regions of highest density and refuses a range that does not hold the
   probability asked for, rather than drawing a wrong outline; widen `limits` or lower `probs`.
+
+And for the vector autoregression:
+
+- It is written from the formulas of [GLP], not from the code in [M2]/`LargeBVAR/`, which is
+  CC BY-ND like the rest of that package: read it for settings, adapt nothing. The package
+  differs on purpose where bvar §11.3 says so (the hyperpriors are always applied when asked
+  for; the exponent of the normalising constant; no eigenvalue threshold; the proposal).
+- The data of the authors' run are Haver Analytics series in a spreadsheet of [M2]: commercial
+  data, never to be copied into the repository, nor anything derived from them beyond the
+  summary numbers of bvar §12. Tests are on simulated data only; the comparison with the
+  authors' results is a local computation (`replication/bvar/compare.jl`, with the converter of
+  the spreadsheet next to it) and is not pinned by any test.
+- That comparison does not come out clean, and bvar §12.1 says so: spreads and correlations
+  agree, but GDP growth, unemployment and CPI inflation are centred 0.02–0.04 from the authors'
+  saved draws, three to four standard errors. The package's sampler is not the cause (the
+  posterior of the two hyperparameters integrated on a grid gives its means); the cause is not
+  established. Do not describe M17 as reproduced, and do not replace the inputs of
+  `RisksAndUncertainty` (the authors' numbers) by the package's own.
+- The marginal likelihood is a ratio, (5.4): the density of the sample with the artificial
+  observations over that of the artificial observations alone. The shortcut that the second has
+  no residuals fails for a `stationary` variable under the single-unit-root prior; the code
+  evaluates it in full and a test covers the case. The tests check the closed form against an
+  identity that does not use it.
+- The prior enters as rows of the regression and everything comes from one QR factorisation
+  (bvar §7.1). Do not form `X'X`: the variables are levels next to a constant with prior
+  variance 10⁷.
+- The mode is that of the posterior in the hyperparameters themselves; the logit transform is
+  only the optimiser's parametrisation and its Jacobian is not part of the objective. The
+  curvature for the sampler is a finite-difference Hessian in the hyperparameters at the mode,
+  and the step is `2.38 / √q` of it times `scale`.
+- `bvar_draws` keeps every coefficient (a gigabyte for 34 variables, 5 lags, 20,000 draws);
+  `bvar_forecast(fit, horizon)` samples and simulates without keeping them. For the run of
+  [P2]: `fit_bvar(Y; lags = 5, single_unit_root = false, estimate_psi = false)`.
+- The forecast of growth is sensitive to the sum-of-coefficients hyperparameter μ, and the
+  posterior of μ is skewed: a forecast at the mode of the hyperparameters is not the mean of
+  the predictive distribution (1.30 against 1.27 on the authors' data).
+- MATLAB's `quantile` is `quantile(x, p; alpha = 0.5, beta = 0.5)` in Julia.
 
 ## Conventions
 

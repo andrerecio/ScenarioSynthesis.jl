@@ -55,6 +55,7 @@ makedocs(;
              "A new forecast round: November 2019" => "tealbook_2019.md",
              "The second paper: location shifts and two variables" => "risks_and_uncertainty.md",
              "Building blocks" => "guide.md",
+             "The vector autoregression" => "bvar.md",
              "Plots" => "plots.md",
              "Method" => "methodology.md",
              "Reference" => "api.md"],

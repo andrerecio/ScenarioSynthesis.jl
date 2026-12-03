@@ -1454,8 +1454,12 @@ $N(0,1)$ against $N(\Delta,1)$; the grid gives both to $10^{-14}$. For the table
 
 ### 12.7 Auxiliary constructions outside the package
 
-[P2] prepares its inputs with three constructions that need data or models the package does not
-have. Their results are taken as inputs ([§13](#13-case-study-of-the-second-paper-inputs-and-replication-targets)).
+[P2] prepares its inputs with three constructions that need data the package does not have.
+Their results are taken as inputs ([§13](#13-case-study-of-the-second-paper-inputs-and-replication-targets)).
+The model behind the three, a large Bayesian vector autoregression, is specified in a document
+of its own, `docs/method/bvar.md`, and implemented (`fit_bvar`, `bvar_draws`, `bvar_forecast`).
+On the authors' data it gives the correlation of the first construction to 0.014 and the
+quantiles of the second to 0.04; how far that is from their run is in that document, §12.1.
 
 **Copula correlation** ([P2, appendix A.3]). $\rho$ is the sample Pearson correlation matrix of
 draws from the predictive distribution of a large Bayesian vector autoregression at the horizon

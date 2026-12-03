@@ -26,14 +26,20 @@ Makie backend loaded, [`plot_synthesis`](@ref), [`plot_scenarios`](@ref),
 [`plot_densities`](@ref), [`plot_cdfs`](@ref) and, for two variables, [`plot_contours`](@ref)
 draw the results.
 
+The second paper prepares some of its inputs with a large Bayesian vector autoregression with
+the priors of Giannone, Lenza and Primiceri (2015). That model is here too, without its data:
+[`fit_bvar`](@ref), [`bvar_draws`](@ref), [`bvar_forecast`](@ref).
+
 Work in progress: see `docs/method/implementation.md` for what is done and what is not. The
-specification is in `docs/method/methodology.md`.
+specification is in `docs/method/methodology.md`, that of the vector autoregression in
+`docs/method/bvar.md`.
 """
 module ScenarioSynthesis
 
 using Distributions: Distributions, ContinuousMultivariateDistribution,
                      ContinuousUnivariateDistribution, Chisq, MixtureModel
-using LinearAlgebra: I, Symmetric, cholesky, diag, dot, issuccess
+using LinearAlgebra: Diagonal, I, Symmetric, UpperTriangular, cholesky, diag, dot, eigen, issuccess, logdet,
+                     norm, qr
 using Printf: @sprintf
 using QuadGK: gauss, quadgk
 using Random: AbstractRNG, default_rng
@@ -63,6 +69,7 @@ include("synthesis.jl")
 include("plots.jl")
 include("data/tealbook.jl")
 include("data/risks_and_uncertainty.jl")
+include("bvar/bvar.jl")
 
 export SkewT, SkewTFit, fit_skewt, PercentileTilt, ScoreTilt, tilt, tilting_ess
 export GaussianCopulaDistribution, location_shift
@@ -72,5 +79,6 @@ export Scenario, scenario_density, backstop, redundant
 export SynthesisResult, synthesize, summary_table, mixture, residual_divergence
 export plot_densities, plot_densities!, plot_cdfs, plot_cdfs!, plot_synthesis, plot_scenarios
 export plot_contours, plot_contours!
+export BVARFit, BVARDraws, fit_bvar, bvar_draws, bvar_forecast
 
 end # module ScenarioSynthesis
