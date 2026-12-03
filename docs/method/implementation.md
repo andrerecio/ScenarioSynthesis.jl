@@ -23,7 +23,7 @@ several variables), M12 (a deterministic evaluator for two variables; the bivari
 [P2]), M13 (contour plots and the two-variable forms of the figures) and M14 (replication
 scripts for the tables and the figures of [P2]) are implemented and
 tested: the method of [P2] runs end to end and reproduces its three result tables. M9 is not
-started.** API names for the remaining milestone are *planned* and may change.
+started, and is on hold by the author's decision of 3 December 2026.** API names for the remaining milestone are *planned* and may change.
 
 This plan merges two independent designs: the one drafted while writing the methodology, and a separate
 design review. Where they disagreed, the choice and the reason are in
@@ -872,7 +872,7 @@ Each is independently testable. Risk: L / M / H.
 | M6 | Monte Carlo evaluator; [M]-style sample mode; agreement with quadrature | evaluator tests pass; $n=10^6$ script reproduces the tables — **done** | L |
 | M7 | Newton tilting for general scores; redundancy diagnostic | tilting tests pass — **done** | M |
 | M8 | Makie extension, figures of [P], Documenter site, CI, README examples | docs build; CI green on 1.10 and current — **done** (suite and site pass locally on 1.10 and 1.13; the workflow itself runs for the first time when pushed) | L |
-| M9 | Multivariate tilting on per-dimension percentiles | tests on synthetic joint densities | M (no published target) |
+| M9 | Multivariate tilting on per-dimension percentiles | tests on synthetic joint densities — **on hold** | M (no published target) |
 | M10 | [P2]: scenarios by location shift, residual divergence, inputs of [P2] | the table of December 2007 and that of December 2018 for growth, two references each, within tolerance — **done** | L (prototyped with the existing package) |
 | M11 | [P2]: Gaussian-copula joint distributions, Monte Carlo evaluator and synthesis in any number of variables | copula tests pass; the bivariate table to sampling error — **done** | M |
 | M12 | Deterministic evaluator for two variables (not in [P2]) | closed forms to $10^{-8}$; the bivariate table within tolerance without draws — **done** | M (tails of $\int p_j^2/p$) |
@@ -881,18 +881,26 @@ Each is independently testable. Risk: L / M / H.
 
 ## 11. Open questions
 
-1. **Documentation site**: built and deployed by CI to the `gh-pages` branch; GitHub Pages has
-   to be switched on for that branch once, in the settings of the repository.
-2. **Multivariate use**: answered by [P2] for joint densities built from marginals and a copula,
-   with scenarios as shifts (M11–M12). What remains of M9 is tilting a *joint* density on
-   percentiles of its variables, which neither paper applies. Worth doing?
-4. **A script and figures for [P2]**: done (M14), `scripts/replicate_risks.jl` and
-   `scripts/risks_figures.jl`.
-5. **The exponents $\gamma_k$** of [P2, appendix A.2], which weight the variables differently:
+Open:
+
+1. **Tilting a joint density (M9)**: multivariate use is answered by [P2] for joint densities
+   built from marginals and a copula, with scenarios as shifts (M11–M12). What remains of M9 is
+   tilting a *joint* density on percentiles of its variables, which neither paper applies. On
+   hold by the author's decision of 3 December 2026: not to be implemented for the moment.
+2. **The exponents $\gamma_k$** of [P2, appendix A.2], which weight the variables differently:
    not density ratios, so not a synthesis in the sense of §2. Leave out, or add as a separate
    diagnostic?
-6. **Three variables or more deterministically**: the grid grows with the power of the dimension;
+3. **Three variables or more deterministically**: the grid grows with the power of the dimension;
    Monte Carlo is the method there. Sparse grids are possible and not planned.
-3. **Outlook-at-Risk percentiles**: resolved. The values of [M] were compared on 2 December 2026
-   with the file behind the New York Fed's interactive page and are the published ones rounded
-   to two decimals (methodology §10.2).
+
+Resolved:
+
+- **Documentation site**: built and deployed by CI to the `gh-pages` branch, and live, with
+  `/stable/`, `/dev/` and a folder for each release.
+- **Outlook-at-Risk percentiles**: the values of [M] were compared on 2 December 2026 with the
+  file behind the New York Fed's interactive page and are the published ones rounded to two
+  decimals (methodology §10.2).
+- **A script and figures for [P2]**: done (M14), `scripts/replicate_risks.jl` and
+  `scripts/risks_figures.jl`.
+- **One rule for how close a replication is**: the distance before rounding, for both papers
+  (the author's decision of 3 December 2026; section 8 above).
