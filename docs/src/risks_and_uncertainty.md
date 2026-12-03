@@ -264,11 +264,13 @@ julia --project=docs scripts/risks_figures.jl
 ## How close the replication is
 
 The three result tables of the paper have five panels, one for each reference, and print 100
-numbers. The package gives 80 of them to the printed
-digit and 17 more within one unit of the last digit. The other three are effective sample sizes
-against the Tealbook's own assessment, lower here by two to four tenths of a point: the
-published ones are estimates on draws, and that reference is the one whose tails are known
-least.
+numbers. The package gives 80 of them to the printed digit and 12 more within one unit of the
+last digit, the distance being that between the published number and the exact value before
+rounding. The other eight are in two panels. Against the Tealbook's own assessment, four
+effective sample sizes are lower here by one to four tenths of a point and one misclassification
+rate is 0.1359 for 0.137: the published numbers are estimates on draws, and that reference is the
+one whose tails are known least. In the joint analysis three effective sample sizes are a little
+more than a tenth of a point away.
 
 Four things are needed for this agreement that the text of the paper does not give, and they are
 in the [method](methodology.md), section 14: the strength of the prior is `0.005 / K`, the

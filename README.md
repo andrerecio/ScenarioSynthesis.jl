@@ -161,9 +161,11 @@ plot_contours("Reference" => reference, "Synthesis" => mixture(result))
 
 For two variables the computation is exact, on a grid, in about a second; `method =
 MonteCarlo(n)` works on draws from the reference, as the paper does, in any number of variables.
-The paper's three result tables have five panels, one for each reference, and print 100 numbers: the package gives 80 to the printed digit, 17
-more within one unit of the last digit, and three effective sample sizes a few tenths of a point
-lower than published. What the text of the paper leaves out or states differently from its own
+The paper's three result tables have five panels, one for each reference, and print 100 numbers:
+the package gives 80 to the printed digit and 12 more within one unit of the last digit. The
+other eight, against the Tealbook reference of 2018 and in the joint analysis, are seven effective
+sample sizes a tenth to four tenths of a point away and one misclassification rate, 0.137 for
+0.1359. What the text of the paper leaves out or states differently from its own
 computations — the strength of the prior above all, 0.05 in the text and `0.005 / K` in the
 tables — is listed in the methodology, §14.
 
@@ -353,7 +355,9 @@ In version 0.1.0, with a further page of documentation in 0.1.1:
 
 How close the replication is: of the 264 numbers printed in the paper's Tables 4 to 6, the
 package gives 226 to the printed digit and 26 more within one unit of the last digit. The other
-12 are within the sampling error of the authors' own simulation. One group is deliberately not
+12 are within the sampling error of the authors' own simulation. (For both papers the distance is
+that between the published number and the exact value before rounding: half a unit of the last
+printed digit or less, one unit or less, more.) One group is deliberately not
 matched: the effective sample sizes of Table 5, which the paper's Monte Carlo estimate overstates
 (by ten points for the baseline; see the methodology, §10.5).
 

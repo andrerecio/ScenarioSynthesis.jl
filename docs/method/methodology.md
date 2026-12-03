@@ -1654,11 +1654,27 @@ prior moves 13 percent of the weight to scenarios that do not help.
 
 *(Own check.)* [P2] has three result tables with five panels, one for each reference; they print
 100 numbers. The quadrature of the package gives 80 of them
-to the printed digit, 17 within one unit of the last digit, and 3 further away: effective sample
-sizes of the table with the Tealbook reference (33.1 for 33.3, 39.7 for 39.9, 88.2 for 88.6).
+to the printed digit, 12 within one unit of the last digit, and 8 further away. The distance is
+that between the published number and the exact value before rounding, in units of the last
+printed digit: half a unit or less, one unit or less, more. The same rule counts the tables of
+[P] (226, 26 and 12 of 264 numbers). The eight are in two panels:
+
+| Panel | Entry | Published | Exact |
+|---|---|---|---|
+| 2018 growth, Tealbook | Financial-based recession, EMR | 0.137 | 0.1359 |
+| | Stronger supply side, ESS% | 62.9 | 62.79 |
+| | Greater interest rate sensitivity, ESS% | 33.3 | 33.10 |
+| | Foreign slowdown, ESS% | 39.9 | 39.66 |
+| | Synthesis, ESS% | 88.6 | 88.20 |
+| 2018 growth and inflation | Baseline, ESS% | 69.5 | 69.62 |
+| | Foreign slowdown, ESS% | 70.1 | 70.21 |
+| | Synthesis, ESS% | 79.9 | 80.02 |
+
+Five of them are between one unit and one and a half, so that the exact value rounds to the
+neighbouring digit; the other three are the effective sample sizes 33.3, 39.9 and 88.6.
 The published numbers are estimates on $10^6$ draws without a recorded seed, and an effective
 sample size is the least stable of them ([§10.5](#105-check-of-table-4-by-deterministic-quadrature));
-in that table the result also depends on degrees of freedom known to one decimal.
+in the Tealbook panel the result also depends on degrees of freedom known to one decimal.
 
 The bivariate table is reproduced by the grid of [§12.6](#126-evaluation-on-a-grid-for-two-variables)
 and, to sampling error, by $2\times10^4$ draws (weights within 0.01).
@@ -1679,11 +1695,14 @@ allowed for. The spread of the runs is what the exact computation suggests:
 Against the Blackbook, the survey and the Outlook-at-Risk a million draws fix every number of
 the panel to a tenth of a point. In the joint panel two effective sample sizes are looser
 (Foreign slowdown, 69.4 to 70.7, published 70.1, exact 70.2; the synthesis, 79.8 to 80.2,
-published 79.9, exact 80.0). In the Tealbook panel the effective sample sizes of the two scenarios in its lower tail run
-from 32.3 to 33.3 and from 38.9 to 39.9, and that of the synthesis from 87.8 to 88.3. The three
-published values the exact computation misses (33.3, 39.9, 88.6) are in that panel, each at or
-just above the highest of the four runs. Sampling error therefore accounts for them only
-loosely; the other candidate is the degrees of freedom of that reference, known to one decimal
+published 79.9, exact 80.0), and the published values lie inside those ranges; the third entry
+of that panel that the exact computation misses, the baseline's 69.5, is just below its runs
+(69.58 to 69.65). In the Tealbook panel the effective sample sizes of the two scenarios in its lower tail run
+from 32.3 to 33.3 and from 38.9 to 39.9, and that of the synthesis from 87.8 to 88.3. The five
+published values of that panel that the exact computation misses are each at or just above the
+highest of the four runs (33.3, 39.9 and 88.6; 62.9, with runs from 62.6 to 62.9; and the
+misclassification rate 0.137, with runs from 0.132 to 0.136). Sampling error therefore accounts
+for them only loosely; the other candidate is the degrees of freedom of that reference, known to one decimal
 and at a point where the authors' search stalled
 ([§14](#14-the-second-paper-and-its-code-discrepancies-and-quirks), item 4).
 
