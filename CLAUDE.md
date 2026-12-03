@@ -194,10 +194,15 @@ missing new name, run it again before debugging.
 
 `replication/`, at the root, is local too, and is **not** ignored: it shows as untracked and must
 stay that way (stage files by name, never `git add -A`). It holds a Typst document that sets
-every table and figure of the two papers next to the package's (`replication.typ`, built with
-`julia --project=docs replication/make.jl` and then
+every table and figure of the two papers next to the package's, and in a third part the vector
+autoregression on the authors' data next to the results they saved (`replication.typ`, built with
+`julia --project=docs replication/make.jl` for the first two parts,
+`julia --project=docs replication/bvar/make.jl` for the third, and then
 `typst compile --root . replication/replication.typ`). It embeds the papers' own figures from
-`docs/reference/`, which is why it cannot be committed as it is.
+`docs/reference/`, and its third part holds numbers computed from commercial data, which is why
+it cannot be committed as it is. For the document to name a released version while `main` is on
+`-DEV`, run the two scripts with the docs project of an export of the tree at the tag
+(`git archive`), not of the working directory.
 
 Implement from the papers' formulas as written in `methodology.md`. The MATLAB code is a source of
 input numbers (`auxfiles/AGLW_SelectRBS.m`) and a black box for comparing outputs — do not port it
@@ -426,14 +431,19 @@ And for the vector autoregression:
 - The data of the authors' run are Haver Analytics series in a spreadsheet of [M2]: commercial
   data, never to be copied into the repository, nor anything derived from them beyond the
   summary numbers of bvar §12. Tests are on simulated data only; the comparison with the
-  authors' results is a local computation (`replication/bvar/compare.jl`, with the converter of
+  authors' results is a local computation (`replication/bvar/compare.jl` and `convert2007.jl`
+  print it, `make.jl` there writes it for the replication document; with the converter of
   the spreadsheet next to it) and is not pinned by any test.
 - That comparison does not come out clean, and bvar §12.1 says so: spreads and correlations
   agree, but GDP growth, unemployment and CPI inflation are centred 0.02–0.04 from the authors'
   saved draws, three to four standard errors. The package's sampler is not the cause (the
   posterior of the two hyperparameters integrated on a grid gives its means); the cause is not
   established. Do not describe M17 as reproduced, and do not replace the inputs of
-  `RisksAndUncertainty` (the authors' numbers) by the package's own.
+  `RisksAndUncertainty` (the authors' numbers) by the package's own: the differences look small
+  and cost the tables their digits. With the package's correlation and conversion the joint
+  panel has 6 of its 20 numbers to the printed digit (13 with the authors'); with the package's
+  references of December 2007 the two panels have 4 of 46 (42 with the authors'). The reading
+  of the tables holds, bar one tie among the Blackbook's weights (bvar §12.1, §12.2).
 - The marginal likelihood is a ratio, (5.4): the density of the sample with the artificial
   observations over that of the artificial observations alone. The shortcut that the second has
   no residuals fails for a `stationary` variable under the single-unit-root prior; the code
