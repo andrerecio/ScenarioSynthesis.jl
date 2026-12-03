@@ -1,6 +1,8 @@
 # ScenarioSynthesis.jl
 
 [![CI](https://github.com/andrerecio/ScenarioSynthesis.jl/actions/workflows/CI.yml/badge.svg?branch=main)](https://github.com/andrerecio/ScenarioSynthesis.jl/actions/workflows/CI.yml)
+[![Coverage](https://codecov.io/gh/andrerecio/ScenarioSynthesis.jl/branch/main/graph/badge.svg)](https://codecov.io/gh/andrerecio/ScenarioSynthesis.jl)
+[![Aqua QA](https://raw.githubusercontent.com/JuliaTesting/Aqua.jl/master/badge.svg)](https://github.com/JuliaTesting/Aqua.jl)
 [![Documentation, stable](https://img.shields.io/badge/docs-stable-blue.svg)](https://andrerecio.github.io/ScenarioSynthesis.jl/stable/)
 [![Documentation, dev](https://img.shields.io/badge/docs-dev-blue.svg)](https://andrerecio.github.io/ScenarioSynthesis.jl/dev/)
 

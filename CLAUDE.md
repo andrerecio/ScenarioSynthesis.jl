@@ -123,7 +123,9 @@ Tests are `@testitem`s (TestItems + TestItemRunner) in `test/test_*.jl`; `test/r
 
 CI (`.github/workflows/CI.yml`) runs the suite on Julia 1.10 and the current release and builds
 the documentation on every pull request; on `main` it deploys the site to `gh-pages`, and on a
-tag the pages of that version (`/stable/`, `/vX.Y.Z/`). `CompatHelper.yml` opens a pull request
+tag the pages of that version (`/stable/`, `/vX.Y.Z/`). The run on the current release measures
+coverage of `src/` and `ext/` and uploads it to Codecov (the secret `CODECOV_TOKEN`); a failed
+upload does not fail the run. `CompatHelper.yml` opens a pull request
 when a dependency leaves the bounds of a `Project.toml` (root, `test`, `docs`); CI does not start
 on those by itself: close and reopen one.
 
