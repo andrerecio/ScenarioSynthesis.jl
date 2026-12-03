@@ -273,7 +273,13 @@ Facts that are easy to get wrong:
   computation gives 226 to the printed digit, 26 within one unit of the last digit and 12 further
   away (ten of them effective sample sizes relative to the reference, six of those in Table 5).
   All twelve are within the sampling error of the authors' procedure (methodology §10.5). A
-  change that moves these counts has changed a result.
+  change that moves these counts has changed a result; the test of
+  `scripts/replicate_paper.jl` pins them.
+- One rule counts closeness for both papers (`agreement`, the same function in the two
+  replication scripts; the author's decision of 3 December 2026): the distance between the
+  published number and the *unrounded* exact value, in units of the last printed digit — at most
+  half a unit, at most one, more. Do not compare after rounding: 33.16 rounds to 33.2 but is 1.4
+  units from a published 33.3, and the second paper was counted that way until then (80/17/3).
 - ESS is `(mass'α)² / (α' C α)` from the design's cross-moment matrix `C = ∫ p_j p_k / p`, not a sum
   over nodes: the integrand of `C` can peak where the densities underflow, so it is accumulated in
   logs over a wider range than the stored nodes. `C[j, j] = Inf` (ESS exactly 0) is a legitimate
@@ -345,13 +351,15 @@ And for the second paper:
   export performance", [P] the reverse (same forecast, 1.9, so the same density). `Tealbook` and
   `RisksAndUncertainty` each follow their paper; do not merge them.
 - How close the replication of [P2] is: of the 100 numbers in the five panels of its three
-  result tables, 80 to the printed digit, 17 within one unit, 3 further away (effective sample
-  sizes against the Tealbook reference of 2018: 33.1/33.3, 39.7/39.9, 88.2/88.6). A change that
-  moves these counts has changed a result; the test of `scripts/replicate_risks.jl` pins them.
-  On four runs of 10⁶ draws every published number is within three standard deviations of the
-  runs, but those three sit at or just above the highest run: sampling accounts for them only
-  loosely, and the degrees of freedom of that reference (30.8) are the other candidate
-  (methodology §13.5).
+  result tables, 80 to the printed digit, 12 within one unit, 8 further away: five against the
+  Tealbook reference of 2018 (effective sample sizes 62.8/62.9, 33.1/33.3, 39.7/39.9, 88.2/88.6
+  and one EMR, 0.1359/0.137) and three effective sample sizes of the joint panel, each 0.1 away.
+  A change that moves these counts has changed a result; the test of
+  `scripts/replicate_risks.jl` pins them, panel by panel. On four runs of 10⁶ draws every
+  published number is within three standard deviations of the runs, but the five of the
+  Tealbook panel sit at or just above the highest run: sampling accounts for them only loosely,
+  and the degrees of freedom of that reference (30.8) are the other candidate (methodology
+  §13.5).
 - A shift and a tilt to the same median are different densities: the shift moves every
   percentile, the tilt leaves the tails where the baseline's are (Credit crunch: P85 0.85 against
   1.98; distance from the baseline 16.5% against 28.8%). `tilting_ess` in a result is the

@@ -811,9 +811,12 @@ TestItems with tags; `StableRNG` wherever random numbers are drawn.
 | December 2018, growth, two references | fitted references ($\nu=30.8$ for the Tealbook's) | Outlook-at-Risk: ESS% within 0.1, EMR 0.001, $\alpha^*$ 0.0015. Tealbook: ESS% within 0.3 (synthesis 0.5), the published values being estimates on draws |
 | December 2018, growth and inflation | converted percentiles, $\rho$ from [M2] | by the grid: ESS% within 0.2, EMR and $\alpha^*$ within 0.001; on $2\times10^4$ draws: weights within 0.01 of the grid; the unconverted CPI percentiles do *not* give the table |
 
-Of the 100 numbers the five panels print, 80 are reproduced to the digit, 17 within one unit and 3
-further away, all three effective sample sizes against the Tealbook reference. A change that
-moves these counts has changed a result.
+Of the 100 numbers the five panels print, 80 are reproduced to the digit, 12 within one unit and 8
+further away: five against the Tealbook reference (four effective sample sizes and one EMR) and
+three effective sample sizes of the joint panel. The distance is measured before rounding, by
+the rule that also counts the tables of [P] (226, 26 and 12 of 264): `agreement`, the same
+function in the two replication scripts, pinned by a test of each. A change that moves these
+counts has changed a result.
 
 Already established without any package code (methodology §10.5): from published one-decimal
 parameters, quadrature and the closed-form tilt reproduce the Dec-2007 panel of Table 4 — $\hat\alpha$

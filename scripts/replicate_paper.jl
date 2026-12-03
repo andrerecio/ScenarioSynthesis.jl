@@ -225,6 +225,27 @@ function replicate(case; n::Integer = 10^6, runs::Integer = 8, seed::Integer = 2
     return (; case.title, case.names, case.published, exact, sampled, authors)
 end
 
+"""
+    agreement(published, values)
+
+How many of the published numbers `values` reproduces: to the printed digit, within one unit of
+the last printed digit, further away.
+
+The distance is that between the published number and the unrounded value. "To the printed
+digit" is half a unit of the last printed digit or less, so that the published number is the
+value rounded; "within one unit" is one unit or less. The same rule counts the tables of the
+second paper, in `scripts/replicate_risks.jl`.
+"""
+function agreement(published, values)
+    counts = [0, 0, 0]
+    for c in axes(published, 2), i in axes(published, 1)
+        isnan(published[i, c]) && continue
+        distance = abs(values[i, c] - published[i, c]) * 10.0^DECIMALS[c]      # in units of the last digit
+        counts[distance <= 0.5 + 1.0e-9 ? 1 : distance <= 1 + 1.0e-9 ? 2 : 3] += 1
+    end
+    return counts
+end
+
 cell(x, decimals) = isnan(x) ? "" : @sprintf("%.*f", decimals, round(x; digits = decimals) + 0.0)
 
 function print_table(io, names, values; decimals = DECIMALS)
@@ -273,6 +294,10 @@ function report(io, r; n, runs)
                                   lowest[i, 5], highest[i, 5]], 1), 11)))
     end
 
+    same, close, far = agreement(r.published, r.exact)
+    println(io, "\nOf the ", same + close + far, " published numbers, the exact computation gives ", same,
+            " to the printed digit, ", close, " within one unit of the last digit, ", far, " further away.")
+
     # Published entries that the authors' procedure does not account for: further from the
     # average of the runs than three of their standard deviations, allowing for rounding.
     deviation = sqrt.(dropdims(sum(abs2, r.authors .- average; dims = 3); dims = 3) ./ max(runs - 1, 1))
@@ -288,10 +313,10 @@ function report(io, r; n, runs)
                                 cell(r.exact[i, c], DECIMALS[c] + 1)))
     end
     if isempty(outside)
-        println(io, "\nEvery published entry is within three standard deviations of the average of the ",
+        println(io, "Every published entry is within three standard deviations of the average of the ",
                 runs, " runs of the authors' procedure, allowing for rounding.")
     else
-        println(io, "\nPublished entries more than three standard deviations from the average of the ",
+        println(io, "Published entries more than three standard deviations from the average of the ",
                 runs, " runs of the authors' procedure:")
         foreach(line -> println(io, line), outside)
     end
@@ -304,9 +329,15 @@ function main(args = ARGS; io = stdout)
     println(io, "Scenario Synthesis and Macroeconomic Risk: Tables 4 to 6")
     println(io, "ET%: effective sample size relative to the baseline; IS%: relative to the reference;")
     println(io, "EMR: expected misclassification rate; MLE, Mode: maximum-likelihood and posterior-mode weights.")
+    total = [0, 0, 0]
     for (k, case) in enumerate(cases())
-        report(io, replicate(case; n, runs, seed = 2025 + 100k); n, runs)
+        r = replicate(case; n, runs, seed = 2025 + 100k)
+        report(io, r; n, runs)
+        total .+= agreement(r.published, r.exact)
     end
+    println(io, "\nAll four tables: of the ", sum(total), " published numbers, the exact computation gives ",
+            total[1], " to the printed digit, ", total[2], " within one unit of the last digit, ", total[3],
+            " further away.")
     return nothing
 end
 

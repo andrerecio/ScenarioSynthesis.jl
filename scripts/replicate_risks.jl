@@ -148,13 +148,18 @@ end
 
 How many of the published numbers `values` reproduces: to the printed digit, within one unit of
 the last printed digit, further away.
+
+The distance is that between the published number and the unrounded value. "To the printed
+digit" is half a unit of the last printed digit or less, so that the published number is the
+value rounded; "within one unit" is one unit or less. The same rule counts the tables of the
+first paper, in `scripts/replicate_paper.jl`.
 """
 function agreement(published, values)
     counts = [0, 0, 0]
     for c in axes(published, 2), i in axes(published, 1)
         isnan(published[i, c]) && continue
-        distance = abs(round(values[i, c]; digits = DECIMALS[c]) - published[i, c]) * 10.0^DECIMALS[c]
-        counts[distance < 0.5 ? 1 : distance < 1.5 ? 2 : 3] += 1
+        distance = abs(values[i, c] - published[i, c]) * 10.0^DECIMALS[c]      # in units of the last digit
+        counts[distance <= 0.5 + 1.0e-9 ? 1 : distance <= 1 + 1.0e-9 ? 2 : 3] += 1
     end
     return counts
 end

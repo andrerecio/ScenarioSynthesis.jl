@@ -276,5 +276,18 @@ end
     @test occursin("Table 4, December 2007", text)
     @test occursin("Authors' procedure, average of 2 runs of 50000 draws", text)
     @test occursin("Largest difference from the published table", text)
+    @test occursin("Of the 74 published numbers, the exact computation gives 67 to the printed digit, " *
+                   "6 within one unit of the last digit, 1 further away.", text)
     @test length(Core.eval(replication, :(cases()))) == 4
+
+    # How close the exact computation is to the 264 numbers the paper prints in Tables 4 to 6.
+    # The counts are those the documentation states, by the rule of `agreement`: the distance
+    # between the published number and the unrounded value, in units of the last printed digit.
+    counts = Core.eval(replication, :([agreement(case.published,
+                                                 table(synthesize(case.reference, case.baseline, scenarios(case))))
+                                       for case in cases()]))
+    @test counts == [[67, 6, 1], [47, 8, 3], [46, 6, 6], [66, 6, 2]]
+    @test sum(counts) == [226, 26, 12]
+    @test Core.eval(replication, :(agreement([0.4 1.3 2.5 28.7 62.6 0.41 0.31 0.27],
+                                             [0.35 1.36 2.61 28.7 62.6 0.41 0.31 0.27]))) == [6, 1, 1]
 end

@@ -4,6 +4,17 @@ Changes that matter to someone using the package. Versions follow
 [semantic versioning](https://semver.org); before 1.0 a change of the second number may break
 code written for the one before.
 
+## Unreleased
+
+No change to the package or to any result.
+
+- One rule now counts how close the published numbers of both papers are to the exact ones: the
+  distance between the published number and the exact value before rounding, at most half a
+  unit of the last printed digit, at most one unit, or more. The second paper had been counted
+  after rounding. By the common rule its 100 numbers are 80 to the printed digit, 12 within one
+  unit and 8 further away, where 0.2.0 said 80, 17 and 3; the first paper stays at 226, 26 and
+  12 of 264. Both replication scripts print the count, and a test pins each.
+
 ## 0.2.0 — 2026-12-02
 
 The method of the authors' second paper, Adrian, Giannone, Luciani and West (2026), *Risks and

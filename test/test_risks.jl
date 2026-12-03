@@ -320,6 +320,12 @@ end
     end
     @test Core.eval(replication, :(agreement($(result.published), $(result.published)))) == [23, 0, 0]
     @test Core.eval(replication, :(agreement($(result.published), $(result.exact)))) == [22, 1, 0]
+    # The rule: the distance between the published number and the unrounded value, half a unit
+    # of the last printed digit or less, one unit or less, more. 33.16 is 1.4 units from 33.3,
+    # although it rounds to 33.2. The script for the first paper counts in the same way.
+    @test Core.eval(replication, :(agreement([33.3 0.137 0.238], [33.16 0.1359 0.2384]))) == [1, 0, 2]
+    @test Core.eval(replication, :(agreement([33.3 0.137 0.238], [33.21 0.1361 0.2375]))) == [1, 2, 0]
+    @test Core.eval(replication, :(agreement([33.3 0.137 NaN], [33.25 0.1375 0.5]))) == [2, 0, 0]
 
     # The whole report, on very few draws: the five panels, and how close the exact computation
     # is to the hundred numbers the paper prints. The counts are those the documentation states.
@@ -331,5 +337,7 @@ end
     @test all(title -> occursin(title, report), titles)
     @test occursin("Skew-t parameters: printed in the paper, and used here", report)
     @test occursin("of the 100 published numbers, the exact computation gives 80 to the printed digit, " *
-                   "17 within one unit of the last digit, 3 further away", report)
+                   "12 within one unit of the last digit, 8 further away", report)
+    counts = Core.eval(replication, :([agreement(case.published, table(synthesis(case))) for case in cases()]))
+    @test counts == [[22, 1, 0], [20, 3, 0], [15, 2, 0], [10, 2, 5], [13, 4, 3]]
 end
