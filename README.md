@@ -13,7 +13,7 @@ It implements both papers the authors have written on the method: the one above,
 Uncertainty in Monetary Policy* (2026), which builds the scenario densities in another way and
 analyses growth and inflation jointly: see [Two papers](#two-papers).
 
-> **Status: version 0.2.0.** The method of the first paper works end to end for one outcome
+> **Status: version 0.2.1.** The method of the first paper works end to end for one outcome
 > variable, from published percentiles to the result table: skew-$t$ densities fitted to percentiles, scenario
 > densities from point forecasts, the backstop scenario, the concordance measures and the optimal
 > weights, by deterministic quadrature or, as in the paper, on draws from the reference. The tables
@@ -40,10 +40,10 @@ The pages for the code on `main` are under
 The package is not registered. From the Julia package prompt (`]`):
 
 ```
-pkg> add https://github.com/andrerecio/ScenarioSynthesis.jl#v0.2.0
+pkg> add https://github.com/andrerecio/ScenarioSynthesis.jl#v0.2.1
 ```
 
-Without `#v0.2.0` you get the current state of `main`.
+Without `#v0.2.1` you get the current state of `main`.
 
 Julia 1.10 or later. Plots need a [Makie](https://docs.makie.org) backend such as CairoMakie,
 installed separately.

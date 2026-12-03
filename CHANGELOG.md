@@ -4,7 +4,7 @@ Changes that matter to someone using the package. Versions follow
 [semantic versioning](https://semver.org); before 1.0 a change of the second number may break
 code written for the one before.
 
-## Unreleased
+## 0.2.1 — 2026-12-03
 
 No change to the package or to any result.
 
