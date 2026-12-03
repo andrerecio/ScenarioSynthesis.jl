@@ -370,6 +370,14 @@ In version 0.2.0 — the method of *Risks and Uncertainty in Monetary Policy*:
 - the inputs of that paper's case study, the replication of its tables, and its Figures 3 to 9
   redrawn.
 
+On the development branch, not yet in a release:
+
+- the Bayesian vector autoregression with which the second paper prepares its inputs (the
+  correlation of its copula, the quantiles for its conversion of CPI into core PCE inflation):
+  the priors of Giannone, Lenza and Primiceri (2015), with `fit_bvar`, `bvar_draws` and
+  `bvar_forecast`. The package ships no data for it; its specification is
+  [`docs/method/bvar.md`](docs/method/bvar.md).
+
 Not implemented, and not planned for the moment:
 
 - Entropic tilting of a joint density on percentiles of its variables, which the first paper
@@ -424,6 +432,9 @@ Adrian, T., Giannone, D., Luciani, M. and West, M. (2025). *Scenario Synthesis a
 Adrian, T., Giannone, D., Luciani, M. and West, M. (2026). *Risks and Uncertainty in Monetary Policy.*
 [arXiv:2606.16708](https://arxiv.org/abs/2606.16708). Also Finance and Economics Discussion Series
 2026-061, Board of Governors of the Federal Reserve System.
+
+Giannone, D., Lenza, M. and Primiceri, G. E. (2015). Prior selection for vector autoregressions.
+*Review of Economics and Statistics* 97(2), 436–451.
 
 This package is an independent implementation and is not affiliated with the authors or their
 institutions.

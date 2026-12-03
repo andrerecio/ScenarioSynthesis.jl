@@ -4,6 +4,16 @@ Changes that matter to someone using the package. Versions follow
 [semantic versioning](https://semver.org); before 1.0 a change of the second number may break
 code written for the one before.
 
+## Unreleased
+
+- **A Bayesian vector autoregression.** The second paper takes the correlation of its copula and
+  the quantiles for its conversion of CPI into core PCE inflation from a large vector
+  autoregression with the priors of Giannone, Lenza and Primiceri (2015). That model is now in
+  the package: `fit_bvar` finds the mode of the hyperparameters of the Minnesota,
+  sum-of-coefficients and single-unit-root priors, `bvar_draws` samples them and the
+  coefficients, and `bvar_forecast` simulates the model forward. The package ships no data for
+  it; the inputs of the second paper stay as numbers.
+
 ## 0.2.1 — 2026-12-03
 
 No change to the package or to any result.

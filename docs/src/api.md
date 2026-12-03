@@ -88,3 +88,8 @@ ScenarioSynthesis.Tealbook
 ScenarioSynthesis.RisksAndUncertainty
 ScenarioSynthesis.RisksAndUncertainty.core_pce_percentiles
 ```
+
+## The vector autoregression
+
+[`fit_bvar`](@ref), [`bvar_draws`](@ref) and [`bvar_forecast`](@ref) are documented on
+[their own page](bvar.md).

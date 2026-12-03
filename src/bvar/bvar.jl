@@ -1,0 +1,633 @@
+# The Bayesian vector autoregression of Giannone, Lenza and Primiceri (2015), with the
+# hyperparameters of its priors estimated: docs/method/bvar.md, cited below as "bvar §n".
+# Written from the formulas there; no code of the authors' package is adapted.
+
+const _BVAR_BOUNDS = (lambda = (1.0e-4, 5.0), mu = (1.0e-4, 50.0), delta = (1.0e-4, 50.0), alpha = (0.1, 5.0))
+
+# The gamma density with a given mode and standard deviation: bvar (6.2).
+function _gamma_from_mode(mode, sd)
+    r = mode^2 / sd^2
+    shape = (2 + r + sqrt((4 + r) * r)) / 2
+    return Distributions.Gamma(shape, sqrt(sd^2 / shape))
+end
+
+const _BVAR_HYPERPRIORS = (lambda = _gamma_from_mode(0.2, 0.4), mu = _gamma_from_mode(1.0, 1.0),
+                           delta = _gamma_from_mode(1.0, 1.0),
+                           psi = Distributions.InverseGamma(0.02^2, 0.02^2))
+
+# The data of a model and the choices that define its prior. `Y` and `X` are the sample after
+# the first `lags` observations, which are kept in `initial`.
+struct _BVARModel
+    Y::Matrix{Float64}
+    X::Matrix{Float64}
+    initial::Matrix{Float64}
+    lags::Int
+    ybar::Vector{Float64}                  # average of the initial observations
+    prior_mean::Matrix{Float64}            # b of bvar (4.2)
+    ar_variance::Vector{Float64}           # residual variances of first-order autoregressions
+    constant_variance::Float64
+    sum_of_coefficients::Bool
+    single_unit_root::Bool
+    estimate_psi::Bool
+    estimate_alpha::Bool
+    hyperpriors::Bool
+    stationary::Vector{Int}
+end
+
+_nvariables(m::_BVARModel) = size(m.Y, 2)
+_dof(m::_BVARModel) = _nvariables(m) + 2
+
+# Regressors of a vector autoregression with a constant: the row of period t is
+# (1, y_{t-1}', …, y_{t-p}'), for t = p + 1, …, size(data, 1).
+function _lagged(data::AbstractMatrix, p::Integer)
+    total, n = size(data)
+    X = ones(total - p, 1 + n * p)
+    for s in 1:p, j in 1:n, t in 1:(total - p)
+        X[t, 1 + (s - 1) * n + j] = data[p + t - s, j]
+    end
+    return X
+end
+
+# Residual variance of y_t = a + ρ y_{t-1} + e_t, with the degrees-of-freedom correction.
+function _ar1_variance(y::AbstractVector)
+    T = length(y)
+    Z = hcat(ones(T - 1), y[1:(T - 1)])
+    e = y[2:T] - Z * (Z \ y[2:T])
+    return dot(e, e) / (T - 3)
+end
+
+function _bvar_model(data::AbstractMatrix{<:Real}; lags::Integer, sum_of_coefficients::Bool, single_unit_root::Bool,
+                     estimate_psi::Bool, estimate_alpha::Bool, hyperpriors::Bool, stationary,
+                     constant_variance::Real)
+    total, n = size(data)
+    lags >= 1 || throw(ArgumentError("`lags` must be at least 1"))
+    all(isfinite, data) || throw(ArgumentError("the data have missing or infinite values"))
+    total - lags >= 4 ||
+        throw(ArgumentError("$total observations are too few for $lags lags: at least $(lags + 4) are needed"))
+    stationary = sort!(collect(Int, stationary))
+    all(in(1:n), stationary) && allunique(stationary) ||
+        throw(ArgumentError("`stationary` must hold distinct positions of variables, between 1 and $n"))
+    constant_variance > 0 || throw(ArgumentError("`constant_variance` must be positive"))
+    data = Matrix{Float64}(data)
+    Y = data[(lags + 1):end, :]
+    b = zeros(1 + n * lags, n)
+    for i in 1:n
+        b[1 + i, i] = i in stationary ? 0.0 : 1.0
+    end
+    variances = [_ar1_variance(view(Y, :, i)) for i in 1:n]
+    for i in 1:n
+        spread = maximum(view(Y, :, i)) - minimum(view(Y, :, i))
+        spread > 0 && variances[i] > (1.0e-10 * spread)^2 ||
+            throw(ArgumentError("variable $i is constant, or an exact function of its own lag"))
+    end
+    return _BVARModel(Y, _lagged(data, lags), data[1:lags, :], lags, vec(sum(data[1:lags, :]; dims = 1)) ./ lags,
+                      b, variances, Float64(constant_variance), sum_of_coefficients, single_unit_root,
+                      estimate_psi, estimate_alpha, hyperpriors, stationary)
+end
+
+# ---------------------------------------------------------------------------------------------
+# Hyperparameters: the estimated ones as a vector, in the order λ, ψ, δ, μ, α
+# ---------------------------------------------------------------------------------------------
+
+function _free(m::_BVARModel)
+    names = [:lambda]
+    m.estimate_psi && append!(names, fill(:psi, _nvariables(m)))
+    m.single_unit_root && push!(names, :delta)
+    m.sum_of_coefficients && push!(names, :mu)
+    m.estimate_alpha && push!(names, :alpha)
+    return names
+end
+
+function _bounds(m::_BVARModel)
+    lower, upper = Float64[], Float64[]
+    seen = 0
+    for name in _free(m)
+        if name === :psi
+            seen += 1
+            push!(lower, m.ar_variance[seen] / 100)
+            push!(upper, m.ar_variance[seen] * 100)
+        else
+            push!(lower, first(_BVAR_BOUNDS[name]))
+            push!(upper, last(_BVAR_BOUNDS[name]))
+        end
+    end
+    return lower, upper
+end
+
+function _start(m::_BVARModel)
+    start = Float64[]
+    seen = 0
+    for name in _free(m)
+        if name === :psi
+            seen += 1
+            push!(start, m.ar_variance[seen])
+        else
+            push!(start, name === :lambda ? 0.2 : name === :alpha ? 2.0 : 1.0)
+        end
+    end
+    return start
+end
+
+# All hyperparameters, with those that are not estimated at their fixed values. `mu` and `delta`
+# are `Inf` when their prior is off.
+function _hyperparameters(m::_BVARModel, γ::AbstractVector)
+    n = _nvariables(m)
+    i = 1
+    lambda = γ[i]
+    psi = m.estimate_psi ? collect(Float64, γ[(i + 1):(i + n)]) : (_dof(m) - n - 1) .* m.ar_variance
+    m.estimate_psi && (i += n)
+    delta = m.single_unit_root ? γ[i += 1] : Inf
+    mu = m.sum_of_coefficients ? γ[i += 1] : Inf
+    alpha = m.estimate_alpha ? γ[i += 1] : 2.0
+    return (; lambda = Float64(lambda), mu = Float64(mu), delta = Float64(delta), psi, alpha = Float64(alpha))
+end
+
+# ---------------------------------------------------------------------------------------------
+# The conjugate model given the hyperparameters: bvar §4, §5 and §7.1
+# ---------------------------------------------------------------------------------------------
+
+# Prior variances of the coefficients of one equation, up to the residual variance: bvar (4.2).
+function _omega(m::_BVARModel, h)
+    n, p = _nvariables(m), m.lags
+    ω = Vector{Float64}(undef, 1 + n * p)
+    ω[1] = m.constant_variance
+    for s in 1:p, j in 1:n
+        ω[1 + (s - 1) * n + j] = (_dof(m) - n - 1) * h.lambda^2 / (s^h.alpha * h.psi[j])
+    end
+    return ω
+end
+
+# The artificial observations of the sum-of-coefficients and single-unit-root priors:
+# bvar (4.3) and (4.4).
+function _artificial(m::_BVARModel, h)
+    n, p = _nvariables(m), m.lags
+    rows = (m.sum_of_coefficients ? n : 0) + (m.single_unit_root ? 1 : 0)
+    Yd, Xd = zeros(rows, n), zeros(rows, 1 + n * p)
+    r = 0
+    if m.single_unit_root
+        r += 1
+        Xd[r, 1] = 1 / h.delta
+        for j in 1:n
+            Yd[r, j] = m.ybar[j] / h.delta
+            for s in 1:p
+                Xd[r, 1 + (s - 1) * n + j] = m.ybar[j] / h.delta
+            end
+        end
+    end
+    if m.sum_of_coefficients
+        for j in 1:n
+            Yd[r + j, j] = j in m.stationary ? 0.0 : m.ybar[j] / h.mu
+            for s in 1:p
+                Xd[r + j, 1 + (s - 1) * n + j] = m.ybar[j] / h.mu
+            end
+        end
+    end
+    return Yd, Xd
+end
+
+# A sample (Y, X) under the prior (4.1): posterior mean of the coefficients, the matrix S of
+# (5.1), the triangular factor R with R'R = X'X + Ω⁻¹, and the logarithm of (5.3). The prior
+# enters as further rows of the sample, (7.1), so that X'X is never formed.
+function _conjugate(Y::AbstractMatrix, X::AbstractMatrix, b::AbstractMatrix, ω::AbstractVector,
+                    ψ::AbstractVector, d::Integer)
+    T, n = size(Y)
+    k = length(ω)
+    Xs, Ys = Matrix{Float64}(undef, T + k, k), Matrix{Float64}(undef, T + k, n)
+    Xs[1:T, :] .= X
+    Ys[1:T, :] .= Y
+    fill!(view(Xs, (T + 1):(T + k), :), 0.0)
+    for i in 1:k
+        w = 1 / sqrt(ω[i])
+        Xs[T + i, i] = w
+        for j in 1:n
+            Ys[T + i, j] = w * b[i, j]
+        end
+    end
+    F = qr(Xs)
+    B = F \ Ys
+    E = Ys - Xs * B
+    S = Symmetric(E' * E)
+    R = UpperTriangular(Matrix(F.R))
+    logdet_precision = 2 * sum(log ∘ abs, diag(R))
+    scaled = Symmetric(I + S ./ sqrt.(ψ * ψ'))
+    logdet_scale = sum(log, ψ) + logdet(cholesky(scaled))
+    logm = -n * T * log(π) / 2 + sum(loggamma((T + d - j) / 2) - loggamma((d - j) / 2) for j in 0:(n - 1)) -
+           n * sum(log, ω) / 2 + d * sum(log, ψ) / 2 - n * logdet_precision / 2 - (T + d) * logdet_scale / 2
+    return (; B, S, R, logm)
+end
+
+# Everything that depends on the hyperparameters: the posterior of bvar (5.2) and the logarithm
+# of the marginal likelihood (5.4).
+function _posterior(m::_BVARModel, h)
+    ω = _omega(m, h)
+    Yd, Xd = _artificial(m, h)
+    d = _dof(m)
+    full = _conjugate(vcat(m.Y, Yd), vcat(m.X, Xd), m.prior_mean, ω, h.psi, d)
+    normalising = isempty(Yd) ? 0.0 : _conjugate(Yd, Xd, m.prior_mean, ω, h.psi, d).logm
+    scale = Symmetric(Matrix(full.S) + Diagonal(h.psi))
+    return (; coefficients = full.B, scale, R = full.R, dof = size(m.Y, 1) + size(Yd, 1) + d,
+            logml = full.logm - normalising)
+end
+
+function _log_hyperprior(m::_BVARModel, h)
+    m.hyperpriors || return 0.0
+    n = _nvariables(m)
+    total = Distributions.logpdf(_BVAR_HYPERPRIORS.lambda, h.lambda)
+    m.sum_of_coefficients && (total += Distributions.logpdf(_BVAR_HYPERPRIORS.mu, h.mu))
+    m.single_unit_root && (total += Distributions.logpdf(_BVAR_HYPERPRIORS.delta, h.delta))
+    if m.estimate_psi
+        total += sum(x -> Distributions.logpdf(_BVAR_HYPERPRIORS.psi, x / (_dof(m) - n - 1)), h.psi)
+    end
+    return total
+end
+
+_inside(γ, lower, upper) = all(lower[i] <= γ[i] <= upper[i] for i in eachindex(γ))
+
+# Logarithm of the posterior density of the estimated hyperparameters, up to a constant:
+# bvar (6.1). `-Inf` outside the bounds.
+function _log_posterior(m::_BVARModel, γ::AbstractVector, lower, upper)
+    _inside(γ, lower, upper) || return -Inf, nothing
+    h = _hyperparameters(m, γ)
+    posterior = _posterior(m, h)
+    return posterior.logml + _log_hyperprior(m, h), posterior
+end
+
+# ---------------------------------------------------------------------------------------------
+# The mode: bvar §7.2
+# ---------------------------------------------------------------------------------------------
+
+function _central_gradient(f, x; step = 1.0e-4)
+    g = similar(x)
+    for i in eachindex(x)
+        h = step * max(1.0, abs(x[i]))
+        xi = x[i]
+        x[i] = xi + h
+        up = f(x)
+        x[i] = xi - h
+        down = f(x)
+        x[i] = xi
+        g[i] = (up - down) / (2h)
+    end
+    return g
+end
+
+# Minimum of a smooth function by BFGS with a backtracking line search and gradients by central
+# differences. Returns the point, the value, whether it converged and the iterations taken.
+function _bfgs(f, x0::Vector{Float64}; gtol = 1.0e-5, maxiter = 1000)
+    x = copy(x0)
+    fx = f(x)
+    isfinite(fx) || throw(ArgumentError("the objective is not finite at the starting point"))
+    g = _central_gradient(f, x)
+    H = Matrix{Float64}(I, length(x), length(x))
+    for iteration in 1:maxiter
+        norm(g, Inf) <= gtol && return x, fx, true, iteration - 1
+        direction = -(H * g)
+        slope = dot(direction, g)
+        if slope >= 0                                  # not a descent direction: start again
+            H .= Matrix{Float64}(I, length(x), length(x))
+            direction, slope = -g, -dot(g, g)
+        end
+        step, xnew, fnew = 1.0, x, fx
+        accepted = false
+        for _ in 1:60
+            xnew = x + step * direction
+            fnew = f(xnew)
+            if isfinite(fnew) && fnew <= fx + 1.0e-4 * step * slope
+                accepted = true
+                break
+            end
+            step /= 2
+        end
+        # No lower value along the direction: the differences of the objective are at the level
+        # of its rounding error. Converged if the gradient is small all the same.
+        accepted || return x, fx, norm(g, Inf) <= 100 * gtol, iteration
+        gnew = _central_gradient(f, xnew)
+        s, y = xnew - x, gnew - g
+        sy = dot(s, y)
+        if sy > 1.0e-12 * norm(s) * norm(y)
+            ρ = 1 / sy
+            V = I - ρ * s * y'
+            H .= V * H * V' + ρ * s * s'
+        end
+        x, fx, g = xnew, fnew, gnew
+    end
+    return x, fx, false, maxiter
+end
+
+# Hessian by central differences, each coordinate with a step proportional to `steps`.
+function _central_hessian(f, x::Vector{Float64}, steps::Vector{Float64})
+    n = length(x)
+    H = Matrix{Float64}(undef, n, n)
+    fx = f(x)
+    shifted(i, a, j, b) = (z = copy(x); z[i] += a; z[j] += b; f(z))
+    for i in 1:n
+        H[i, i] = (shifted(i, steps[i], i, 0.0) - 2fx + shifted(i, -steps[i], i, 0.0)) / steps[i]^2
+        for j in (i + 1):n
+            H[i, j] = H[j, i] = (shifted(i, steps[i], j, steps[j]) - shifted(i, steps[i], j, -steps[j]) -
+                                 shifted(i, -steps[i], j, steps[j]) + shifted(i, -steps[i], j, -steps[j])) /
+                                (4 * steps[i] * steps[j])
+        end
+    end
+    return H
+end
+
+"""
+    BVARFit
+
+A Bayesian vector autoregression with the hyperparameters of its priors at their posterior
+mode, as returned by [`fit_bvar`](@ref).
+
+- `hyperparameters`: `(lambda, mu, delta, psi, alpha)` at the mode — the overall tightness of the
+  Minnesota prior, the tightness of the sum-of-coefficients and of the single-unit-root priors
+  (`Inf` for one that is off), the scale of the prior on the residual covariance and the decay
+  of the prior variance with the lag;
+- `coefficients`: posterior mean of the coefficients given those hyperparameters, one column an
+  equation; its rows are the constant, then the coefficients on the first lag of every
+  variable, on the second, and so on;
+- `covariance`: posterior mode of the residual covariance matrix;
+- `logposterior`: logarithm of the posterior density of the hyperparameters at the mode, up to
+  a constant, and `logml` the logarithm of the marginal likelihood there;
+- `names`: the estimated hyperparameters, in the order of `mode`, of `curvature` and of the
+  chain of [`bvar_draws`](@ref);
+- `curvature`: Hessian of minus `logposterior` at the mode;
+- `converged`, `iterations`: of the search for the mode.
+"""
+struct BVARFit
+    model::_BVARModel
+    hyperparameters::NamedTuple{(:lambda, :mu, :delta, :psi, :alpha),
+                                Tuple{Float64,Float64,Float64,Vector{Float64},Float64}}
+    coefficients::Matrix{Float64}
+    covariance::Matrix{Float64}
+    logposterior::Float64
+    logml::Float64
+    names::Vector{Symbol}
+    mode::Vector{Float64}
+    curvature::Matrix{Float64}
+    converged::Bool
+    iterations::Int
+end
+
+function Base.show(io::IO, fit::BVARFit)
+    m = fit.model
+    h = fit.hyperparameters
+    print(io, "BVARFit(", _nvariables(m), " variables, ", m.lags, " lags, ", size(m.Y, 1),
+          " observations; lambda = ", round(h.lambda; sigdigits = 4))
+    m.sum_of_coefficients && print(io, ", mu = ", round(h.mu; sigdigits = 4))
+    m.single_unit_root && print(io, ", delta = ", round(h.delta; sigdigits = 4))
+    m.estimate_alpha && print(io, ", alpha = ", round(h.alpha; sigdigits = 4))
+    print(io, fit.converged ? ")" : "; not converged)")
+    return nothing
+end
+
+"""
+    fit_bvar(data; lags, sum_of_coefficients = true, single_unit_root = true,
+             estimate_psi = true, estimate_alpha = false, hyperpriors = true,
+             stationary = Int[], constant_variance = 1e7)
+
+The Bayesian vector autoregression of Giannone, Lenza and Primiceri (2015) on `data`, a matrix
+with one row a period and one column a variable, already transformed (logarithms, levels).
+
+The prior is the Minnesota prior — each variable a random walk, with coefficients shrunk the
+harder the more distant the lag — with, if asked, the sum-of-coefficients and the
+single-unit-root priors. How tight each is, is not set by hand: it is a hyperparameter with a
+prior of its own, and `fit_bvar` finds the mode of their posterior, which the closed form of
+the marginal likelihood makes cheap. The result is a [`BVARFit`](@ref); [`bvar_draws`](@ref)
+then samples the hyperparameters and the coefficients, and [`bvar_forecast`](@ref) simulates
+the model forward.
+
+- `lags`: the number of lags; the first `lags` rows of `data` are initial conditions.
+- `sum_of_coefficients`, `single_unit_root`: which of the two priors are on.
+- `estimate_psi`: whether the scale of the prior on the residual covariance is estimated, or
+  set to the residual variances of first-order autoregressions. With data in percent rather
+  than in the units the authors' prior for it assumes, `false` is the safer choice.
+- `estimate_alpha`: whether the decay with the lag is estimated, or set to 2.
+- `hyperpriors`: whether the hyperparameters have the authors' priors, or flat ones.
+- `stationary`: positions of the variables with a prior mean of 0, not 1, on their own first
+  lag.
+- `constant_variance`: prior variance of the constants.
+
+The run behind *Risks and Uncertainty in Monetary Policy* is
+`fit_bvar(data; lags = 5, single_unit_root = false, estimate_psi = false)`.
+"""
+function fit_bvar(data::AbstractMatrix{<:Real}; lags::Integer, sum_of_coefficients::Bool = true,
+                  single_unit_root::Bool = true, estimate_psi::Bool = true, estimate_alpha::Bool = false,
+                  hyperpriors::Bool = true, stationary = Int[], constant_variance::Real = 1.0e7)
+    m = _bvar_model(data; lags, sum_of_coefficients, single_unit_root, estimate_psi, estimate_alpha,
+                    hyperpriors, stationary, constant_variance)
+    lower, upper = _bounds(m)
+    # The search is over θ = log((γ - lower) / (upper - γ)), which is unconstrained: bvar §7.2.
+    natural(θ) = lower .+ (upper .- lower) ./ (1 .+ exp.(-θ))
+    objective(θ) = -first(_log_posterior(m, natural(θ), lower, upper))
+    start = _start(m)
+    θ, _, converged, iterations = _bfgs(objective, log.((start .- lower) ./ (upper .- start)))
+    γ = natural(θ)
+    value, posterior = _log_posterior(m, γ, lower, upper)
+    # Curvature in γ, with steps that stay inside the bounds.
+    steps = [min(1.0e-3 * max(abs(γ[i]), 1.0e-3), (γ[i] - lower[i]) / 2, (upper[i] - γ[i]) / 2) for i in eachindex(γ)]
+    curvature = if all(>(0), steps)
+        -_central_hessian(z -> first(_log_posterior(m, z, lower, upper)), γ, steps)
+    else
+        fill(NaN, length(γ), length(γ))                # the mode is on a bound
+    end
+    n = _nvariables(m)
+    return BVARFit(m, _hyperparameters(m, γ), posterior.coefficients,
+                   Matrix(posterior.scale) ./ (posterior.dof + n + 1), value, posterior.logml, _free(m), γ,
+                   curvature, converged, iterations)
+end
+
+# ---------------------------------------------------------------------------------------------
+# The sampler: bvar §7.3
+# ---------------------------------------------------------------------------------------------
+
+# Covariance of the random-walk proposal: the inverse of the curvature at the mode, made
+# positive definite through its eigenvalues.
+function _proposal_covariance(fit::BVARFit)
+    all(isfinite, fit.curvature) ||
+        throw(ArgumentError("the mode of the hyperparameters is on a bound of its range, where the " *
+                            "curvature that scales the sampler is not defined: " *
+                            join(string.(fit.names, " = ", round.(fit.mode; sigdigits = 4)), ", ")))
+    decomposition = eigen(Symmetric(fit.curvature))
+    values = abs.(decomposition.values)
+    floor = maximum(values) * 1.0e-10
+    return Symmetric(decomposition.vectors * Diagonal(1 ./ max.(values, floor)) * decomposition.vectors')
+end
+
+# One draw of (B, Σ) from bvar (5.2), into `B` and `Σ`.
+function _draw_coefficients!(B, Σ, rng::AbstractRNG, posterior, wishart)
+    Σ .= rand(rng, wishart)
+    L = cholesky(Symmetric(Σ)).L
+    Z = randn(rng, size(B))
+    B .= posterior.coefficients .+ (posterior.R \ Z) * L'
+    return nothing
+end
+
+# Runs the sampler and calls `visit(m, B, Σ, γ)` on each of the `draws` retained iterations.
+# Returns the acceptance rate over them.
+function _sample(visit, rng::AbstractRNG, fit::BVARFit, draws::Integer, burnin::Integer, scale::Real)
+    draws >= 1 || throw(ArgumentError("the number of draws must be positive"))
+    burnin >= 0 || throw(ArgumentError("`burnin` cannot be negative"))
+    scale > 0 || throw(ArgumentError("`scale` must be positive"))
+    m = fit.model
+    lower, upper = _bounds(m)
+    # The step of a random-walk Metropolis algorithm that is efficient on a normal target:
+    # 2.38 / √q standard deviations of the target, for q parameters (bvar §7.3).
+    unit = 2.38 / sqrt(length(fit.mode))
+    step = cholesky(Symmetric((scale * unit)^2 .* Matrix(_proposal_covariance(fit)))).L
+    wishart(posterior) = Distributions.InverseWishart(posterior.dof, Matrix(posterior.scale))
+    γ, value, posterior = copy(fit.mode), -Inf, nothing
+    for _ in 1:1000                                    # a starting point inside the bounds
+        γ = fit.mode + step * randn(rng, length(γ))
+        value, posterior = _log_posterior(m, γ, lower, upper)
+        isfinite(value) && break
+    end
+    isfinite(value) || throw(ArgumentError("no starting point inside the bounds: lower `scale`"))
+    distribution = wishart(posterior)
+    n, k = _nvariables(m), size(m.X, 2)
+    B, Σ = Matrix{Float64}(undef, k, n), Matrix{Float64}(undef, n, n)
+    accepted = 0
+    for iteration in 1:(burnin + draws)
+        candidate = γ + step * randn(rng, length(γ))
+        new_value, new_posterior = _log_posterior(m, candidate, lower, upper)
+        if log(rand(rng)) < new_value - value
+            γ, value, posterior = candidate, new_value, new_posterior
+            distribution = wishart(posterior)
+            iteration > burnin && (accepted += 1)
+        end
+        if iteration > burnin
+            _draw_coefficients!(B, Σ, rng, posterior, distribution)
+            visit(iteration - burnin, B, Σ, γ)
+        end
+    end
+    return accepted / draws
+end
+
+"""
+    BVARDraws
+
+Draws from the posterior of a Bayesian vector autoregression, as returned by
+[`bvar_draws`](@ref): `coefficients` (coefficients × equations × draws, the rows as in
+[`BVARFit`](@ref)), `covariances` (variables × variables × draws), `hyperparameters` (draws ×
+estimated hyperparameters, in the order of `fit.names`), and `acceptance`, the share of
+proposals of the sampler that were accepted.
+"""
+struct BVARDraws
+    fit::BVARFit
+    coefficients::Array{Float64,3}
+    covariances::Array{Float64,3}
+    hyperparameters::Matrix{Float64}
+    acceptance::Float64
+end
+
+function Base.show(io::IO, d::BVARDraws)
+    print(io, "BVARDraws(", size(d.hyperparameters, 1), " draws, acceptance ",
+          round(d.acceptance; digits = 2), ")")
+    return nothing
+end
+
+"""
+    bvar_draws(fit, draws; burnin = draws ÷ 4, scale = 1, rng = Random.default_rng())
+
+`draws` draws from the posterior of the vector autoregression `fit`: the hyperparameters by a
+random-walk Metropolis algorithm around their mode, and for each of them the coefficients and
+the residual covariance matrix from their closed-form posterior. The first `burnin` iterations
+are discarded.
+
+The proposal has the shape of the posterior at the mode and a step of `2.38 / √q` of its
+standard deviations, `q` being the number of estimated hyperparameters; `scale` multiplies that
+step. Lower it if the acceptance rate, `acceptance` in the result, is far below a quarter, and
+raise it if it is far above a half.
+
+The result, a [`BVARDraws`](@ref), holds every coefficient of every draw: for a large model
+that is much memory (a gigabyte for 34 variables, 5 lags and 20,000 draws). To simulate
+forecasts without keeping them, call [`bvar_forecast`](@ref) on `fit`.
+"""
+function bvar_draws(fit::BVARFit, draws::Integer; burnin::Integer = draws ÷ 4, scale::Real = 1,
+                    rng::AbstractRNG = default_rng())
+    m = fit.model
+    n, k = _nvariables(m), size(m.X, 2)
+    coefficients = Array{Float64,3}(undef, k, n, draws)
+    covariances = Array{Float64,3}(undef, n, n, draws)
+    chain = Matrix{Float64}(undef, draws, length(fit.mode))
+    acceptance = _sample(rng, fit, draws, burnin, scale) do i, B, Σ, γ
+        coefficients[:, :, i] .= B
+        covariances[:, :, i] .= Σ
+        chain[i, :] .= γ
+    end
+    return BVARDraws(fit, coefficients, covariances, chain, acceptance)
+end
+
+# ---------------------------------------------------------------------------------------------
+# Predictive simulation: bvar §8
+# ---------------------------------------------------------------------------------------------
+
+# The regressors of the first period after the sample: (1, y_T', …, y_{T-p+1}').
+function _last_regressors(m::_BVARModel)
+    n, p = _nvariables(m), m.lags
+    history = vcat(m.initial, m.Y)
+    total = size(history, 1)
+    state = ones(1 + n * p)
+    for s in 1:p, j in 1:n
+        state[1 + (s - 1) * n + j] = history[total + 1 - s, j]
+    end
+    return state
+end
+
+# One path of `horizon` periods after the sample, into `path` (horizon × variables). `start`
+# holds the regressors of the first period; `state` is working space of the same length.
+function _simulate!(path::AbstractMatrix, state::Vector{Float64}, start::Vector{Float64}, rng::AbstractRNG,
+                    B::AbstractMatrix, Σ::AbstractMatrix; shocks::Bool = true)
+    n = size(B, 2)
+    p = (length(start) - 1) ÷ n
+    state .= start
+    L = shocks ? cholesky(Symmetric(Σ)).L : nothing
+    for h in axes(path, 1)
+        y = B' * state
+        shocks && (y .+= L * randn(rng, n))
+        path[h, :] .= y
+        for s in p:-1:2, j in 1:n
+            state[1 + (s - 1) * n + j] = state[1 + (s - 2) * n + j]
+        end
+        state[2:(n + 1)] .= y
+    end
+    return path
+end
+
+"""
+    bvar_forecast(draws::BVARDraws, horizon; rng = Random.default_rng())
+    bvar_forecast(fit::BVARFit, horizon; draws = 20_000, burnin = draws ÷ 4, scale = 1, rng = ...)
+
+Draws from the joint predictive distribution of a Bayesian vector autoregression over the
+`horizon` periods after the sample: an array periods × variables × draws. Each draw iterates
+the model forward from the last observations with its own coefficients, residual covariance
+and shocks, so that the paths carry the uncertainty about all three and about the
+hyperparameters.
+
+The second form runs the sampler of [`bvar_draws`](@ref) and simulates as it goes, without
+keeping the coefficients; `acceptance` of the sampler is the second element of what it returns,
+`(paths, acceptance)`.
+"""
+function bvar_forecast(d::BVARDraws, horizon::Integer; rng::AbstractRNG = default_rng())
+    horizon >= 1 || throw(ArgumentError("`horizon` must be at least 1"))
+    m = d.fit.model
+    count = size(d.hyperparameters, 1)
+    paths = Array{Float64,3}(undef, horizon, _nvariables(m), count)
+    start = _last_regressors(m)
+    state = similar(start)
+    for i in 1:count
+        _simulate!(view(paths, :, :, i), state, start, rng, view(d.coefficients, :, :, i), d.covariances[:, :, i])
+    end
+    return paths
+end
+
+function bvar_forecast(fit::BVARFit, horizon::Integer; draws::Integer = 20_000, burnin::Integer = draws ÷ 4,
+                       scale::Real = 1, rng::AbstractRNG = default_rng())
+    horizon >= 1 || throw(ArgumentError("`horizon` must be at least 1"))
+    m = fit.model
+    paths = Array{Float64,3}(undef, horizon, _nvariables(m), draws)
+    start = _last_regressors(m)
+    state = similar(start)
+    acceptance = _sample(rng, fit, draws, burnin, scale) do i, B, Σ, γ
+        _simulate!(view(paths, :, :, i), state, start, rng, B, Σ)
+    end
+    return paths, acceptance
+end

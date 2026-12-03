@@ -23,7 +23,12 @@ several variables), M12 (a deterministic evaluator for two variables; the bivari
 [P2]), M13 (contour plots and the two-variable forms of the figures) and M14 (replication
 scripts for the tables and the figures of [P2]) are implemented and
 tested: the method of [P2] runs end to end and reproduces its three result tables. M9 is not
-started, and is on hold by the author's decision of 3 December 2026.** API names for the remaining milestone are *planned* and may change.
+started, and is on hold by the author's decision of 3 December 2026. The vector autoregression
+behind the inputs of [P2] is being added (the author's decision of 3 December 2026): M15 and M16,
+its estimation and its predictive simulation, are implemented and tested; M17, the objects
+of [P2] for December 2018, has been run locally on the authors' data and agrees in spreads and
+correlations but not in the centre of three forecasts (bvar §12.1); M18 is not started. Its specification is a
+document of its own, [`bvar.md`](bvar.md).** API names for the remaining milestones are *planned* and may change.
 
 This plan merges two independent designs: the one drafted while writing the methodology, and a separate
 design review. Where they disagreed, the choice and the reason are in
@@ -72,9 +77,12 @@ And for the method of [P2] (methodology §12–§14):
 - The residual divergence.
 - Replication of the case study of [P2]: its three result tables, five panels with one reference each.
 
-Not in scope: what [P2] does before the synthesis with models and data the package does not have
-(the vector autoregression behind the copula correlation and behind the conversions, the reading
-of the Blackbook chart; methodology §12.7). Their results are inputs.
+Before the synthesis [P2] prepares inputs with a large Bayesian vector autoregression: the copula
+correlation and the conversions of methodology §12.7. Until 3 December 2026 that was out of
+scope and its results were inputs. The model is now part of the package
+([`bvar.md`](bvar.md), milestones M15–M18); its data are not, so the inputs stay shipped as
+numbers and the model reproduces them where the data are. Still out of scope: the reading of the
+Blackbook chart.
 
 ## 2. Components
 
@@ -734,11 +742,12 @@ src/optimize/        objective.jl  weights.jl
 src/synthesis.jl     (results and their display are in it)
 src/plots.jl         (the plot functions, declared and documented; where a curve is evaluated)
 src/data/            tealbook.jl  risks_and_uncertainty.jl
+src/bvar/            bvar.jl                        (the vector autoregression behind the inputs of [P2])
 ext/ScenarioSynthesisMakieExt.jl
 test/                test_*.jl (TestItems, tagged)   fixtures/published_tables.toml
 scripts/             replicate_paper.jl  paper_figures.jl  replicate_risks.jl  risks_figures.jl
-docs/method/         methodology.md  implementation.md
-docs/                Project.toml  make.jl  src/*.md      (the documentation site)
+docs/method/         methodology.md  implementation.md  bvar.md
+docs/                Project.toml  make.jl  src/*.md      (the documentation site; src/bvar.md for the vector autoregression)
 .github/workflows/   CI.yml
 ```
 
@@ -878,6 +887,10 @@ Each is independently testable. Risk: L / M / H.
 | M12 | Deterministic evaluator for two variables (not in [P2]) | closed forms to $10^{-8}$; the bivariate table within tolerance without draws — **done** | M (tails of $\int p_j^2/p$) |
 | M13 | Contour plots; `plot_synthesis` and `plot_scenarios` for two variables; documentation page for [P2] | figures render; docs build — **done** | L |
 | M14 | Replication scripts for [P2]: its tables exact and on draws, its Figures 3–9 | the script on $10^6$ draws accounts for the published tables; every figure is written — **done** | L |
+| M15 | The vector autoregression of [P2] ([`bvar.md`](bvar.md)): model, priors, marginal likelihood, mode of the hyperparameters | the marginal likelihood against an independent identity; zero gradient at the mode — **done** | M (conditioning) |
+| M16 | Its sampler, draws of the coefficients, predictive simulation | the chain against the posterior on a grid; moments of the draws — **done** | L |
+| M17 | The objects of [P2] for December 2018 from the authors' data: copula correlation, quantiles for the conversion of CPI | within sampling error of [M2]'s saved results — **run locally** (the data are not in the repository): spreads and correlations agree; GDP, unemployment and CPI are centred 0.02–0.04 from the authors', unexplained (bvar §12.1) | L |
+| M18 | Conditional forecasts with a linear restriction; the conversion of the references of December 2007 | the skew-$t$ parameters of the two references within sampling error | M |
 
 ## 11. Open questions
 

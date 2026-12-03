@@ -1,0 +1,300 @@
+#! format: off
+# The Bayesian vector autoregression of Giannone, Lenza and Primiceri (2015): docs/method/bvar.md.
+# Everything here is on simulated data; the comparison with the authors' results needs data that
+# are not in the repository (bvar §12).
+
+@testsnippet BVARSetup begin
+    using Distributions
+    using LinearAlgebra
+    using StableRNGs
+
+    within(a, b, tol) = size(a) == size(b) && all(abs.(a .- b) .<= tol)
+
+    # Three variables, two lags, away from zero so that the artificial observations matter.
+    function simulate_var(rng, T)
+        A1 = [0.6 0.1 0.0; 0.0 0.5 0.1; 0.1 0.0 0.7]
+        A2 = 0.2 * Matrix{Float64}(I, 3, 3)
+        c = [1.0, 0.5, -0.3]
+        L = cholesky([1.0 0.3 0.1; 0.3 0.5 0.0; 0.1 0.0 0.8]).L
+        y = fill(5.0, T + 50, 3)
+        for t in 3:(T + 50)
+            y[t, :] = c + A1 * y[t - 1, :] + A2 * y[t - 2, :] + L * randn(rng, 3)
+        end
+        return y[51:end, :]
+    end
+    DATA = simulate_var(StableRNG(1), 120)
+
+    model(; sum_of_coefficients = true, single_unit_root = true, estimate_psi = true, estimate_alpha = true,
+          hyperpriors = true, stationary = Int[], constant_variance = 50.0) =
+        ScenarioSynthesis._bvar_model(DATA; lags = 2, sum_of_coefficients, single_unit_root, estimate_psi,
+                                      estimate_alpha, hyperpriors, stationary, constant_variance)
+    HYPER = (lambda = 0.3, mu = 1.7, delta = 0.8, psi = [0.9, 0.4, 1.3], alpha = 1.5)
+    sym(A) = Matrix(Symmetric(A))
+end
+
+@testitem "BVAR: the marginal likelihood" tags = [:bvar] setup = [BVARSetup] begin
+    using ScenarioSynthesis: _artificial, _omega, _posterior
+
+    # log p(Y|γ) = log p(Y|B,Σ) + log p(B,Σ|γ) − log p(B,Σ|Y,γ) at any (B,Σ): a Gaussian
+    # likelihood and two normal–inverse-Wishart densities, the prior being (4.1) updated by the
+    # artificial observations (bvar §5). Nothing in it uses the closed form under test.
+    function identity_sides(m)
+        n, d, k = 3, 5, size(m.X, 2)
+        post = _posterior(m, HYPER)
+        ω = _omega(m, HYPER)
+        Yd, Xd = _artificial(m, HYPER)
+        P0 = Diagonal(1 ./ ω) + Xd' * Xd
+        b0 = P0 \ (Diagonal(1 ./ ω) * m.prior_mean + Xd' * Yd)
+        S0 = (Yd - Xd * b0)' * (Yd - Xd * b0) + (b0 - m.prior_mean)' * Diagonal(1 ./ ω) * (b0 - m.prior_mean)
+        P1 = P0 + m.X' * m.X
+        rng = StableRNG(7)
+        Σ = rand(rng, InverseWishart(8.0, 5 .* [1.0 0.2 0.0; 0.2 0.7 0.1; 0.0 0.1 0.9]))
+        B = post.coefficients + 0.05 * randn(rng, k, n)
+        likelihood = sum(logpdf(MvNormal(zeros(n), Σ), m.Y[t, :] - B' * m.X[t, :]) for t in axes(m.Y, 1))
+        prior = logpdf(InverseWishart(d + size(Yd, 1), sym(Diagonal(HYPER.psi) + S0)), Σ) +
+                logpdf(MatrixNormal(b0, sym(inv(P0)), sym(Σ)), B)
+        posterior = logpdf(InverseWishart(post.dof, Matrix(post.scale)), Σ) +
+                    logpdf(MatrixNormal(post.coefficients, sym(inv(P1)), sym(Σ)), B)
+        return post.logml, likelihood + prior - posterior
+    end
+
+    for (soc, sur) in ((false, false), (true, false), (false, true), (true, true))
+        value, expected = identity_sides(model(; sum_of_coefficients = soc, single_unit_root = sur))
+        @test value ≈ expected atol = 1e-8
+    end
+    # A variable with prior mean 0 on its own lag: the artificial observation of the
+    # single-unit-root prior is then not fitted exactly by the prior mean, and the constant of
+    # (5.4) is not the shortcut of bvar §5.
+    value, expected = identity_sides(model(; stationary = [2]))
+    @test value ≈ expected atol = 1e-8
+    # The variance of the constant used in practice, 10^7.
+    value, expected = identity_sides(model(; constant_variance = 1e7))
+    @test value ≈ expected atol = 1e-7
+
+    # The artificial observations matter: the three priors give different values.
+    values = [_posterior(model(; sum_of_coefficients = soc, single_unit_root = sur), HYPER).logml
+              for (soc, sur) in ((false, false), (true, false), (false, true))]
+    @test allunique(round.(values; digits = 3))
+end
+
+@testitem "BVAR: the factorisation against the textbook formulas" tags = [:bvar] setup = [BVARSetup] begin
+    using ScenarioSynthesis: _artificial, _omega, _posterior
+
+    m = model()
+    post = _posterior(m, HYPER)
+    ω = _omega(m, HYPER)
+    Yd, Xd = _artificial(m, HYPER)
+    X, Y = vcat(m.X, Xd), vcat(m.Y, Yd)
+    P = X' * X + Diagonal(1 ./ ω)
+    B = P \ (X' * Y + Diagonal(1 ./ ω) * m.prior_mean)                       # bvar (5.1)
+    S = (Y - X * B)' * (Y - X * B) + (B - m.prior_mean)' * Diagonal(1 ./ ω) * (B - m.prior_mean)
+    @test post.coefficients ≈ B rtol = 1e-9
+    @test Matrix(post.scale) ≈ S + Diagonal(HYPER.psi) rtol = 1e-9
+    @test post.R' * post.R ≈ P rtol = 1e-9
+    @test post.dof == size(m.Y, 1) + 4 + 5                                   # T + T_d + d
+    @test size(Yd) == (4, 3)                                                 # one row, then one a variable
+    @test Yd ≈ Xd * m.prior_mean                                             # fitted by the prior mean
+
+    # The prior variances (4.2): the constant, then lag by lag.
+    @test ω[1] == 50.0
+    @test ω[2:4] ≈ 0.3^2 ./ HYPER.psi
+    @test ω[5:7] ≈ 0.3^2 ./ (2^1.5 .* HYPER.psi)
+
+    # Shrinkage: a tight prior gives the random walk, a loose one least squares.
+    tight = _posterior(m, merge(HYPER, (; lambda = 1e-4)))
+    @test within(tight.coefficients[2:end, :], m.prior_mean[2:end, :], 1e-4)
+    loose = _posterior(model(; sum_of_coefficients = false, single_unit_root = false, constant_variance = 1e9),
+                       merge(HYPER, (; lambda = 5.0, alpha = 0.1)))
+    @test within(loose.coefficients, m.X \ m.Y, 1e-3)
+end
+
+@testitem "BVAR: hyperpriors and bounds" tags = [:bvar] setup = [BVARSetup] begin
+    using ScenarioSynthesis: _BVAR_HYPERPRIORS, _ar1_variance, _bounds, _free, _gamma_from_mode,
+                             _hyperparameters, _log_hyperprior, _start
+
+    for (m, s) in ((0.2, 0.4), (1.0, 1.0), (3.0, 0.5))                       # bvar (6.2)
+        g = _gamma_from_mode(m, s)
+        @test mode(g) ≈ m
+        @test std(g) ≈ s
+    end
+    @test mode(_BVAR_HYPERPRIORS.lambda) ≈ 0.2
+    @test params(_BVAR_HYPERPRIORS.psi) == (0.02^2, 0.02^2)
+
+    full = model()
+    @test _free(full) == [:lambda, :psi, :psi, :psi, :delta, :mu, :alpha]
+    lower, upper = _bounds(full)
+    @test lower[[1, 5, 6, 7]] == [1e-4, 1e-4, 1e-4, 0.1]
+    @test upper[[1, 5, 6, 7]] == [5.0, 50.0, 50.0, 5.0]
+    @test upper[2:4] ≈ 1e4 .* lower[2:4]
+    @test _start(full)[[1, 5, 6, 7]] == [0.2, 1.0, 1.0, 2.0]
+    @test _start(full)[2:4] == full.ar_variance
+
+    # The variance of a first-order autoregression, with T − 3 degrees of freedom.
+    y = full.Y[:, 1]
+    Z = hcat(ones(length(y) - 1), y[1:(end - 1)])
+    e = y[2:end] - Z * (Z \ y[2:end])
+    @test _ar1_variance(y) ≈ sum(abs2, e) / (length(y) - 3)
+
+    # What is not estimated is fixed: ψ at those variances, α at 2, the priors that are off at ∞.
+    small = model(; single_unit_root = false, estimate_psi = false, estimate_alpha = false)
+    @test _free(small) == [:lambda, :mu]
+    h = _hyperparameters(small, [0.25, 3.0])
+    @test (h.lambda, h.mu, h.delta, h.alpha) == (0.25, 3.0, Inf, 2.0)
+    @test h.psi == small.ar_variance
+    h = _hyperparameters(full, [0.25, 1.0, 2.0, 3.0, 0.5, 4.0, 1.2])
+    @test (h.lambda, h.psi, h.delta, h.mu, h.alpha) == (0.25, [1.0, 2.0, 3.0], 0.5, 4.0, 1.2)
+
+    @test _log_hyperprior(small, h) ≈ logpdf(_BVAR_HYPERPRIORS.lambda, 0.25) + logpdf(_BVAR_HYPERPRIORS.mu, 4.0)
+    @test _log_hyperprior(model(; hyperpriors = false), h) == 0.0
+    @test _log_hyperprior(full, h) ≈ logpdf(_BVAR_HYPERPRIORS.lambda, 0.25) + logpdf(_BVAR_HYPERPRIORS.mu, 4.0) +
+                                     logpdf(_BVAR_HYPERPRIORS.delta, 0.5) +
+                                     sum(logpdf.(_BVAR_HYPERPRIORS.psi, [1.0, 2.0, 3.0]))
+end
+
+@testitem "BVAR: the mode of the hyperparameters" tags = [:bvar] setup = [BVARSetup] begin
+    using ScenarioSynthesis: _bounds, _central_gradient, _log_posterior
+
+    for options in ((;), (; single_unit_root = false, estimate_psi = false), (; sum_of_coefficients = false),
+                    (; hyperpriors = false, estimate_psi = false))
+        fit = fit_bvar(DATA; lags = 2, options...)
+        @test fit isa BVARFit
+        @test fit.converged
+        lower, upper = _bounds(fit.model)
+        @test all(lower .< fit.mode .< upper)
+        objective(γ) = first(_log_posterior(fit.model, γ, lower, upper))
+        gradient = _central_gradient(objective, copy(fit.mode); step = 1e-5)
+        # Zero gradient, on the scale of each hyperparameter's posterior standard deviation.
+        @test all(abs.(gradient) .* sqrt.(diag(inv(fit.curvature))) .< 1e-3)
+        @test all(>(0), eigvals(Symmetric(fit.curvature)))
+        @test fit.logposterior ≈ objective(fit.mode)
+        @test all(objective(fit.mode .* (1 .+ 0.02 .* δ)) < fit.logposterior for δ in ([1, zeros(length(fit.mode) - 1)...],
+                                                                                    [-1, zeros(length(fit.mode) - 1)...]))
+        @test length(fit.names) == length(fit.mode) == size(fit.curvature, 1)
+        @test size(fit.coefficients) == (7, 3)
+        @test issymmetric(fit.covariance) && isposdef(fit.covariance)
+    end
+
+    fit = fit_bvar(DATA; lags = 2, single_unit_root = false, estimate_psi = false)
+    @test fit.names == [:lambda, :mu]
+    @test fit.hyperparameters.lambda == fit.mode[1]
+    @test fit.hyperparameters.mu == fit.mode[2]
+    @test fit.hyperparameters.delta == Inf
+    @test fit.hyperparameters.alpha == 2.0
+    @test fit.hyperparameters.psi == fit.model.ar_variance
+    @test fit.logposterior > fit.logml - 10                                  # the hyperprior is a few units
+    # A brute-force search over a grid finds no higher point.
+    lower, upper = _bounds(fit.model)
+    grid = [first(_log_posterior(fit.model, [l, μ], lower, upper)) for l in 0.05:0.01:0.6, μ in 0.2:0.05:5.0]
+    @test maximum(grid) <= fit.logposterior + 1e-8
+    @test maximum(grid) > fit.logposterior - 0.01
+    @test occursin("3 variables, 2 lags, 118 observations", sprint(show, fit))
+    @test occursin("mu = ", sprint(show, fit)) && !occursin("delta", sprint(show, fit))
+
+    # The estimates are close to the process that generated the data: its first-lag matrix.
+    @test within(fit.coefficients[2:4, :]', [0.6 0.1 0.0; 0.0 0.5 0.1; 0.1 0.0 0.7], 0.25)
+end
+
+@testitem "BVAR: draws from the posterior" tags = [:bvar] setup = [BVARSetup] begin
+    using ScenarioSynthesis: _bounds, _log_posterior, _posterior
+
+    fit = fit_bvar(DATA; lags = 2, single_unit_root = false, estimate_psi = false)
+    draws = bvar_draws(fit, 20_000; rng = StableRNG(3))
+    @test draws isa BVARDraws
+    @test size(draws.coefficients) == (7, 3, 20_000)
+    @test size(draws.covariances) == (3, 3, 20_000)
+    @test size(draws.hyperparameters) == (20_000, 2)
+    @test 0.2 < draws.acceptance < 0.8
+    lower, upper = _bounds(fit.model)
+    @test all(lower[j] <= draws.hyperparameters[i, j] <= upper[j] for i in 1:20_000, j in 1:2)
+    @test occursin("20000 draws", sprint(show, draws))
+
+    # The chain against the posterior of the two hyperparameters integrated on a grid.
+    λs, μs = range(0.02, 1.2; length = 240), range(0.05, 12.0; length = 400)
+    logp = [first(_log_posterior(fit.model, [l, μ], lower, upper)) for l in λs, μ in μs]
+    weight = exp.(logp .- maximum(logp))
+    weight ./= sum(weight)
+    @test mean(draws.hyperparameters[:, 1]) ≈ sum(weight .* λs) atol = 0.01
+    @test mean(draws.hyperparameters[:, 2]) ≈ sum(weight .* μs') atol = 0.1
+    @test std(draws.hyperparameters[:, 1]) ≈ sqrt(sum(weight .* λs .^ 2) - sum(weight .* λs)^2) rtol = 0.1
+
+    # A larger step is accepted less often.
+    @test bvar_draws(fit, 4_000; scale = 4, rng = StableRNG(3)).acceptance < draws.acceptance
+
+    # With the hyperparameters held almost still, the draws are those of (5.2): the mean of the
+    # coefficients is B̂ and the mean of the covariance its scale over ν − n − 1.
+    still = bvar_draws(fit, 20_000; scale = 1e-6, rng = StableRNG(4))
+    post = _posterior(fit.model, fit.hyperparameters)
+    @test within(mean(still.coefficients; dims = 3)[:, :, 1], post.coefficients, 0.02)
+    @test within(mean(still.covariances; dims = 3)[:, :, 1], Matrix(post.scale) ./ (post.dof - 3 - 1), 0.01)
+    # Covariance of the coefficients of one equation: Σ_ii (X'X + Ω⁻¹)⁻¹.
+    V = inv(post.R' * post.R) .* (post.scale[1, 1] / (post.dof - 3 - 1))
+    @test within(cov(still.coefficients[2:end, 1, :]'), V[2:end, 2:end], 0.002)
+
+    # The same generator gives the same draws; the generator is advanced.
+    @test bvar_draws(fit, 50; rng = StableRNG(9)).coefficients == bvar_draws(fit, 50; rng = StableRNG(9)).coefficients
+    rng = StableRNG(9)
+    @test bvar_draws(fit, 50; rng).coefficients != bvar_draws(fit, 50; rng).coefficients
+
+    @test_throws ArgumentError bvar_draws(fit, 0)
+    @test_throws ArgumentError bvar_draws(fit, 10; burnin = -1)
+    @test_throws ArgumentError bvar_draws(fit, 10; scale = 0)
+end
+
+@testitem "BVAR: predictive simulation" tags = [:bvar] setup = [BVARSetup] begin
+    using ScenarioSynthesis: _last_regressors, _simulate!
+
+    fit = fit_bvar(DATA; lags = 2, single_unit_root = false, estimate_psi = false)
+    B, Σ = fit.coefficients, fit.covariance
+    start = _last_regressors(fit.model)
+    @test start == vcat(1.0, DATA[end, :], DATA[end - 1, :])                 # bvar (8.1): the most recent first
+
+    # Without shocks the path is the iterated point forecast.
+    path = _simulate!(zeros(3, 3), similar(start), start, StableRNG(1), B, Σ; shocks = false)
+    y1 = B' * start
+    y2 = B' * vcat(1.0, y1, DATA[end, :])
+    y3 = B' * vcat(1.0, y2, y1)
+    @test path ≈ vcat(y1', y2', y3')
+
+    # With them, one step ahead is N(y1, Σ).
+    rng = StableRNG(2)
+    steps = reduce(hcat, [vec(_simulate!(zeros(1, 3), similar(start), start, rng, B, Σ)) for _ in 1:40_000])
+    @test within(vec(mean(steps; dims = 2)), y1, 0.02)
+    @test within(cov(steps'), Σ, 0.03)
+
+    draws = bvar_draws(fit, 4_000; rng = StableRNG(3))
+    paths = bvar_forecast(draws, 8; rng = StableRNG(5))
+    @test size(paths) == (8, 3, 4_000)
+    # Uncertainty grows with the horizon, and the mean stays near the iterated forecast.
+    spread = std(paths; dims = 3)[:, :, 1]
+    @test all(spread[8, :] .> spread[1, :])
+    point = _simulate!(zeros(8, 3), similar(start), start, StableRNG(1), B, Σ; shocks = false)
+    @test within(mean(paths; dims = 3)[:, :, 1], point, 0.15)
+
+    # Simulating while sampling gives the same distribution without keeping the coefficients.
+    direct, acceptance = bvar_forecast(fit, 8; draws = 4_000, rng = StableRNG(6))
+    @test size(direct) == (8, 3, 4_000)
+    @test 0.2 < acceptance < 0.8
+    @test within(mean(direct; dims = 3)[:, :, 1], mean(paths; dims = 3)[:, :, 1], 0.15)
+    @test within(std(direct; dims = 3)[:, :, 1], spread, 0.15)
+
+    @test_throws ArgumentError bvar_forecast(draws, 0)
+    @test_throws ArgumentError bvar_forecast(fit, 0)
+end
+
+@testitem "BVAR: what is refused" tags = [:bvar] setup = [BVARSetup] begin
+    @test_throws ArgumentError fit_bvar(DATA; lags = 0)
+    @test_throws ArgumentError fit_bvar(DATA[1:5, :]; lags = 2)
+    @test_throws ArgumentError fit_bvar(DATA; lags = 2, stationary = [4])
+    @test_throws ArgumentError fit_bvar(DATA; lags = 2, stationary = [1, 1])
+    @test_throws ArgumentError fit_bvar(DATA; lags = 2, constant_variance = 0)
+    broken = copy(DATA)
+    broken[10, 2] = NaN
+    @test_throws ArgumentError fit_bvar(broken; lags = 2)
+    @test_throws ArgumentError fit_bvar(hcat(DATA, ones(size(DATA, 1))); lags = 2)   # a constant column
+    @test_throws UndefKeywordError fit_bvar(DATA)                                   # the lags are not guessed
+
+    # Integers and views are data too.
+    whole = round.(Int, 10 .* DATA)
+    @test fit_bvar(whole; lags = 2, estimate_psi = false).mode ≈ fit_bvar(Float64.(whole); lags = 2, estimate_psi = false).mode
+    @test fit_bvar(view(DATA, :, 1:2); lags = 1, estimate_psi = false).converged
+end
