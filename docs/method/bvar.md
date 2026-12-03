@@ -604,8 +604,15 @@ it.
 
 **Consequence.** None for the tables of the package: the inputs of `RisksAndUncertainty` are the
 authors' numbers (correlation 0.004987, the quantiles of CPI and core PCE inflation), and the
-tables are computed from those. What the package's own run of the model would do to them
-(a correlation of −0.009, quantiles of CPI inflation 0.03 lower) has not been computed.
+tables are computed from those. With the package's own run of the model in their place (a
+correlation of −0.009; quantiles of CPI inflation 0.03 lower, which move the converted
+percentiles of core PCE inflation by 0.009 at most and the fitted reference from
+$(1.308,\ 0.747,\ 1.007)$ to $(1.303,\ 0.756,\ 1.009)$), the joint panel of [P2] keeps its
+reading and loses its digits: effective sample sizes up to 1.3 points higher, misclassification
+rates within 0.001, weights within 0.003. Of its 20 printed numbers 6 are then reproduced to
+the digit, 6 within one unit and 8 further away, against 13, 4 and 3 with the authors' inputs
+(methodology §13.5). The effective sample sizes of that panel are that sensitive to the scale
+of the inflation reference.
 
 ### 12.2 The references of December 2007 *(own check, 3 December 2026)*
 
@@ -650,9 +657,14 @@ samples.
 **Consequence.** The inputs of `RisksAndUncertainty.dec2007` stay the authors' parameters. With
 the package's own in their place the first table of [P2] would read, for the Blackbook: weights
 0.246, 0.009, 0.246, 0.215, 0.246, 0.011, 0.026 in place of 0.238, 0.009, 0.238, 0.238, 0.238,
-0.011, 0.027; every EMR within 0.008; residual divergence 0.067 in place of 0.070. For the
-survey: weights within 0.002, every EMR within 0.006, residual divergence 0.044 in place of
-0.048. The reading of the table does not change.
+0.011, 0.027; every EMR within 0.008; effective sample sizes up to 1.6 points higher; residual
+divergence 0.067 in place of 0.070. For the survey: weights within 0.002, every EMR within
+0.006, effective sample sizes up to 2.1 points higher, residual divergence 0.044 in place of
+0.048. The reading of the table changes in one place: against the Blackbook four components
+share the largest weight with the authors' reference, and with the package's "Stronger domestic
+demand" leaves that tie. The digits do not survive: of the 46 numbers the two panels print, 4
+are reproduced to the digit, 2 within one unit and 40 further away, against 42, 4 and none with
+the authors' references. The tables of [P2] need the authors' parameters.
 
 ## 13. Interface
 
@@ -717,7 +729,8 @@ On simulated data only (`test/test_bvar.jl`, tag `bvar`):
 
 The comparisons with [M2] (§12.1, §12.2) are local computations on data that are not in the
 repository (`replication/bvar/compare.jl` and `convert2007.jl`, in the local folder that is
-never committed). The first step of §10.2, from the histograms to a skew-t, needs no data and
+never committed; `make.jl` next to them computes both again, with what each does to the tables
+of [P2], for the local replication document). The first step of §10.2, from the histograms to a skew-t, needs no data and
 is tested (`test/test_risks.jl`).
 
 ## 15. Milestones
