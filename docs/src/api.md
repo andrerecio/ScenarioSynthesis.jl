@@ -87,6 +87,7 @@ plot_contours!
 ScenarioSynthesis.Tealbook
 ScenarioSynthesis.RisksAndUncertainty
 ScenarioSynthesis.RisksAndUncertainty.core_pce_percentiles
+ScenarioSynthesis.RisksAndUncertainty.histogram_percentiles
 ```
 
 ## The vector autoregression

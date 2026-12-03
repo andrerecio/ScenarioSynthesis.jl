@@ -23,8 +23,8 @@ an input or a table of one is never taken from the other, and each has its own d
 
 **Status: versions 0.1.0, 0.1.1, 0.2.0 and 0.2.1 are released (tags `v0.1.0` to `v0.2.1`);
 between releases `main` is `0.3.0-DEV`. Milestones M1–M8 and M10–M14 of the first fourteen (M9,
-tilting a joint density, is not started), and M15–M16 of the four of the vector autoregression
-(below)
+tilting a joint density, is not started), and the four of the vector autoregression, M15–M18,
+two of them with a comparison that does not come out clean (below)
 — the method of [P] runs end to end in one dimension, from published percentiles to the result
 table and its plots, by quadrature or on draws, and reproduces the paper's Tables 3–6 and Figures
 1–5; the method of [P2] runs end to end in one and two variables and reproduces its three result
@@ -91,8 +91,12 @@ tables. [P] is in every release, [P2] since 0.2.0.** Implemented:
   as "bvar §n": the priors of Giannone, Lenza and Primiceri (2015) [GLP], the settings of the
   authors' run, the comparison with their results, and milestones M15–M18. M15 (model, priors,
   marginal likelihood, mode) and M16 (sampler, draws, simulation) are done; M17 (the objects of
-  [P2] for December 2018) has been run locally and agrees only in part (below); M18
-  (conditional forecasts, the conversion of the references of December 2007) is not started.
+  [P2] for December 2018) has been run locally and agrees only in part (below); M18:
+  conditional forecasts, `bvar_forecast(...; condition = weights => target)`, are done, and the
+  conversion of the references of December 2007 that uses them has been run locally and agrees
+  in shape, not in location (below). The histograms it starts from are
+  `RisksAndUncertainty.dec2007.annual_average`, with `histogram_percentiles`
+  (`test/test_risks.jl`).
 
 Not yet: tilting a joint density on percentiles of its variables (M9), on hold by the author's
 decision of 3 December 2026: do not start it unasked. The milestone table in `docs/method/implementation.md` is the
@@ -448,6 +452,19 @@ And for the vector autoregression:
   posterior of μ is skewed: a forecast at the mode of the hyperparameters is not the mean of
   the predictive distribution (1.30 against 1.27 on the authors' data).
 - MATLAB's `quantile` is `quantile(x, p; alpha = 0.5, beta = 0.5)` in Julia.
+- A conditional forecast is the unconditional path moved along a gain, bvar (10.2): the
+  regression of the path on the restricted combination. It is exact (no simulation smoother,
+  no small measurement variance), it holds whatever the target is, and the same generator gives
+  the same unconditional path underneath, which is what the tests use. One restriction only.
+- A distribution as target moves each draw to the quantile at its rank, (rank − ½)/M. The
+  reference code uses rank/M and sends its highest draw to the end of a grid; do not copy that.
+- The weights of a condition have the periods of the forecast in their *last* rows; rows before
+  them are the last observations of the sample (annual-average growth needs four of them).
+- The conversion of the 2007 references, on the authors' data, gives both references the
+  authors' shape and a location lower than theirs: the Blackbook by 0.12, the survey by 0.06
+  (bvar §12.2). The authors' script for it is not in [M2], only its result; what it did beyond
+  the paper's five steps is not known. Do not describe it as reproduced, and keep the shipped
+  references (`dec2007.blackbook`, `.spf`) the authors' parameters.
 
 ## Conventions
 

@@ -1493,8 +1493,11 @@ Reserve Bank of New York published its forecast distribution as a chart; the aut
 histogram off it by optical character recognition. Blackbook and Survey of Professional
 Forecasters both give probabilities for annual-average growth, which the authors convert into
 quantiles of growth over the four quarters with conditional forecasts of the vector
-autoregression, and then fit a skew-t. None of this can be repeated from the repository; the
-fitted parameters are in [M2] and are used as they are.
+autoregression, and then fit a skew-t. The fitted parameters are in [M2] and are used as they
+are. The histograms are in the package (`dec2007.annual_average`) and so is the conversion
+(`bvar_forecast` with a `condition`; `docs/method/bvar.md`, §10), but not the data it needs;
+run on the authors' data it gives references of the same shape, 0.12 and 0.06 lower (that
+document, §12.2).
 
 ---
 

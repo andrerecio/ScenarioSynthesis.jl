@@ -148,6 +148,47 @@ end
     @test abs(ru.correlation) < 0.01
 end
 
+@testitem "Risks and Uncertainty: the histograms of December 2007" tags = [:risks] setup = [RisksSetup] begin
+    RU = ScenarioSynthesis.RisksAndUncertainty
+    h = RU.dec2007.annual_average
+    @test length(h.edges) == 9
+    @test sum(h.blackbook) ≈ 100
+    @test sum(h.spf) ≈ 100
+
+    # The probability of being below each edge. The Blackbook has nothing above 6: that edge
+    # carries a probability of one and is left out.
+    probs, values = RU.histogram_percentiles(h.edges, h.blackbook)
+    @test probs ≈ [0.045, 0.08, 0.165, 0.345, 0.585, 0.79, 0.94, 0.995]
+    @test values == collect(-2.0:5.0)
+    probs, values = RU.histogram_percentiles(h.edges, h.spf)
+    @test length(probs) == 9
+    @test probs[[1, 5, 9]] ≈ [0.0022, 0.3507, 0.9984]
+    @test values == h.edges
+    @test first(RU.histogram_percentiles([0.0, 1.0], [0, 40, 60])) == [0.4]          # an empty bin below, too
+    @test first(RU.histogram_percentiles([0.0, 1.0], [10, 30, 60.2])) ≈ [10, 40] ./ 100.2   # rounded percentages
+    @test_throws DimensionMismatch RU.histogram_percentiles(h.edges, h.spf[1:9])
+    @test_throws ArgumentError RU.histogram_percentiles([0.0, 0.0], [10, 30, 60])
+    @test_throws ArgumentError RU.histogram_percentiles([0.0, 1.0], [0.1, 0.3, 0.6])       # not in percent
+    @test_throws ArgumentError RU.histogram_percentiles([0.0, 1.0], [-10, 50, 60])
+
+    # A skew-t for each: the first step of the conversion of [P2, appendix D]. The fit follows
+    # the histogram to a tenth of a point of growth or so.
+    blackbook = fit_skewt(RU.histogram_percentiles(h.edges, h.blackbook))
+    spf = fit_skewt(RU.histogram_percentiles(h.edges, h.spf))
+    @test blackbook.rmse < 0.15
+    @test spf.rmse < 0.10
+    @test cdf(blackbook.distribution, 0.0) ≈ 0.165 atol = 0.02
+    @test cdf(spf.distribution, 0.0) ≈ 0.0279 atol = 0.01
+    @test shape(blackbook.distribution) < -1                    # the Blackbook's risks are to the downside
+    # Both are for growth in annual averages, part of which is decided by where the year
+    # before ended: narrower than the references for growth over the four quarters that the
+    # paper derives from them, and with less probability of a fall.
+    spread(d) = quantile(d, 0.85) - quantile(d, 0.15)
+    @test spread(blackbook.distribution) < 0.75 * spread(RU.dec2007.blackbook)
+    @test spread(spf.distribution) < 0.75 * spread(RU.dec2007.spf)
+    @test cdf(blackbook.distribution, 0.0) < cdf(RU.dec2007.blackbook, 0.0) - 0.05
+end
+
 @testitem "Risks and Uncertainty: December 2007, two references" tags = [:risks, :shift, :replication] setup = [RisksSetup] begin
     ru = RU.dec2007
     baseline = symmetric(ru.baseline)

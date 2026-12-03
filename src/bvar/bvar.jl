@@ -592,9 +592,132 @@ function _simulate!(path::AbstractMatrix, state::Vector{Float64}, start::Vector{
     return path
 end
 
+# ---------------------------------------------------------------------------------------------
+# Conditional forecasts: bvar §10
+# ---------------------------------------------------------------------------------------------
+
+# A restriction on one linear combination of the path: `future` holds its weights on the periods
+# after the sample (horizon × variables), `known` the part that lies in the sample.
+struct _Restriction
+    future::Matrix{Float64}
+    known::Float64
+end
+
+function _restriction(m::_BVARModel, horizon::Integer, weights::AbstractMatrix{<:Real})
+    n = _nvariables(m)
+    size(weights, 2) == n ||
+        throw(DimensionMismatch("the weights of the condition have $(size(weights, 2)) columns for $n variables"))
+    past = size(weights, 1) - horizon
+    past >= 0 || throw(DimensionMismatch("the weights of the condition need at least $horizon rows, one a period " *
+                                         "of the forecast; rows before those are the last observations"))
+    all(isfinite, weights) || throw(ArgumentError("the weights of the condition must be finite"))
+    history = vcat(m.initial, m.Y)
+    total = size(history, 1)
+    past <= total || throw(DimensionMismatch("the weights of the condition reach $past periods back and the " *
+                                             "data have $total"))
+    future = Matrix{Float64}(weights[(past + 1):end, :])
+    any(!iszero, future) || throw(ArgumentError("the condition has no weight on the periods of the forecast"))
+    known = 0.0
+    for j in 1:n, i in 1:past
+        known += weights[i, j] * history[total - past + i, j]
+    end
+    return _Restriction(future, known)
+end
+
+# For coefficients B and residual covariance Σ: the variance of the combination with weights W
+# over the future shocks, and into `gain` (horizon × variables) the covariance of the path with
+# it divided by that variance, (10.2). `adjoint` is working space of the same size.
+function _gain!(gain::AbstractMatrix, adjoint::Matrix{Float64}, B::AbstractMatrix, Σ::AbstractMatrix,
+                W::Matrix{Float64})
+    horizon, n = size(W)
+    p = (size(B, 1) - 1) ÷ n
+    block(s) = view(B, (2 + (s - 1) * n):(1 + s * n), :)            # A_s', as it multiplies a column
+    # What a shock of period h does to the combination: its weight there, and what it does
+    # through the later periods.
+    for h in horizon:-1:1
+        row = W[h, :]
+        for s in 1:min(p, horizon - h)
+            row .+= block(s) * view(adjoint, h + s, :)
+        end
+        adjoint[h, :] .= row
+    end
+    variance = 0.0
+    for h in 1:horizon
+        impact = Σ * view(adjoint, h, :)
+        variance += dot(view(adjoint, h, :), impact)
+        for s in 1:min(p, h - 1)
+            impact .+= block(s)' * view(gain, h - s, :)
+        end
+        gain[h, :] .= impact
+    end
+    gain ./= variance
+    return variance
+end
+
+# What a condition can aim at; refused before any draw is taken.
+_check_target(target::Real, ::Integer) =
+    isfinite(target) || throw(ArgumentError("the target of the condition must be finite"))
+function _check_target(target::AbstractVector{<:Real}, count::Integer)
+    length(target) == count ||
+        throw(DimensionMismatch("the condition gives $(length(target)) values for $count draws"))
+    all(isfinite, target) || throw(ArgumentError("the targets of the condition must be finite"))
+    return true
+end
+_check_target(::ContinuousUnivariateDistribution, ::Integer) = true
+_check_target(target, ::Integer) =
+    throw(ArgumentError("the target of a condition is a number, a vector with one number a draw, or a " *
+                        "continuous univariate distribution; got a $(typeof(target))"))
+
+# The value each draw is given, from what the combination is on its unconditional path.
+_targets(target::Real, combination::Vector{Float64}) = fill(Float64(target), length(combination))
+_targets(target::AbstractVector{<:Real}, ::Vector{Float64}) = collect(Float64, target)
+# A distribution: each draw goes to the quantile at its rank among the draws, (10.3).
+function _targets(target::ContinuousUnivariateDistribution, combination::Vector{Float64})
+    count = length(combination)
+    rank = invperm(sortperm(combination))
+    return [Distributions.quantile(target, (rank[i] - 0.5) / count) for i in 1:count]
+end
+
+# Simulates through `each_draw`, which calls its argument with (i, B, Σ) for every draw, and
+# imposes the condition, if there is one.
+function _forecast(each_draw, m::_BVARModel, horizon::Integer, count::Integer, rng::AbstractRNG, condition)
+    horizon >= 1 || throw(ArgumentError("`horizon` must be at least 1"))
+    n = _nvariables(m)
+    paths = Array{Float64,3}(undef, horizon, n, count)
+    start = _last_regressors(m)
+    state = similar(start)
+    if condition === nothing
+        extra = each_draw() do i, B, Σ
+            _simulate!(view(paths, :, :, i), state, start, rng, B, Σ)
+        end
+        return paths, extra
+    end
+    condition isa Pair || throw(ArgumentError("`condition` is a pair, weights => target"))
+    weights, target = condition
+    weights isa AbstractMatrix{<:Real} ||
+        throw(ArgumentError("the weights of the condition are a matrix, periods × variables"))
+    restriction = _restriction(m, horizon, weights)
+    _check_target(target, count)
+    gains = Array{Float64,3}(undef, horizon, n, count)
+    adjoint = Matrix{Float64}(undef, horizon, n)
+    combination = Vector{Float64}(undef, count)
+    extra = each_draw() do i, B, Σ
+        path = _simulate!(view(paths, :, :, i), state, start, rng, B, Σ)
+        combination[i] = restriction.known + dot(restriction.future, path)
+        variance = _gain!(view(gains, :, :, i), adjoint, B, Σ, restriction.future)
+        variance > 0 || throw(ArgumentError("the condition does not depend on the future of the model"))
+    end
+    values = _targets(target, combination)
+    for i in 1:count
+        view(paths, :, :, i) .+= view(gains, :, :, i) .* (values[i] - combination[i])
+    end
+    return paths, extra
+end
+
 """
-    bvar_forecast(draws::BVARDraws, horizon; rng = Random.default_rng())
-    bvar_forecast(fit::BVARFit, horizon; draws = 20_000, burnin = draws ÷ 4, scale = 1, rng = ...)
+    bvar_forecast(draws::BVARDraws, horizon; condition = nothing, rng = Random.default_rng())
+    bvar_forecast(fit::BVARFit, horizon; draws = 20_000, burnin = draws ÷ 4, scale = 1,
+                  condition = nothing, rng = ...)
 
 Draws from the joint predictive distribution of a Bayesian vector autoregression over the
 `horizon` periods after the sample: an array periods × variables × draws. Each draw iterates
@@ -605,29 +728,46 @@ hyperparameters.
 The second form runs the sampler of [`bvar_draws`](@ref) and simulates as it goes, without
 keeping the coefficients; `acceptance` of the sampler is the second element of what it returns,
 `(paths, acceptance)`.
+
+# Conditional forecasts
+
+`condition = weights => target` restricts one linear combination of the path. `weights` is a
+matrix with one column a variable and at least `horizon` rows: the last `horizon` rows are the
+periods of the forecast, and any rows before them the last observations of the sample, so that a
+combination can reach back (growth over a year that has already begun). `target` is
+
+- a number: every draw has the combination equal to it, and is a draw from the predictive
+  distribution given that;
+- a vector with one number a draw;
+- a continuous univariate distribution: the combination is made to follow it. Each draw is given
+  the quantile of the distribution at the rank its unconditional value has among the draws, so
+  the order of the draws, and with it what the model says about the other variables, is kept.
+
+The coefficients are those of the posterior given the sample alone: the condition moves the
+shocks, not what was learnt from the data.
+
+```julia
+# growth of variable 1 over the next four periods equal to 2
+weights = zeros(5, 3); weights[1, 1] = -1; weights[5, 1] = 1     # y(T+4) - y(T)
+paths = bvar_forecast(draws, 4; condition = weights => 2.0)
+```
 """
-function bvar_forecast(d::BVARDraws, horizon::Integer; rng::AbstractRNG = default_rng())
-    horizon >= 1 || throw(ArgumentError("`horizon` must be at least 1"))
-    m = d.fit.model
+function bvar_forecast(d::BVARDraws, horizon::Integer; condition = nothing, rng::AbstractRNG = default_rng())
     count = size(d.hyperparameters, 1)
-    paths = Array{Float64,3}(undef, horizon, _nvariables(m), count)
-    start = _last_regressors(m)
-    state = similar(start)
-    for i in 1:count
-        _simulate!(view(paths, :, :, i), state, start, rng, view(d.coefficients, :, :, i), d.covariances[:, :, i])
+    paths, _ = _forecast(d.fit.model, horizon, count, rng, condition) do visit
+        for i in 1:count
+            visit(i, view(d.coefficients, :, :, i), d.covariances[:, :, i])
+        end
     end
     return paths
 end
 
 function bvar_forecast(fit::BVARFit, horizon::Integer; draws::Integer = 20_000, burnin::Integer = draws ÷ 4,
-                       scale::Real = 1, rng::AbstractRNG = default_rng())
-    horizon >= 1 || throw(ArgumentError("`horizon` must be at least 1"))
-    m = fit.model
-    paths = Array{Float64,3}(undef, horizon, _nvariables(m), draws)
-    start = _last_regressors(m)
-    state = similar(start)
-    acceptance = _sample(rng, fit, draws, burnin, scale) do i, B, Σ, γ
-        _simulate!(view(paths, :, :, i), state, start, rng, B, Σ)
+                       scale::Real = 1, condition = nothing, rng::AbstractRNG = default_rng())
+    draws >= 1 || throw(ArgumentError("the number of draws must be positive"))
+    return _forecast(fit.model, horizon, draws, rng, condition) do visit
+        _sample(rng, fit, draws, burnin, scale) do i, B, Σ, γ
+            visit(i, B, Σ)
+        end
     end
-    return paths, acceptance
 end
