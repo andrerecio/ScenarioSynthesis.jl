@@ -370,7 +370,7 @@ In version 0.2.0 — the method of *Risks and Uncertainty in Monetary Policy*:
 - the inputs of that paper's case study, the replication of its tables, and its Figures 3 to 9
   redrawn.
 
-Still to come:
+Not implemented, and not planned for the moment:
 
 - Entropic tilting of a joint density on percentiles of its variables, which the first paper
   describes and neither applies.

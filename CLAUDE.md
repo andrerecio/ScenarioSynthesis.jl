@@ -83,7 +83,8 @@ tables. [P] is in every release, [P2] since 0.2.0.** Implemented:
   paper's own, on draws from the reference, repeated; `scripts/risks_figures.jl` redraws its
   Figures 3–9. Neither is part of the package; a test loads each and runs it.
 
-Not yet: tilting a joint density on percentiles of its variables (M9). The milestone table in `docs/method/implementation.md` is the
+Not yet: tilting a joint density on percentiles of its variables (M9), on hold by the author's
+decision of 3 December 2026: do not start it unasked. The milestone table in `docs/method/implementation.md` is the
 source of truth for what is done, and `CHANGELOG.md` for what each release contains.
 
 ## Commands
@@ -142,7 +143,7 @@ missing new name, run it again before debugging.
   tables) and §14 (discrepancies) are [P2]; §15 the references. Comments in the code cite these
   numbers: renumbering a section means changing them.
 - `docs/method/implementation.md` — component inventory, planned API, numerical methods, dependency
-  list, test strategy, milestones M1–M9 and open questions. Follow the milestone order; update the
+  list, test strategy, milestones M1–M14 and open questions. Follow the milestone order; update the
   document when a decision changes.
 
 ## Reference material (local only)
@@ -174,9 +175,9 @@ missing new name, run it again before debugging.
 
 `replication/`, at the root, is local too, and is **not** ignored: it shows as untracked and must
 stay that way (stage files by name, never `git add -A`). It holds a Typst document that sets
-every table and figure of the paper next to the package's (`replication.typ`, built with
+every table and figure of the two papers next to the package's (`replication.typ`, built with
 `julia --project=docs replication/make.jl` and then
-`typst compile --root . replication/replication.typ`). It embeds the paper's own figures from
+`typst compile --root . replication/replication.typ`). It embeds the papers' own figures from
 `docs/reference/`, which is why it cannot be committed as it is.
 
 Implement from the papers' formulas as written in `methodology.md`. The MATLAB code is a source of
