@@ -13,7 +13,7 @@ It implements both papers the authors have written on the method: the one above,
 Uncertainty in Monetary Policy* (2026), which builds the scenario densities in another way and
 analyses growth and inflation jointly: see [Two papers](#two-papers).
 
-> **Status: version 0.2.1.** The method of the first paper works end to end for one outcome
+> **Status: version 0.3.0.** The method of the first paper works end to end for one outcome
 > variable, from published percentiles to the result table: skew-$t$ densities fitted to percentiles, scenario
 > densities from point forecasts, the backstop scenario, the concordance measures and the optimal
 > weights, by deterministic quadrature or, as in the paper, on draws from the reference. The tables
@@ -22,7 +22,8 @@ analyses growth and inflation jointly: see [Two papers](#two-papers).
 > — a mean, a probability, any expected value — and scenarios that cannot be told apart are
 > reported. Results are plotted with Makie. Since 0.2.0 the method of the second paper works
 > too — scenarios as the baseline moved to a point forecast, and several variables at once
-> through a Gaussian copula — with its tables reproduced. The
+> through a Gaussian copula — with its tables reproduced. Since 0.3.0 the package also has the
+> Bayesian vector autoregression with which that paper prepares its inputs, without its data. The
 > methodology is fully specified in [`docs/method/methodology.md`](docs/method/methodology.md) and
 > the build plan, with what is done and what is not, is in
 > [`docs/method/implementation.md`](docs/method/implementation.md). What each version brought is in
@@ -30,8 +31,8 @@ analyses growth and inflation jointly: see [Two papers](#two-papers).
 
 Documentation: <https://andrerecio.github.io/ScenarioSynthesis.jl/stable/> — a walk through the
 paper's case study, a guide to each part, the plots, the method and the reference of every
-function, the method applied to a Tealbook the paper does not cover, that of November 2019, and
-the analysis of the second paper.
+function, the method applied to a Tealbook the paper does not cover, that of November 2019, the
+analysis of the second paper, and the vector autoregression behind its inputs.
 The pages for the code on `main` are under
 [`/dev/`](https://andrerecio.github.io/ScenarioSynthesis.jl/dev/).
 
@@ -40,10 +41,10 @@ The pages for the code on `main` are under
 The package is not registered. From the Julia package prompt (`]`):
 
 ```
-pkg> add https://github.com/andrerecio/ScenarioSynthesis.jl#v0.2.1
+pkg> add https://github.com/andrerecio/ScenarioSynthesis.jl#v0.3.0
 ```
 
-Without `#v0.2.1` you get the current state of `main`.
+Without `#v0.3.0` you get the current state of `main`.
 
 Julia 1.10 or later. Plots need a [Makie](https://docs.makie.org) backend such as CairoMakie,
 installed separately.
@@ -370,7 +371,7 @@ In version 0.2.0 — the method of *Risks and Uncertainty in Monetary Policy*:
 - the inputs of that paper's case study, the replication of its tables, and its Figures 3 to 9
   redrawn.
 
-On the development branch, not yet in a release:
+In version 0.3.0 — the model behind the inputs of that paper:
 
 - the Bayesian vector autoregression with which the second paper prepares its inputs (the
   correlation of its copula, the quantiles for its conversion of CPI into core PCE inflation):

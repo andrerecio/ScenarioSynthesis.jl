@@ -4,7 +4,10 @@ Changes that matter to someone using the package. Versions follow
 [semantic versioning](https://semver.org); before 1.0 a change of the second number may break
 code written for the one before.
 
-## Unreleased
+## 0.3.0 — 2026-12-03
+
+The vector autoregression with which the second paper prepares its inputs. Nothing computed by
+0.2.1 changes.
 
 - **A Bayesian vector autoregression.** The second paper takes the correlation of its copula and
   the quantiles for its conversion of CPI into core PCE inflation from a large vector
@@ -21,6 +24,9 @@ code written for the one before.
 - The two histograms that conversion starts from, `RisksAndUncertainty.dec2007.annual_average`,
   and `RisksAndUncertainty.histogram_percentiles`, which puts a histogram in the form
   `fit_skewt` takes.
+- Run on the authors' data, which are not in the package, the model gives numbers close to
+  those the paper uses and not the same: the comparison is in `docs/method/bvar.md`, §12. The
+  inputs of `RisksAndUncertainty` are the authors', as before.
 
 ## 0.2.1 — 2026-12-03
 

@@ -108,6 +108,8 @@ copula. Mixture, criterion and weights are the same.
 - [The second paper: location shifts and two variables](risks_and_uncertainty.md): the analysis
   of *Risks and Uncertainty in Monetary Policy*, with its tables — December 2007 against two
   references of the time, December 2018 for growth and inflation jointly.
+- [The vector autoregression](bvar.md): the model with which the second paper prepares its
+  inputs, on simulated data — its estimation, its forecasts and forecasts given a condition.
 - [Building blocks](guide.md): scenarios, tilting, the skew-``t`` distribution, concordance and
   weights, each on its own.
 - [Plots](plots.md): the plotting functions.
