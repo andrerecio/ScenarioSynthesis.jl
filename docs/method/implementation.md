@@ -629,7 +629,8 @@ separate polish.
   that does not exist stops the build.
 - **Continuous integration** (`.github/workflows/CI.yml`): the test suite on Julia 1.10 and on the
   current release, and the documentation build, on every push to `main` and every pull request;
-  on `main` the site is deployed to the `gh-pages` branch.
+  on `main` the site is deployed to the `gh-pages` branch. The run on the current release
+  uploads the coverage of the tests to Codecov.
 - Not done: a recipe for Makie's own `plot`; plots of the weights (a bar chart of a table that is
   already short); interactive plots.
 

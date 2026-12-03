@@ -33,9 +33,20 @@ jobs:
           version: ${{ matrix.version }}
       - uses: julia-actions/cache@v3
       - uses: julia-actions/julia-buildpkg@v1
+      # Coverage is measured on the current release only: it slows the tests, and one report is
+      # enough. The upload does not fail the run (a pull request from a fork has no token).
       - uses: julia-actions/julia-runtest@v1
         with:
-          coverage: false
+          coverage: ${{ matrix.version == '1' }}
+      - uses: julia-actions/julia-processcoverage@v1
+        if: matrix.version == '1'
+      - name: Upload coverage reports to Codecov
+        if: matrix.version == '1'
+        uses: codecov/codecov-action@v5
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          files: lcov.info
+          fail_ci_if_error: false
 
   docs:
     name: Documentation
