@@ -26,6 +26,10 @@ Two datasets, each a `NamedTuple`.
   in the authors' replication files. They cannot be rebuilt from public numbers: the authors read
   the Blackbook histogram off a chart and converted both references from annual averages to
   growth over the four quarters with a large Bayesian vector autoregression.
+- `annual_average`: what that conversion starts from, the two histograms for growth of 2008 on
+  2007 in annual averages as the paper prints them: `edges` of the bins, and the probabilities
+  `blackbook` and `spf` in percent, the first for growth below the first edge and the last for
+  growth above the last. See [`histogram_percentiles`](@ref).
 - `published`: the skew-t parameters as printed in the paper, to one decimal.
 
 `RisksAndUncertainty.dec2018`, growth and core PCE inflation in 2019:
@@ -67,6 +71,34 @@ const _OAR_PROBS = [0.10, 0.25, 0.50, 0.75, 0.90]
 const _TVMR_PROBS = [0.05, 0.15, 0.50, 0.85, 0.95]
 
 _moved(pairs) = [Scenario(name; median = forecast, method = :shift) for (name, forecast) in pairs]
+
+"""
+    ScenarioSynthesis.RisksAndUncertainty.histogram_percentiles(edges, percent)
+
+A histogram as percentiles, `probs => values`, the form
+[`fit_skewt`](@ref ScenarioSynthesis.fit_skewt) takes: `percent` holds the probability of each
+bin, in percent, the first bin being everything below `edges[1]` and the last everything above
+`edges[end]`, so that there is one more bin than edges. The value at each edge is the probability of being below
+it. Edges where that is 0 or 1 say nothing about a continuous distribution and are left out.
+
+# Examples
+
+```julia
+h = ScenarioSynthesis.RisksAndUncertainty.dec2007.annual_average
+annual = fit_skewt(ScenarioSynthesis.RisksAndUncertainty.histogram_percentiles(h.edges, h.spf)).distribution
+```
+"""
+function histogram_percentiles(edges::AbstractVector{<:Real}, percent::AbstractVector{<:Real})
+    length(percent) == length(edges) + 1 ||
+        throw(DimensionMismatch("$(length(edges)) edges make $(length(edges) + 1) bins; got $(length(percent)) probabilities"))
+    issorted(edges; lt = <=) || throw(ArgumentError("the edges must increase"))
+    all(>=(0), percent) || throw(ArgumentError("probabilities cannot be negative"))
+    abs(sum(percent) - 100) <= 0.5 ||
+        throw(ArgumentError("the probabilities are in percent and must add to 100; they add to $(sum(percent))"))
+    below = cumsum(percent)[1:(end - 1)] ./ sum(percent)
+    keep = findall(p -> 1.0e-9 < p < 1 - 1.0e-9, below)
+    return below[keep] => collect(Float64, edges[keep])
+end
 
 """
     ScenarioSynthesis.RisksAndUncertainty.core_pce_percentiles(cpi, var_cpi, var_core; shift = 0)
@@ -126,6 +158,10 @@ const dec2007 = (
     spf = SkewT(3.010497361, 1.525678754, -0.5742662034, 8.803071906),
     published = (blackbook = SkewT(4.2, 3.6, -2.3, 14.3), spf = SkewT(3.0, 1.5, -0.6, 8.8),
                  baseline = SkewT(1.3, 1.1, 0.0, 50.0)),
+    # [P2, appendix C]: the survey's own probabilities and the third reading of the Blackbook chart.
+    annual_average = (edges = collect(-2.0:1.0:6.0),
+                      blackbook = [4.5, 3.5, 8.5, 18.0, 24.0, 20.5, 15.0, 5.5, 0.5, 0.0],
+                      spf = [0.22, 0.44, 2.13, 7.28, 25.00, 45.02, 17.18, 2.10, 0.47, 0.16]),
 )
 
 const dec2018 = (

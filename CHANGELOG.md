@@ -13,6 +13,14 @@ code written for the one before.
   sum-of-coefficients and single-unit-root priors, `bvar_draws` samples them and the
   coefficients, and `bvar_forecast` simulates the model forward. The package ships no data for
   it; the inputs of the second paper stay as numbers.
+- **Conditional forecasts.** `bvar_forecast(...; condition = weights => target)` restricts a
+  linear combination of the path, which may reach back into the sample: to a number, to one
+  number a draw, or to a distribution, each draw then keeping its rank. The last is how the
+  second paper converts two forecast distributions for growth in annual averages into
+  distributions for growth over four quarters.
+- The two histograms that conversion starts from, `RisksAndUncertainty.dec2007.annual_average`,
+  and `RisksAndUncertainty.histogram_percentiles`, which puts a histogram in the form
+  `fit_skewt` takes.
 
 ## 0.2.1 — 2026-12-03
 

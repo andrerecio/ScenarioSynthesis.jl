@@ -281,6 +281,132 @@ end
     @test_throws ArgumentError bvar_forecast(fit, 0)
 end
 
+@testitem "BVAR: conditional forecasts against the Gaussian formulas" tags = [:bvar] setup = [BVARSetup] begin
+    using ScenarioSynthesis: _forecast, _gain!, _last_regressors, _simulate!
+
+    fit = fit_bvar(DATA; lags = 2, single_unit_root = false, estimate_psi = false)
+    B, Σ = fit.coefficients, fit.covariance
+    H, n, p = 6, 3, 2
+
+    # The covariance of the path by the companion form, written without the package's recursion:
+    # y(T+h) = … + Σ_s Ψ(h−s) ε(s), with Ψ(j) the upper-left block of the j-th power.
+    F = zeros(n * p, n * p)
+    for s in 1:p, i in 1:n, j in 1:n
+        F[i, (s - 1) * n + j] = B[1 + (s - 1) * n + j, i]
+    end
+    F[(n + 1):end, 1:(n * (p - 1))] = Matrix{Float64}(I, n * (p - 1), n * (p - 1))
+    Ψ(j) = (F^j)[1:n, 1:n]
+    C = zeros(H, n, H, n)
+    for h in 1:H, g in 1:H
+        C[h, :, g, :] = sum(Ψ(h - s) * Σ * Ψ(g - s)' for s in 1:min(h, g))
+    end
+
+    # A combination of three variables at different periods.
+    W = zeros(H, n)
+    W[3:6, 1] .= 0.25
+    W[1:2, 2] .= -0.5
+    W[4, 3] = 1.0
+    CW = [sum(C[h, i, g, j] * W[g, j] for g in 1:H, j in 1:n) for h in 1:H, i in 1:n]
+    variance = sum(W .* CW)
+
+    # (10.2): the variance of the combination and the covariance of the path with it.
+    gain, work = zeros(H, n), zeros(H, n)
+    @test _gain!(gain, work, B, Σ, W) ≈ variance rtol = 1e-12
+    @test within(gain, CW ./ variance, 1e-12)
+    @test sum(W .* gain) ≈ 1                                    # a unit of the combination moves it by one
+
+    # Draws with the coefficients held fixed: the conditional mean and covariance of a normal
+    # vector given a linear combination of it.
+    start = _last_regressors(fit.model)
+    point = _simulate!(zeros(H, n), similar(start), start, StableRNG(1), B, Σ; shocks = false)
+    count = 40_000
+    value = sum(W .* point) + 2 * sqrt(variance)                # two standard deviations above what is expected
+    paths, _ = _forecast(fit.model, H, count, StableRNG(4), W => value) do visit
+        for i in 1:count
+            visit(i, B, Σ)
+        end
+    end
+    @test all(abs(sum(W .* paths[:, :, i]) - value) < 1e-10 for i in 1:count)
+    expected = point .+ CW .* ((value - sum(W .* point)) / variance)
+    @test within(mean(paths; dims = 3)[:, :, 1], expected, 0.03)
+    flat = reshape(paths, H * n, count)
+    conditional = reshape(C, H * n, H * n) - vec(CW) * vec(CW)' ./ variance
+    @test within(cov(flat'), conditional, 0.08)
+    # The condition takes one dimension away, and is felt: a different mean, less variance.
+    @test sum(W .* expected) ≈ value
+    @test maximum(abs, expected - point) > 0.1
+    @test sum(diag(conditional)) < sum(diag(reshape(C, H * n, H * n))) - 1
+end
+
+@testitem "BVAR: conditional forecasts" tags = [:bvar] setup = [BVARSetup] begin
+    fit = fit_bvar(DATA; lags = 2, single_unit_root = false, estimate_psi = false)
+    draws = bvar_draws(fit, 3_000; rng = StableRNG(3))
+    count = 3_000
+
+    # Average growth of the first variable over the next four periods on the four before:
+    # the weights reach four observations back.
+    W = zeros(8, 3)
+    W[1:4, 1] .= -0.25
+    W[5:8, 1] .= 0.25
+    combination(paths) = [sum(paths[1:4, 1, i]) / 4 - sum(DATA[(end - 3):end, 1]) / 4 for i in axes(paths, 3)]
+
+    free = bvar_forecast(draws, 4; rng = StableRNG(5))
+    @test bvar_forecast(draws, 4; rng = StableRNG(5), condition = nothing) == free
+
+    # A number: every draw meets it; nothing else about the draw changes but the move along
+    # its gain, so the same generator gives the same unconditional path underneath.
+    high = mean(combination(free)) + 1.0                        # more growth than the model expects
+    fixed = bvar_forecast(draws, 4; rng = StableRNG(5), condition = W => high)
+    @test size(fixed) == (4, 3, count)
+    @test within(combination(fixed), fill(high, count), 1e-10)
+    gap = abs.(high .- combination(free))
+    moved = [maximum(abs, fixed[:, :, i] - free[:, :, i]) for i in 1:count]
+    @test moved[argmin(gap)] < 0.05 * moved[argmax(gap)]        # a draw already there stays where it is
+    @test mean(fixed[4, 1, :]) > mean(free[4, 1, :])            # and the level at the end is higher
+
+    # One number a draw.
+    values = collect(range(-1.0, 2.0; length = count))
+    each = bvar_forecast(draws, 4; rng = StableRNG(5), condition = W => values)
+    @test within(combination(each), values, 1e-10)
+
+    # A distribution: the combination has its quantiles exactly, and the draws keep their order.
+    target = SkewT(0.5, 1.2, -1.5, 8.0)
+    mapped = bvar_forecast(draws, 4; rng = StableRNG(5), condition = W => target)
+    @test sortperm(combination(mapped)) == sortperm(combination(free))
+    @test within(sort(combination(mapped)), [quantile(target, (i - 0.5) / count) for i in 1:count], 1e-9)
+    @test median(combination(mapped)) ≈ median(target) atol = 1e-3
+    # The other variables follow through what the model says about them.
+    @test cor(combination(mapped), mapped[4, 3, :]) ≈ cor(combination(free), free[4, 3, :]) atol = 0.1
+
+    # A condition on the forecast only needs no rows for the past.
+    end_level = zeros(4, 3)
+    end_level[4, 2] = 1.0
+    level = bvar_forecast(draws, 4; rng = StableRNG(5), condition = end_level => 3.0)
+    @test within(level[4, 2, :], fill(3.0, count), 1e-10)
+    @test std(level[3, 2, :]) < std(free[3, 2, :])              # the period before is tied to it
+
+    # While sampling, without keeping the coefficients.
+    direct, acceptance = bvar_forecast(fit, 4; draws = count, rng = StableRNG(6), condition = W => high)
+    @test within(combination(direct), fill(high, count), 1e-10)
+    @test 0.2 < acceptance < 0.8
+    @test within(mean(direct; dims = 3)[:, :, 1], mean(fixed; dims = 3)[:, :, 1], 0.15)
+
+    # What is refused, before any draw is taken.
+    @test_throws ArgumentError bvar_forecast(draws, 4; condition = W)                       # not a pair
+    @test_throws ArgumentError bvar_forecast(draws, 4; condition = [1.0, 2.0] => 1.5)       # not a matrix
+    @test_throws DimensionMismatch bvar_forecast(draws, 4; condition = zeros(8, 2) => 1.5)  # variables
+    @test_throws DimensionMismatch bvar_forecast(draws, 4; condition = zeros(3, 3) => 1.5)  # fewer rows than periods
+    @test_throws DimensionMismatch bvar_forecast(draws, 4; condition = zeros(500, 3) => 1.5)
+    @test_throws ArgumentError bvar_forecast(draws, 4; condition = zeros(8, 3) => 1.5)      # no weight
+    past_only = zeros(8, 3)
+    past_only[2, 1] = 1.0
+    @test_throws ArgumentError bvar_forecast(draws, 4; condition = past_only => 1.5)
+    @test_throws DimensionMismatch bvar_forecast(draws, 4; condition = W => [1.0, 2.0])
+    @test_throws ArgumentError bvar_forecast(draws, 4; condition = W => NaN)
+    @test_throws ArgumentError bvar_forecast(draws, 4; condition = W => "two")
+    @test_throws ArgumentError bvar_forecast(fit, 4; draws = 10, condition = W => "two")
+end
+
 @testitem "BVAR: what is refused" tags = [:bvar] setup = [BVARSetup] begin
     @test_throws ArgumentError fit_bvar(DATA; lags = 0)
     @test_throws ArgumentError fit_bvar(DATA[1:5, :]; lags = 2)

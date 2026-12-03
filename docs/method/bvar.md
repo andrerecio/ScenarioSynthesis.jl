@@ -13,7 +13,9 @@ on simulated data (`src/bvar/`, `test/test_bvar.jl`). The objects of [P2] for De
 (§9) have been computed locally from the authors' data: spreads and correlations agree with the
 authors' saved results, and the centre of three of the five forecasts differs from theirs by
 0.02 to 0.04, more than sampling accounts for and not explained (§12.1). Conditional forecasts
-and the conversion of the 2007 references (§10) are specified and not implemented.**
+(§10) are implemented and tested on simulated data too; with them the references of December
+2007 have been converted locally from the paper's histograms: the shape of both agrees with the
+authors', and both lie lower than theirs, by 0.12 and by 0.06 (§12.2).**
 
 ## Contents
 
@@ -49,7 +51,9 @@ and Primiceri (2015), **[GLP]**:
 | References of December 2007 (appendix D) | conversion of a density for annual-average growth into quantiles of growth over four quarters, by conditional forecasts | `RisksAndUncertainty.dec2007.blackbook`, `.spf` |
 
 Until this document the three were inputs read from the authors' files. With the model in the
-package the first two are computed from data (§9); the third needs conditional forecasts (§10).
+package the first two are computed from data (§9) and the third from data and the histograms
+printed in the paper (§10). They remain inputs all the same: the data are not in the package,
+and the package's own numbers are close to the authors' but not theirs (§12).
 
 The model needs data the package cannot ship: the authors' file holds series from a commercial
 data provider (§11.2). The package therefore ships the estimator and no data set. Everything is
@@ -325,25 +329,120 @@ the quantile at $(i-0.5)/M$, with linear interpolation between (Hyndman and Fan'
 
 ## 10. Conditional forecasts and the references of December 2007
 
-Not implemented. [P2, D] converts a density for annual-average growth, read off the Blackbook
-chart or the survey's histogram, into quantiles of growth over four quarters:
+### 10.1 A forecast given a linear combination of the path
 
-1. a skew-t is fitted to the probabilities of the reference (the package's `fit_skewt` on a
-   distribution function rather than on quantiles);
-2. from the unconditional paths of §8, the draws of annual-average growth at the horizon,
-   $\tilde y=\tfrac14\sum_{k=0}^{3}y_{T+4-k}-\tfrac14\sum_{k=4}^{7}y_{T+4-k}$;
-3. each draw is moved to the quantile of the fitted skew-t at its rank among the draws;
-4. for each draw the model is simulated again *conditionally on* its moved value of $\tilde y$,
-   a linear combination of future and past values of one variable: a draw from a Gaussian
-   state space with one exact linear restriction, which the reference code takes with a
-   simulation smoother (Durbin and Koopman 2002);
-5. the quantiles of $y_{T+4}-y_T$ across draws, to which a skew-t is fitted: these are the
-   parameters shipped in `RisksAndUncertainty.dec2007`.
+Fix a draw $(B,\Sigma)$. The path $y_{T+1},\dots,y_{T+H}$ of (8.1) is linear in its shocks, so
+jointly normal, and so is any linear combination of it with what is already observed,
 
-What it needs beyond §3–§8: a simulation smoother for the companion form of (3.1) with a
-restriction on a linear combination of the state. The histogram of the Blackbook is read by the
-authors from a chart ([P2, C]); the table of probabilities they obtained is printed in the
-paper, so step 1 can start from it.
+$$
+r=\sum_{h=1}^{H}w_h'\,y_{T+h}+\sum_{k\ge0}v_k'\,y_{T-k}, \tag{10.1}
+$$
+
+the second sum being a known number. A forecast *conditional on* $r=\rho$ is a draw from the
+normal distribution of the path given that. *(Own derivation.)* It is obtained from an
+unconditional path $y^u$, with its combination $r^u$, by a move along one direction:
+
+$$
+y_{T+h}=y^u_{T+h}+g_h\,(\rho-r^u),\qquad
+g_h=\frac{\operatorname{Cov}(y_{T+h},\,r)}{\operatorname{Var}(r)}. \tag{10.2}
+$$
+
+This is the regression of the path on the combination: what is left of $y^u$ after it is
+independent of $r^u$, so (10.2) has the conditional distribution whatever $\rho$ is, also when
+$\rho$ is chosen as a function of $r^u$. The two moments come from two recursions over the
+horizon. Backwards, what a shock of period $h$ does to the combination:
+
+$$
+\ell_h=w_h+\sum_{s=1}^{\min(p,\,H-h)}A_s'\,\ell_{h+s},\qquad
+\operatorname{Var}(r)=\sum_{h=1}^{H}\ell_h'\,\Sigma\,\ell_h;
+$$
+
+forwards, the response of the path to the shocks $\Sigma\,\ell_h$:
+
+$$
+c_h=\Sigma\,\ell_h+\sum_{s=1}^{\min(p,\,h-1)}A_s\,c_{h-s},\qquad g_h=c_h/\operatorname{Var}(r).
+$$
+
+$\sum_h w_h'g_h=1$, so the restriction holds exactly. The reference code takes the same draw
+with a simulation smoother (Durbin and Koopman 2002) on the companion form with the combination
+as a further observable, a measurement variance of $10^{-12}$ and a variance of $10^{-7}$ on the
+initial state; (10.2) is what that computes, without the two approximations.
+
+The coefficients are those of the posterior given the sample: the condition moves the shocks,
+not $(B,\Sigma)$. Waggoner and Zha (1999) show how to let it inform the coefficients too;
+neither [P2] nor the package does.
+
+**Three kinds of target** for the combination, `condition = weights => target` in
+`bvar_forecast`:
+
+- a number $\rho$, the same for every draw: a conditional forecast in the usual sense;
+- one number a draw;
+- a distribution $G$: the combination is given the distribution $G$ across the draws, each draw
+  keeping its rank,
+
+$$
+\rho^{(m)}=G^{-1}\!\left(\frac{\operatorname{rank}\big(r^{u,(m)}\big)-\tfrac12}{M}\right). \tag{10.3}
+$$
+
+This is the monotone map that carries the model's distribution of $r$ onto $G$ ([P2, D], "optimal
+transport"): the variable moves to its new distribution, and every other variable follows
+through (10.2), draw by draw.
+
+One restriction only. Several at once (a path for a variable) are the same computation with a
+matrix in place of $\operatorname{Var}(r)$ and are not implemented.
+
+### 10.2 From annual averages to growth over four quarters
+
+The Blackbook and the Survey of Professional Forecasters of December 2007 give probabilities
+for growth of 2008 on 2007 in annual averages; the synthesis is about growth over the four
+quarters of 2008. [P2, D] converts one into the other with the model estimated to 2007:Q4, in
+five steps.
+
+**Step 1, a skew-t for the annual average.** The histogram ([P2, C];
+`dec2007.annual_average`) gives the probability of growth below each edge of its bins; a skew-t
+is fitted to those as quantiles (`fit_skewt` on `histogram_percentiles`). The Blackbook's last
+edge has probability one and drops out.
+
+| Growth below | −2 | −1 | 0 | 1 | 2 | 3 | 4 | 5 | 6 |
+|---|---|---|---|---|---|---|---|---|---|
+| Blackbook | 0.045 | 0.080 | 0.165 | 0.345 | 0.585 | 0.790 | 0.940 | 0.995 | 1 |
+| Survey | 0.0022 | 0.0066 | 0.0279 | 0.1007 | 0.3507 | 0.8009 | 0.9727 | 0.9937 | 0.9984 |
+
+*(Own check.)* The fits are skew-t $(3.47,\ 2.45,\ -2.69,\ 15.7)$ for the Blackbook and
+$(2.52,\ 0.85,\ -0.44,\ 5.3)$ for the survey, with root mean squared errors of 0.10 and 0.06
+points of growth. [M2] does not hold the authors' fits of this step.
+
+**Step 2, the combination.** Annual-average growth at the horizon, in the units of §9:
+
+$$
+\tilde y=\frac14\sum_{k=0}^{3}y_{T+4-k}-\frac14\sum_{k=4}^{7}y_{T+4-k}, \tag{10.4}
+$$
+
+a combination (10.1) of GDP with weights $\tfrac14$ on the four quarters of the forecast and
+$-\tfrac14$ on the last four of the sample.
+
+**Step 3, the move.** (10.3) with $G$ the skew-t of step 1.
+
+**Step 4, the conditional forecast.** (10.2), and from it growth over the four quarters,
+$y_{T+4}-y_T$, for each draw.
+
+**Step 5, a skew-t for the result.** Quantiles of those draws, and a skew-t fitted to them: the
+reference of the synthesis.
+
+Steps 2 to 4 are one call:
+
+```julia
+weights = zeros(8, n); weights[1:4, gdp] .= -1/4; weights[5:8, gdp] .= 1/4
+paths, _ = bvar_forecast(fit, 4; condition = weights => annual)       # annual: the skew-t of step 1
+growth = paths[4, gdp, :] .- Y[end, gdp]
+```
+
+**What the sources do not say** *(own note)*. The script of [M2] that does this is not in the
+package; only its functions and its result (`BB200712_h4.mat`) are. Not known: at which
+probabilities the quantiles of step 5 are taken, and the settings of the two fits. The
+reference function for the move ([M2], `ML_TransportCDF.m`) uses the rank over $M$ without the
+half, and a distribution function tabulated from −20 to 20 in steps of 0.001, so that its
+highest draw is sent to 20.
 
 ## 11. The reference implementation: settings, data, quirks
 
@@ -508,6 +607,53 @@ authors' numbers (correlation 0.004987, the quantiles of CPI and core PCE inflat
 tables are computed from those. What the package's own run of the model would do to them
 (a correlation of −0.009, quantiles of CPI inflation 0.03 lower) has not been computed.
 
+### 12.2 The references of December 2007 *(own check, 3 December 2026)*
+
+Targets ([M2], `BB200712_h4.mat`, the row for GDP): the skew-t of the two references for growth
+over the four quarters of 2008, Blackbook $(4.215,\ 3.592,\ -2.312,\ 14.43)$ and survey
+$(3.010,\ 1.526,\ -0.574,\ 8.80)$. These are fits; the draws they were fitted to are not saved.
+
+The package: the model of §11.1 on the same series to 2007:Q4 ($T=191$; mode $\lambda=0.233$,
+$\mu=0.303$), the conversion of §10.2 with the histograms of [P2, C], three runs of 20,000
+draws. Quantiles of growth over the four quarters:
+
+| Probability | 0.05 | 0.15 | 0.25 | 0.50 | 0.75 | 0.85 | 0.95 |
+|---|---|---|---|---|---|---|---|
+| Blackbook, [M2] | −3.47 | −1.24 | −0.09 | 1.78 | 3.31 | 4.04 | 5.20 |
+| Blackbook, package | −3.58 | −1.38 | −0.21 | 1.65 | 3.20 | 3.93 | 5.08 |
+| Survey, [M2] | −0.32 | 0.80 | 1.38 | 2.40 | 3.36 | 3.89 | 4.85 |
+| Survey, package | −0.38 | 0.76 | 1.34 | 2.33 | 3.30 | 3.83 | 4.81 |
+
+Across the runs the standard deviation of a quantile is 0.03 at most: the ranks fix most of
+what is random.
+
+**What agrees.** The shape of both references. A skew-t fitted to the package's quantiles at
+$(0.10, 0.25, 0.50, 0.75, 0.90)$ is $(4.09,\ 3.60,\ -2.27,\ 14.5)$ for the Blackbook: scale,
+skewness and degrees of freedom of the authors' fit, with the location 0.12 lower. For the
+survey it is $(2.77,\ 1.44,\ -0.40,\ 7.4)$, which as parameters looks further from theirs than
+it is: the quantiles are within 0.07. The probability of a fall in output is 27.3 percent for
+the Blackbook (25.9 in [M2]) and 7.2 for the survey (7.0).
+
+**What does not.** Both distributions lie lower than the authors': the Blackbook by 0.11 to
+0.14 at every quantile, the survey by 0.04 to 0.07: a shift, the same along each distribution.
+Not sampling, and not the reading of the chart: with the first reading of [P2, C] in place of
+the third the quantiles come closer, but the fitted skew-t has another shape altogether ($\nu$
+of 10; of 5 with the second reading).
+
+**What it may be.** Not established. The step-5 probabilities and the settings of the fits are
+unknown (§10.2) but move the location by 0.05 at most. The result file holds the same objects
+for PCE prices, so the authors may have imposed the two annual averages together, which changes
+what the model says about growth given both; the histograms for prices are not in the paper.
+And §12.1 applies here too: their hyperparameters are not those of the posterior the package
+samples.
+
+**Consequence.** The inputs of `RisksAndUncertainty.dec2007` stay the authors' parameters. With
+the package's own in their place the first table of [P2] would read, for the Blackbook: weights
+0.246, 0.009, 0.246, 0.215, 0.246, 0.011, 0.026 in place of 0.238, 0.009, 0.238, 0.238, 0.238,
+0.011, 0.027; every EMR within 0.008; residual divergence 0.067 in place of 0.070. For the
+survey: weights within 0.002, every EMR within 0.006, residual divergence 0.044 in place of
+0.048. The reading of the table does not change.
+
 ## 13. Interface
 
 ```julia
@@ -528,7 +674,12 @@ draws.hyperparameters       # the chain; draws.acceptance its acceptance rate
 
 paths = bvar_forecast(draws, 4; rng)                                  # §8: H × n × M
 paths, acceptance = bvar_forecast(fit, 4; draws = 20_000, burnin = 5_000, scale = 1, rng)   # the same, keeping no coefficients
+
+paths = bvar_forecast(draws, 4; rng, condition = weights => target)   # §10: a number, one a draw, or a distribution
 ```
+
+The weights of a condition are a matrix with one column a variable. Its last `horizon` rows are
+the periods of the forecast; rows before them are the last observations of the sample.
 
 `Y` is a matrix with one row a period and one column a variable, already transformed. The
 defaults of `fit_bvar` are those of [GLP]; the run of [P2] is
@@ -543,8 +694,6 @@ On simulated data only (`test/test_bvar.jl`, tag `bvar`):
 
 - (5.3)–(5.4) against the identity of §5 at arbitrary $(B,\Sigma)$, with each combination of
   the two artificial-observation priors;
-- (7.2) against the textbook formulas (5.1) on a well-conditioned problem;
-- the gamma parameters (6.2): mode and standard deviation recovered;
 - the same identity with a variable declared stationary under the single-unit-root prior, where
   the shortcut of §5 fails, and with $V_c=10^7$;
 - (7.2) against the textbook formulas (5.1) on a well-conditioned problem; shrinkage — $\hat B$
@@ -559,10 +708,17 @@ On simulated data only (`test/test_bvar.jl`, tag `bvar`):
   deviation of $\lambda$;
 - (8.1): with shocks off the paths are the iterated point forecast; the one-step predictive
   covariance is $\Sigma$; simulating from stored draws and while sampling agree;
+- (10.2): the variance of a combination and the gain against the covariance of the path
+  written from the companion form; with the coefficients held fixed, the mean and covariance of
+  the conditional draws against those of a normal vector given a linear combination;
+- conditions: a number, one a draw, a distribution (the combination has its quantiles exactly
+  and the draws keep their order); weights that reach into the sample; what is refused;
 - what is refused: too few observations, a constant variable, missing values.
 
-The comparison with [M2] (§12.1) is a local computation on data that are not in the repository
-(`replication/bvar/compare.jl`, in the local folder that is never committed).
+The comparisons with [M2] (§12.1, §12.2) are local computations on data that are not in the
+repository (`replication/bvar/compare.jl` and `convert2007.jl`, in the local folder that is
+never committed). The first step of §10.2, from the histograms to a skew-t, needs no data and
+is tested (`test/test_risks.jl`).
 
 ## 15. Milestones
 
@@ -573,7 +729,7 @@ These continue the list of [`implementation.md`](implementation.md).
 | M15 | The model, its priors and marginal likelihood; the mode of the hyperparameters | tests of §14 on (5.3)–(5.4), (7.2), (6.2) and the mode pass — **done** |
 | M16 | The sampler, draws of coefficients, predictive simulation | tests of §14 on the draws, the sampler and (8.1) pass — **done** |
 | M17 | The objects of [P2] for December 2018 from the authors' data | correlation and quantiles of §12 within sampling error — **run; spreads and correlations agree, the centre of three forecasts does not (§12.1)** |
-| M18 | Conditional forecasts with a linear restriction; the conversion of the 2007 references | the skew-t parameters of the two references of December 2007 within sampling error |
+| M18 | Conditional forecasts with a linear restriction; the conversion of the 2007 references | the skew-t parameters of the two references of December 2007 within sampling error — **conditional forecasts done; the conversion run, its references have the authors' shape and lie 0.12 and 0.06 lower (§12.2)** |
 
 ## 16. References
 
@@ -590,4 +746,6 @@ These continue the list of [`implementation.md`](implementation.md).
   random walk Metropolis algorithms. *Annals of Applied Probability* 7(1), 110–120.
 - Sims, C. A. (1993). A nine-variable probabilistic macroeconomic forecasting model. In *Business
   Cycles, Indicators, and Forecasting*, NBER.
+- Waggoner, D. F. and Zha, T. (1999). Conditional forecasts in dynamic multivariate models.
+  *Review of Economics and Statistics* 81(4), 639–651.
 - **[P2]**, **[M2]**: see the references of [`methodology.md`](methodology.md#15-references).

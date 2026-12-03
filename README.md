@@ -376,7 +376,10 @@ On the development branch, not yet in a release:
   correlation of its copula, the quantiles for its conversion of CPI into core PCE inflation):
   the priors of Giannone, Lenza and Primiceri (2015), with `fit_bvar`, `bvar_draws` and
   `bvar_forecast`. The package ships no data for it; its specification is
-  [`docs/method/bvar.md`](docs/method/bvar.md).
+  [`docs/method/bvar.md`](docs/method/bvar.md);
+- conditional forecasts of that model, on a linear combination of the path, given as a number
+  or as a distribution: the second paper's conversion of forecast distributions for growth in
+  annual averages into distributions for growth over four quarters.
 
 Not implemented, and not planned for the moment:
 

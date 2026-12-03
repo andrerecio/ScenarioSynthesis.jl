@@ -27,7 +27,10 @@ started, and is on hold by the author's decision of 3 December 2026. The vector 
 behind the inputs of [P2] is being added (the author's decision of 3 December 2026): M15 and M16,
 its estimation and its predictive simulation, are implemented and tested; M17, the objects
 of [P2] for December 2018, has been run locally on the authors' data and agrees in spreads and
-correlations but not in the centre of three forecasts (bvar §12.1); M18 is not started. Its specification is a
+correlations but not in the centre of three forecasts (bvar §12.1); M18, conditional forecasts,
+is implemented and tested, and the conversion of the references of December 2007 that uses
+them has been run locally: the shape of the authors' references, 0.12 and 0.06 lower (bvar
+§12.2). Its specification is a
 document of its own, [`bvar.md`](bvar.md).** API names for the remaining milestones are *planned* and may change.
 
 This plan merges two independent designs: the one drafted while writing the methodology, and a separate
@@ -890,7 +893,7 @@ Each is independently testable. Risk: L / M / H.
 | M15 | The vector autoregression of [P2] ([`bvar.md`](bvar.md)): model, priors, marginal likelihood, mode of the hyperparameters | the marginal likelihood against an independent identity; zero gradient at the mode — **done** | M (conditioning) |
 | M16 | Its sampler, draws of the coefficients, predictive simulation | the chain against the posterior on a grid; moments of the draws — **done** | L |
 | M17 | The objects of [P2] for December 2018 from the authors' data: copula correlation, quantiles for the conversion of CPI | within sampling error of [M2]'s saved results — **run locally** (the data are not in the repository): spreads and correlations agree; GDP, unemployment and CPI are centred 0.02–0.04 from the authors', unexplained (bvar §12.1) | L |
-| M18 | Conditional forecasts with a linear restriction; the conversion of the references of December 2007 | the skew-$t$ parameters of the two references within sampling error | M |
+| M18 | Conditional forecasts with a linear restriction; the conversion of the references of December 2007 | the gain and the conditional moments against the Gaussian formulas — **done**; the skew-$t$ parameters of the two references within sampling error — **run locally**: the authors' shape, 0.12 and 0.06 lower, unexplained (bvar §12.2) | M |
 
 ## 11. Open questions
 

@@ -77,6 +77,63 @@ For a large model the draws of the coefficients are many numbers (a gigabyte for
 5 lags and 20,000 draws). `bvar_forecast(fit, horizon; draws)` samples and simulates without
 keeping them, and returns the paths with the acceptance rate of the sampler.
 
+## Conditional forecasts
+
+A forecast can be made conditional on a linear combination of the path: `condition = weights =>
+target`. The weights are a matrix with one column a variable; its last rows are the periods of
+the forecast, and rows before them the last observations of the sample. Here the combination is
+the growth of the first variable in annual averages: the average of the next four periods less
+the average of the last four.
+
+```@example bvar
+weights = zeros(8, 3)
+weights[1:4, 1] .= -1 / 4                   # the last four observations
+weights[5:8, 1] .= 1 / 4                    # the four periods of the forecast
+average_growth(p) = [sum(p[1:4, 1, i]) / 4 - sum(data[end-3:end, 1]) / 4 for i in axes(p, 3)]
+
+free = bvar_forecast(draws, 4; rng = Xoshiro(3))
+round.(quantile(average_growth(free), [0.15, 0.50, 0.85]); digits = 2)
+```
+
+With a number as target every draw meets it, and the other variables follow as the model says
+they would:
+
+```@example bvar
+given = bvar_forecast(draws, 4; rng = Xoshiro(3), condition = weights => 1.0)
+extrema(average_growth(given))
+```
+
+```@example bvar
+round.([mean(free[4, 2, :]), mean(given[4, 2, :])]; digits = 2)      # the second variable, at the end
+```
+
+With a distribution as target the combination is made to follow it: each draw is given the
+quantile at the rank it has among the draws. This is how the second paper turns two forecast
+distributions for growth in annual averages, the New York Fed's Blackbook and the Survey of
+Professional Forecasters of December 2007, into distributions for growth over the four
+quarters of the year: the annual average is moved to the published distribution, and growth
+over the four quarters is read off the same paths.
+
+```@example bvar
+published = SkewT(0.5, 1.0, -2.0, 10.0)     # a view on annual-average growth, skewed down
+moved = bvar_forecast(draws, 4; rng = Xoshiro(3), condition = weights => published)
+round.(quantile(average_growth(moved), [0.15, 0.50, 0.85]); digits = 2)
+```
+
+```@example bvar
+round.([quantile(published, p) for p in (0.15, 0.50, 0.85)]; digits = 2)
+```
+
+```@example bvar
+over_four = moved[4, 1, :] .- data[end, 1]                           # growth over the four periods
+round.(quantile(over_four, [0.15, 0.50, 0.85]); digits = 2)
+```
+
+The histograms the paper starts from are in
+[`ScenarioSynthesis.RisksAndUncertainty`](@ref) (`dec2007.annual_average`), and
+[`ScenarioSynthesis.RisksAndUncertainty.histogram_percentiles`](@ref) puts one in the form
+[`fit_skewt`](@ref) takes.
+
 ## Reference
 
 ```@docs
