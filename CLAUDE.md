@@ -24,7 +24,7 @@ an input or a table of one is never taken from the other, and each has its own d
 **Status: versions 0.1.0, 0.1.1, 0.2.0, 0.2.1 and 0.3.0 are released (tags `v0.1.0` to `v0.3.0`);
 between releases `main` is `0.4.0-DEV`. Milestones M1–M8 and M10–M14 of the first fourteen (M9,
 tilting a joint density, is not started), and the four of the vector autoregression, M15–M18,
-two of them with a comparison that does not come out clean (below)
+two of them matching the authors' code on the authors' data but not the results they saved (below)
 — the method of [P] runs end to end in one dimension, from published percentiles to the result
 table and its plots, by quadrature or on draws, and reproduces the paper's Tables 3–6 and Figures
 1–5; the method of [P2] runs end to end in one and two variables and reproduces its three result
@@ -92,10 +92,12 @@ Implemented:
   as "bvar §n": the priors of Giannone, Lenza and Primiceri (2015) [GLP], the settings of the
   authors' run, the comparison with their results, and milestones M15–M18. M15 (model, priors,
   marginal likelihood, mode) and M16 (sampler, draws, simulation) are done; M17 (the objects of
-  [P2] for December 2018) has been run locally and agrees only in part (below); M18:
-  conditional forecasts, `bvar_forecast(...; condition = weights => target)`, are done, and the
-  conversion of the references of December 2007 that uses them has been run locally and agrees
-  in shape, not in location (below). The histograms it starts from are
+  [P2] for December 2018) has been run locally and agrees with the authors' saved results only
+  in part (below); M18: conditional forecasts, `bvar_forecast(...; condition = weights =>
+  target)`, are done, and the conversion of the references of December 2007 that uses them has
+  been run locally and agrees with the saved references in shape, not in location (below). In
+  both cases the authors' own code, run locally, gives the package's numbers (bvar §12.3). The
+  histograms the conversion starts from are
   `RisksAndUncertainty.dec2007.annual_average`, with `histogram_percentiles`
   (`test/test_risks.jl`).
 
@@ -435,12 +437,18 @@ And for the vector autoregression:
   summary numbers of bvar §12. Tests are on simulated data only; the comparison with the
   authors' results is a local computation (`replication/bvar/compare.jl` and `convert2007.jl`
   print it, `make.jl` there writes it for the replication document; with the converter of
-  the spreadsheet next to it) and is not pinned by any test.
+  the spreadsheet next to it) and is not pinned by any test. The runs of the authors' MATLAB
+  code are local too: three drivers in `replication/bvar/matlab/`, run with `matlab -batch` in
+  a copy of [M2], never in `docs/reference/` (their script writes over its own result file).
 - That comparison does not come out clean, and bvar §12.1 says so: spreads and correlations
   agree, but GDP growth, unemployment and CPI inflation are centred 0.02–0.04 from the authors'
-  saved draws, three to four standard errors. The package's sampler is not the cause (the
-  posterior of the two hyperparameters integrated on a grid gives its means); the cause is not
-  established. Do not describe M17 as reproduced, and do not replace the inputs of
+  saved draws, three to four standard errors. Neither the package nor its sampler is the cause:
+  the authors' shipped script, run on their shipped data (MATLAB, four runs; bvar §12.3), gives
+  the package's means, quantiles and mode, and a chain with the means of the posterior. The
+  differences are between their saved results and their shipped code; where the saved results
+  come from (another version of the script, stored parameters, other data) is not established.
+  Say that the package matches the authors' code on the authors' data; do not say that M17
+  reproduces the inputs of [P2], and do not replace the inputs of
   `RisksAndUncertainty` (the authors' numbers) by the package's own: the differences look small
   and cost the tables their digits. With the package's correlation and conversion the joint
   panel has 6 of its 20 numbers to the printed digit (13 with the authors'); with the package's
@@ -476,8 +484,16 @@ And for the vector autoregression:
 - The conversion of the 2007 references, on the authors' data, gives both references the
   authors' shape and a location lower than theirs: the Blackbook by 0.12, the survey by 0.06
   (bvar §12.2). The authors' script for it is not in [M2], only its result; what it did beyond
-  the paper's five steps is not known. Do not describe it as reproduced, and keep the shipped
+  the paper's five steps is not known. Their functions, called along those five steps, give
+  the package's quantiles to 0.03 (bvar §12.3), so the shift is not in how the package
+  conditions. Do not describe the references as reproduced, and keep the shipped
   references (`dec2007.blackbook`, `.spf`) the authors' parameters.
+- The authors' sampler is not a reference for mixing: its proposal is what their optimiser
+  leaves behind, and that depends on the random seed when the optimiser meets a cliff. On the
+  sample to 2007:Q4 three seeds accepted 48, 33 and 1.4 percent, and the last chain covered
+  less than half the spread of μ; nothing in the forecast draws shows it. On the sample to
+  2018:Q4 it accepted 19 percent in four seeds. The package's proposal is the Hessian at the
+  mode and accepts 36–37 percent on both.
 
 ## Conventions
 
