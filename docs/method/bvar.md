@@ -12,10 +12,13 @@ Statements marked *(own derivation)*, *(own note)* or *(own check)* are not in t
 on simulated data (`src/bvar/`, `test/test_bvar.jl`). The objects of [P2] for December 2018
 (§9) have been computed locally from the authors' data: spreads and correlations agree with the
 authors' saved results, and the centre of three of the five forecasts differs from theirs by
-0.02 to 0.04, more than sampling accounts for and not explained (§12.1). Conditional forecasts
+0.02 to 0.04, more than sampling accounts for (§12.1). Conditional forecasts
 (§10) are implemented and tested on simulated data too; with them the references of December
 2007 have been converted locally from the paper's histograms: the shape of both agrees with the
-authors', and both lie lower than theirs, by 0.12 and by 0.06 (§12.2).**
+authors', and both lie lower than theirs, by 0.12 and by 0.06 (§12.2). The authors' own code,
+run on the same data, gives the package's numbers in both cases and not the saved ones: the
+differences are between their saved results and their shipped code, and where the saved
+results come from is not established (§12.3).**
 
 ## Contents
 
@@ -514,18 +517,27 @@ model is estimated on revised data ending in 2018:Q4.
 4. **The proposal covariance is the optimiser's running approximation** to the inverse Hessian,
    started at ten times the identity and updated over the iterations the optimiser happened to
    take. It is not the curvature at the mode, and the scale $c=4$ of the run compensates for
-   it. The package computes the Hessian (§7.3), so its $c$ is a different number.
+   it. The package computes the Hessian (§7.3), so its $c$ is a different number. That
+   approximation is not even the same from one run to the next: where the optimiser meets a
+   cliff it perturbs its search direction with random numbers, and what it leaves behind then
+   depends on the state of the generator. On the sample to 2007:Q4 three seeds gave acceptance
+   rates of 48, 33 and 1.4 percent (§12.3).
 5. **A rejected proposal costs a second evaluation**, to draw $(B,\Sigma)$ at the current
    $\gamma$. The package keeps the factorisation of the current state.
 6. **The draws are not reproducible**: no seed is set.
 7. **The bounds of $\alpha$ are checked on one side only** in the sampler (below, not above).
    Irrelevant when $\alpha$ is fixed.
+8. **The coefficients at the mode come from the normal equations**, $X'X$ plus the prior
+   precision, which on the data of §11.2 MATLAB reports as close to singular at every
+   evaluation (reciprocal condition number $5\times10^{-17}$). The mode it finds is the package's all the
+   same (§12.3); the package does not form that matrix (§7.1).
 
 ## 12. Replication targets and how close the package is
 
 The targets are in [M2], `LargeBVAR/results/201812_h4.mat`: 20,000 draws of (9.1) and what is
 computed from them. They are themselves one run of a sampler, so agreement is to sampling
-error.
+error. They are the targets because the tables of [P2] were computed from them; they are not
+what the script shipped with them gives on the data shipped with them (§12.3).
 
 **Correlation matrix** (GDP growth, core PCE inflation, unemployment rate, PCE inflation; four
 quarters ahead):
@@ -590,17 +602,22 @@ $(\lambda,\mu)$ integrated on a grid has means 0.205 and 0.385 (standard deviati
 the means of the runs to 0.006. Nor a revision of the data after the results: the result file
 was written in April 2026 and the data file in December 2025.
 
+Nor the authors' code: their script, run on these data, gives the package's
+numbers and not the saved ones (§12.3). The difference is between their saved results and
+their shipped code.
+
 **What it may be.** The forecast of growth is sensitive to $\mu$: the point forecast is 1.42 at
 $\mu=0.3$, 1.30 at the mode and 1.09 at $\mu=0.5$, and the posterior of $\mu$ is skewed to the
 right, so its mean (0.385) gives less growth than its mode (0.364). The authors' means are close
 to the point forecast *at the mode*, (1.299, 1.832, 4.159, 1.764, 2.215), and closest to the
 model at $\lambda=0.18$, $\mu=0.33$: hyperparameters lower than the posterior mean would
 produce their numbers, those of the posterior do not. That fits a chain of hyperparameters that
-did not cover their posterior (its proposal is the optimiser's leftover approximation scaled by
-hand, §11.3), but the chain is not saved and this is not established: the fit at one pair of
-hyperparameters leaves core PCE inflation 0.016 off, three standard errors. The saved results
-also hold two objects the shipped script does not compute, so they come from another version of
-it.
+did not cover their posterior. The reference sampler can produce such a chain (§12.3), but on
+these data, run here, it does not: its chain has the means of the posterior. And the fit at
+one pair of hyperparameters leaves core PCE inflation 0.016 off, three standard errors. The
+saved results also hold two objects the shipped script does not compute, so they come from
+another version of it; what else differed in that version, or in its data, is not known
+(§12.3).
 
 **Consequence.** None for the tables of the package: the inputs of `RisksAndUncertainty` are the
 authors' numbers (correlation 0.004987, the quantiles of CPI and core PCE inflation), and the
@@ -647,12 +664,15 @@ Not sampling, and not the reading of the chart: with the first reading of [P2, C
 the third the quantiles come closer, but the fitted skew-t has another shape altogether ($\nu$
 of 10; of 5 with the second reading).
 
+**What it is not.** The way the package conditions and moves the draws: the authors' functions
+for the same five steps, called on the same data, give the package's quantiles (§12.3).
+
 **What it may be.** Not established. The step-5 probabilities and the settings of the fits are
 unknown (§10.2) but move the location by 0.05 at most. The result file holds the same objects
 for PCE prices, so the authors may have imposed the two annual averages together, which changes
 what the model says about growth given both; the histograms for prices are not in the paper.
-And §12.1 applies here too: their hyperparameters are not those of the posterior the package
-samples.
+And the saved results of December 2018 are not those of the shipped code either (§12.3):
+whatever differed there, in the script or in the data, may have differed here.
 
 **Consequence.** The inputs of `RisksAndUncertainty.dec2007` stay the authors' parameters. With
 the package's own in their place the first table of [P2] would read, for the Blackbook: weights
@@ -665,6 +685,99 @@ share the largest weight with the authors' reference, and with the package's "St
 demand" leaves that tie. The digits do not survive: of the 46 numbers the two panels print, 4
 are reproduced to the digit, 2 within one unit and 40 further away, against 42, 4 and none with
 the authors' references. The tables of [P2] need the authors' parameters.
+
+### 12.3 The authors' code on the authors' data *(own check, 4 December 2026)*
+
+The differences of §12.1 and §12.2 are between the package and the results the authors
+*saved*. [M2] ships the code as well, so the same data can be put through it: MATLAB R2026b,
+in a copy of the package with nothing in it changed, as a black box.
+
+**December 2018.** The script `AGLW_LargeBVAR.m` as shipped, four runs of 20,000 draws after
+5,000 discarded, each from another seed, about six minutes a run. Its optimiser stops at
+$\lambda=0.2049$, $\mu=0.3643$, against the package's 0.2049 and 0.3640. Of its proposals 19%
+are accepted, in every run. Its chain has means 0.205 and 0.384 and standard deviations 0.008
+and 0.069: those of the posterior on a grid (§12.1).
+
+| | GDP | Core PCE | Unemployment | PCE | CPI |
+|---|---|---|---|---|---|
+| Mean, saved results | 1.309 | 1.842 | 4.153 | 1.778 | 2.234 |
+| Mean, shipped script (four runs) | 1.264 | 1.835 | 4.171 | 1.755 | 2.200 |
+| Mean, package (§12.1) | 1.265 | 1.838 | 4.171 | 1.759 | 2.204 |
+| Standard deviation of the mean over the four runs | 0.012 | 0.006 | 0.005 | 0.005 | 0.004 |
+| Saved less script, in standard errors | 3.8 | 1.2 | −3.9 | 2.7 | 3.4 |
+| Package less script, in standard errors | 0.2 | 1.0 | −0.2 | 0.8 | 0.8 |
+| Standard deviation, saved results | 1.478 | 0.682 | 0.598 | 1.048 | 1.295 |
+| Standard deviation, shipped script | 1.483 | 0.686 | 0.596 | 1.059 | 1.308 |
+
+The standard errors are those of the difference between two means, the draws taken as
+independent. Over the nine quantiles of the five variables the script is within 0.016 of the
+package and up to 0.066 from the saved results. The correlation of growth with core PCE
+inflation is −0.001 on average and between −0.004 and 0.005 over the four runs: the package's
+−0.009 and the saved 0.005 are both within what one run gives.
+
+So the package reproduces what the authors' code does with the authors' data, and the saved
+results are not a run of the shipped script on the shipped data.
+
+**December 2007.** The script that converted the two references is not in [M2] (§10.2); its
+functions are. A driver written for this check calls them unchanged along the five steps of
+§10.2: their estimation, their fit of a skew-t to the histogram, their move of the draws to the
+target (rank over $M$, on a grid), their conditional forecast (a simulation smoother, with the
+annual average as an observation), on the histograms of [P2, C]. Three runs of 20,000 draws.
+The mode is $\lambda=0.2327$, $\mu=0.3033$, the package's to four digits, and so are the two
+skew-t fitted to the histograms. The conditioned average is on its target to $5\times10^{-8}$.
+
+| Probability | 0.05 | 0.15 | 0.25 | 0.50 | 0.75 | 0.85 | 0.95 |
+|---|---|---|---|---|---|---|---|
+| Blackbook, saved reference | −3.47 | −1.24 | −0.09 | 1.78 | 3.31 | 4.04 | 5.20 |
+| Blackbook, authors' functions | −3.61 | −1.38 | −0.21 | 1.68 | 3.21 | 3.93 | 5.09 |
+| Blackbook, package | −3.58 | −1.38 | −0.21 | 1.65 | 3.20 | 3.93 | 5.08 |
+| Survey, saved reference | −0.32 | 0.80 | 1.38 | 2.40 | 3.36 | 3.89 | 4.85 |
+| Survey, authors' functions | −0.41 | 0.77 | 1.35 | 2.34 | 3.30 | 3.84 | 4.82 |
+| Survey, package | −0.38 | 0.76 | 1.34 | 2.33 | 3.30 | 3.83 | 4.81 |
+
+The two routes — the gain of (10.2) with the rank less a half, a simulation smoother with the
+rank on a grid — agree to 0.03, and both lie below the saved references by what §12.2 found.
+This compares the package with the authors' functions as driven here, not with their script:
+what that script did beyond the five steps stays unknown.
+
+**The reference sampler depends on the seed.** In the three runs to 2007:Q4 it accepted 48, 33
+and 1.4 percent of its proposals. The mode is the same in the three; the proposal is not, for
+the reason of §11.3 (4): on this sample the optimiser meets a cliff and perturbs its search
+with random numbers, and the approximation it leaves is the proposal's covariance. In the third
+run the chain takes 286 distinct values in 20,000 draws; $\mu$ has mean 0.304 and standard
+deviation 0.027, against 0.33 to 0.34 and 0.07 to 0.08 in the other two and in the package
+(0.333 and 0.073); and the mean of unconditional growth over the four quarters is 1.39 against
+1.35. The conversion is not affected (its quantiles are within 0.04 of the other two runs: the
+restriction fixes the annual average). Nothing in the forecasts shows such a run: the variance
+of the means of batches of 1,000 draws is 1.8 times that of independent draws there and 1.2 to
+1.5 in the other two. On the sample to 2018:Q4 it did not happen in four seeds. The package's
+proposal is the curvature at the mode (§7.3) and accepts 36 to 37 percent on both samples.
+
+**Where the saved results come from.** Not established.
+
+- The file for December 2018 was written on 3 April 2026 and holds two objects (`nuT`, `RhoT`)
+  that the shipped script does not compute. The script carries what is left of other versions,
+  none of it read: a switch for estimating the model, set to off, the name of a file of stored
+  parameters, a switch for unconditional forecasts, set to off, and the start of estimation of
+  §11.1. The saved draws may come from parameters estimated earlier and stored.
+- Other settings, tried with the package, do not give the five saved means together. A sample
+  starting in 1960:Q1 gives growth of 0.99 (the mean of two runs), and one to eight quarters
+  dropped from the start give between 1.02 and 1.32 at the mode with core PCE inflation at 1.75
+  to 1.82. The single-unit-root prior on gives 1.44 at the mode, $\psi$ estimated 0.70, four
+  lags 1.05, six lags 1.41. Without hyperpriors the means of two runs are (1.289, 1.832, 4.163,
+  1.757, 2.205): half the distance in growth and unemployment, none of it in CPI inflation.
+- A chain that hardly moved, as in the third run above, would put the means near the forecast
+  at the mode (§12.1), the right direction and size for growth. It cannot be excluded from the
+  saved draws, by the batch means just given, and it is not what the shipped script does on
+  these data here. It would not account for December 2007, where the conversion is the same
+  with such a chain.
+- Other data — another download of the series — cannot be tested: [M2] ships one file.
+
+**Consequence.** For the package's tables, none: the inputs of `RisksAndUncertainty` stay the
+authors' saved numbers, because the tables of [P2] were computed from them and need them to
+the digit (§12.1, §12.2). For the reading of M17 and M18: the differences found there are not
+the package's. The package matches the authors' code on the authors' data; neither gives the
+inputs of the paper.
 
 ## 13. Interface
 
@@ -730,8 +843,10 @@ On simulated data only (`test/test_bvar.jl`, tag `bvar`):
 The comparisons with [M2] (§12.1, §12.2) are local computations on data that are not in the
 repository (`replication/bvar/compare.jl` and `convert2007.jl`, in the local folder that is
 never committed; `make.jl` next to them computes both again, with what each does to the tables
-of [P2], for the local replication document). The first step of §10.2, from the histograms to a skew-t, needs no data and
-is tested (`test/test_risks.jl`).
+of [P2], for the local replication document). The runs of the authors' code (§12.3) are local
+too and need MATLAB: three drivers in `replication/bvar/matlab/`, run in a copy of [M2]. The
+first step of §10.2, from the histograms to a skew-t, needs no data and is tested
+(`test/test_risks.jl`).
 
 ## 15. Milestones
 
@@ -741,8 +856,8 @@ These continue the list of [`implementation.md`](implementation.md).
 |---|---|---|
 | M15 | The model, its priors and marginal likelihood; the mode of the hyperparameters | tests of §14 on (5.3)–(5.4), (7.2), (6.2) and the mode pass — **done** |
 | M16 | The sampler, draws of coefficients, predictive simulation | tests of §14 on the draws, the sampler and (8.1) pass — **done** |
-| M17 | The objects of [P2] for December 2018 from the authors' data | correlation and quantiles of §12 within sampling error — **run; spreads and correlations agree, the centre of three forecasts does not (§12.1)** |
-| M18 | Conditional forecasts with a linear restriction; the conversion of the 2007 references | the skew-t parameters of the two references of December 2007 within sampling error — **conditional forecasts done; the conversion run, its references have the authors' shape and lie 0.12 and 0.06 lower (§12.2)** |
+| M17 | The objects of [P2] for December 2018 from the authors' data | correlation and quantiles of §12 within sampling error — **run; spreads and correlations agree, the centre of three forecasts does not (§12.1); the authors' script run on the same data gives the package's numbers, not the saved ones (§12.3)** |
+| M18 | Conditional forecasts with a linear restriction; the conversion of the 2007 references | the skew-t parameters of the two references of December 2007 within sampling error — **conditional forecasts done; the conversion run, its references have the authors' shape and lie 0.12 and 0.06 lower (§12.2); the authors' functions give the package's (§12.3)** |
 
 ## 16. References
 
