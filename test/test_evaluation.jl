@@ -143,16 +143,44 @@ end
     @test heavy.converged
     @test ess(heavy, 1) ≈ ess(TDist(3), 1.2 * TDist(3)) rtol = 1e-8
     # Some nodes cannot keep out of that region: those of a tail extended from a breakpoint just
-    # short of it, those of a companion with mass out there. A component whose density is zero
-    # in floating point at such a node is left out of ∫ p_j² / p there, and the design is flagged.
+    # short of it, those of a companion with mass out there. Every component is left out of
+    # ∫ p_j² / p at such a node. The design is flagged when one with a finite log density there
+    # has a finite integral: N(0, 1.3), whose log density is finite up to 1.74e154.
     for (points, companions) in ((Float64[1e154], Any[]), (Float64[1e155], Any[]),
-                                 (Float64[], Any[Pareto(0.05)]), (Float64[], Any[Pareto(0.042)]))
+                                 (Float64[], Any[Pareto(0.042)]))
         flagged = with_logger(NullLogger()) do
             discretize(Normal(), Any[Normal(0, 1.3); companions], Quadrature(; breakpoints = points))
         end
         @test !flagged.converged
         @test ess(flagged, 1) ≈ exact rtol = 1e-8
     end
+    # Not when only components whose integral is infinite anyway are left out: N(0, 1e-4) has a
+    # log density of -Inf from 1.3e150 on, the Cauchy's integral is infinite. These designs were
+    # flagged too.
+    for companion in (Cauchy(), Laplace(0, 1000))
+        far = discretize(Normal(), Any[Normal(0, 1e-4), companion], Quadrature(; breakpoints = [-1e300]))
+        @test far.converged
+        @test ess(far, 1) ≈ normal_ess(0, 1e-4) rtol = 1e-8
+        @test ess(far, 2) == 0
+    end
+    # Every component, not only one whose density is 0 there: the log density of a Student-t
+    # with one degree of freedom is about -711 at 1.5e154 and comes out -Inf, while that of
+    # 1.3 t(0.8), heavier, is -640. With a breakpoint from 1e154 to 1e155 the effective sample
+    # size came out 0. A mixture as the reference overflows there too.
+    exact = ess_direct(TDist(1), 1.3 * TDist(0.8))
+    for b in (1e154, 1.5e154, 1e155)
+        flagged = with_logger(NullLogger()) do
+            discretize(TDist(1), [1.3 * TDist(0.8)], Quadrature(; breakpoints = [b]))
+        end
+        @test !flagged.converged
+        @test ess(flagged, 1) ≈ exact rtol = 1e-8
+    end
+    mixed = MixtureModel([Normal(-1, 1), Normal(1, 1)])
+    overflowed = with_logger(NullLogger()) do
+        discretize(mixed, [Normal(0, 1.3)], Quadrature(; breakpoints = [1.5e154]))
+    end
+    @test !overflowed.converged
+    @test ess(overflowed, 1) ≈ ess(mixed, Normal(0, 1.3)) rtol = 1e-8
 end
 
 @testitem "Evaluation: supports that differ" tags = [:evaluation] setup = [EvaluationSetup] begin
@@ -166,6 +194,20 @@ end
     # The other way round the reference covers the density.
     @test emr(Uniform(0, 2), Uniform(0, 1)) ≈ 1 / 3 atol = 1e-12
     @test ess(Uniform(0, 2), Uniform(0, 1)) ≈ 1 / 2 atol = 1e-12
+
+    # A reference with a gap between its parts, where the component has mass: the effective
+    # sample size is 0 exactly, and the reference's log density of -Inf there is no overflow.
+    # These designs were flagged as if it were.
+    gap = MixtureModel([Uniform(0, 1), Uniform(2, 3)])
+    for p in (gap, truncated(gap; lower = 0, upper = 3))
+        gapped = discretize(p, [Uniform(0, 3)])
+        @test gapped.converged
+        @test ess(gapped, 1) == 0
+        @test emr(gapped, 1) ≈ 0.4 atol = 1e-12
+    end
+    design = discretize(MixtureModel([Beta(2, 2), Beta(2, 2) + 2.0]), [Normal(1.5, 1)])
+    @test design.converged
+    @test ess(design, 1) == 0
 
     # A sample from U(0,1) sees only half of U(0,2). Self-normalised weights then report perfect
     # concordance; unnormalised weights give the right EMR and show the missing mass
@@ -315,6 +357,22 @@ end
     @test a.converged
     @test emr(a, 1) ≈ emr(b, 1) atol = 1e-12
     @test ess(a, 1) ≈ ess(b, 1) rtol = 1e-9
+
+    # A mixture moved as a whole, as `location_shift` moves it, is searched part by part too, each
+    # part moved. Searched as one distribution, 1e-17 was given the density inside the Beta part,
+    # found 8.7e18 numbers away; mapped to the unmoved mixture, it rounds onto the end of that
+    # part, which gives the same density one number away.
+    base = MixtureModel([Beta(2, 0.5), Uniform(0, 2)])
+    whole = location_shift(base, median(base) - 1.0)
+    @test whole isa Distributions.AffineDistribution
+    @test logpdf(whole, 1e-17) == Inf
+    nearest = _finite_near(whole, 1e-17)
+    @test nearest[1] ≈ log(0.25) rtol = 1e-14
+    @test nearest[2] == 0
+    moved = MixtureModel([Beta(2, 0.5) - 1.0, Uniform(-1, 1)])
+    a, b = quiet(() -> discretize(Normal(1e-17, 2), [whole])), quiet(() -> discretize(Normal(1e-17, 2), [moved]))
+    @test captured_mass(a)[1] ≈ captured_mass(b)[1] atol = 1e-12
+    @test emr(a, 1) ≈ emr(b, 1) atol = 1e-12
 end
 
 @testitem "Evaluation: jumps and kinks" tags = [:evaluation] setup = [EvaluationSetup] begin

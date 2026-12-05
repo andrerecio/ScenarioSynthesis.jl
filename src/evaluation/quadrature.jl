@@ -36,6 +36,13 @@ loses 8e-9 of its mass on the numbers within 5.6e-17 below 0. The design then ha
 `converged = false`, whatever that loss is. Where `logpdf` gives infinity outside the support,
 as it does next to such an end, the density is taken as 0.
 
+The log density of a normal, Student-t or skew-t reference squares the standardised outcome and
+is `-Inf` beyond about `1.3e154` scales, where that of a wider component is still finite. A node
+there, more than `1e50` interquartile ranges from the reference's median, comes from a
+breakpoint near that far or from a component with mass out there; it is left out of
+``∫ p_j² / p``. The design then has `converged = false`, unless every component whose density
+there is not 0 has that integral infinite anyway (a Cauchy component against a normal reference).
+
 # Two variables
 
 Joint distributions of two variables built from marginals and a Gaussian copula
@@ -52,7 +59,12 @@ the grid is therefore compared with its four quarters, on the masses, the miscla
 rates, the integrals ``∫ p_j² / p`` and the misclassification rate of the equal-weight mixture,
 and cut in four until the two agree within `rtol` of the total of each (eight times at most).
 At correlation 0.99 this takes the misclassification rate of a shifted normal distribution
-from 1–4% off to about `1e-9`. Near a correlation of ±1 a grid can hold millions of nodes: six
+from 1–4% off to within `6e-9`, relative. The agreement is asked of each cell, against totals
+from the cells before they are cut, and not of the whole: closer to ±1 the errors of many
+cells add up, and `converged = true` does not bound them. For normal distributions with
+standard deviations 1 and 2 shifted across the band, the misclassification rate of a design
+that has converged is up to `3.5e-8` off at correlation 0.999 and `4e-7` at 0.9999 (the last
+`5e-9` with `rtol = 1e-12`). Near a correlation of ±1 a grid can hold millions of nodes: six
 shifted components at 0.9999 take 8 million and 2.6 GB. The nodes of a cell are kept if it
 holds more than `1e-5 * rtol` of a mass or of a misclassification rate. `converged` is false,
 with a warning, when a cell still disagrees after eight cuts, when the cells dropped hold more
@@ -61,12 +73,18 @@ within `1e-6`, or when the
 outermost pieces hold more than that share of a mass, a misclassification rate or a finite
 ``∫ p_j² / p``: such an integral can reach much further out in two variables than in either
 alone (a component at correlation 0.99 against independent variables), and the grid does not
-follow it there. An effective sample size is exactly 0 when it is for one of the two marginals. The marginals' `logcdf` and
-`logccdf` must stay finite where their densities are not zero (the ends of a support aside, where
-a node has density 0), because the copula needs the
-normal scores far into the tails. This holds for `SkewT`, normal, tilted, mixed and shifted
-marginals. A marginal whose log tail is the logarithm of a probability that rounds to 0 is
-refused with an error. For three variables or more, and for other joint distributions, use
+follow it there. An effective sample size is exactly 0 when it is for one of the two marginals.
+The marginals' normal scores must be finite where their densities are not zero, because the
+copula needs them far into the tails: their `logcdf` and `logccdf` must not round to `-Inf`.
+This holds for `SkewT`, normal, tilted and mixed marginals, and for shifted ones away from a
+finite end of the support, as long as the log tail is above about `-9.7e89`, the least the
+normal quantile function takes: a normal marginal is refused 1.4e45 standard deviations out,
+where a Pareto component with index 0.05 puts nodes. At an end or beyond it a node has
+density 0. Within `1e-8` interquartile ranges inside a finite end, where the tail of a marginal
+moved by [`location_shift`](@ref) or `d + c`, or truncated, rounds to 0 on the numbers that
+round onto the end, the tail is taken as the density times the distance to the end. Elsewhere
+a marginal whose normal score is not finite where its density is not 0 is refused with an
+error. For three variables or more, and for other joint distributions, use
 [`MonteCarlo`](@ref).
 """
 struct Quadrature <: EvaluationMethod
@@ -184,7 +202,13 @@ struct _QuadContext{R,C}
     gx::Vector{Float64}
     gw::Vector{Float64}
     rtol::Float64
+    # The reference's median and `_OVERFLOW_IQRS` times its interquartile range, computed when
+    # first needed (`_overflowed`).
+    overflow::Base.RefValue{NTuple{2,Float64}}
 end
+
+_QuadContext(reference, components, gx::Vector{Float64}, gw::Vector{Float64}, rtol::Float64) =
+    _QuadContext(reference, components, gx, gw, rtol, Ref((NaN, NaN)))
 
 # One piece [a, b]: nodes, weights, log densities and the integrals that steer the refinement,
 #   q = (mass of p; mass of each p_j; EMR of each p_j; ∫ p_j² / p; EMR of the equal-weight mixture).
@@ -194,6 +218,7 @@ struct _Panel
     x::Vector{Float64}
     Δ::Vector{Float64}
     lp::Vector{Float64}
+    lr::Vector{Float64}      # log p in ∫ p_j p_k / p: `lp` itself, or +Inf where it overflowed
     lq::Matrix{Float64}
     q::Vector{Float64}
     noise::Vector{Float64}   # relative rounding error of each ∫ p_j² / p, computed from logs
@@ -247,9 +272,23 @@ end
 
 # In a mixture, part by part: a node outside the support of one part can be inside that of
 # another, where it has a density of its own.
-function _finite_near(d::Distributions.AbstractMixtureModel, y::Float64)
+_finite_near(d::Distributions.AbstractMixtureModel, y::Float64) =
+    _finite_near_parts(Distributions.components(d), Distributions.probs(d), y)
+
+# A mixture moved and scaled, as `location_shift` moves one: each part moved on its own and
+# searched in the moved coordinates. Mapped to the unmoved mixture instead, a node just outside
+# the moved end of a part rounds onto the end of that part, and the search there gives it the
+# density inside, one number away, so that the piece is not even flagged.
+function _finite_near(d::Distributions.AffineDistribution{<:Real,<:Distributions.ValueSupport,
+                                                          <:Distributions.AbstractMixtureModel},
+                      y::Float64)
+    parts = [Distributions.AffineDistribution(d.μ, d.σ, part) for part in Distributions.components(d.ρ)]
+    return _finite_near_parts(parts, Distributions.probs(d.ρ), y)
+end
+
+function _finite_near_parts(parts, weights, y::Float64)
     l, n = -Inf, 0
-    for (part, w) in zip(Distributions.components(d), Distributions.probs(d))
+    for (part, w) in zip(parts, weights)
         w > 0 || continue
         lp, np = Float64(logpdf(part, y)), 0
         lp == Inf && ((lp, np) = _finite_near(part, y))
@@ -303,29 +342,55 @@ function _panel(ctx::_QuadContext, a::Float64, b::Float64)
         lq[:, j] = l
         near &= nearj
     end
-    near &= _overflowed!(lq, lp, x, ctx.reference)
-    return _Panel(a, b, x, Δ, lp, lq, _tracked(Δ, lp, lq), _noise(lp, lq), near)
+    lr = _overflowed(ctx, lq, lp, x)
+    return _Panel(a, b, x, Δ, lp, lr, lq, _tracked(Δ, lp, lr, lq), _noise(lp, lq), near)
 end
 
-# A node inside the reference's support where its log density is -Inf and a component's is not.
-# The reference's logpdf has overflowed there: a normal's, a Student-t's or a skew-t's squares
-# the outcome, which fails beyond about 1.3e154 standard deviations, while that of a slightly
-# wider component is still finite. ∫ p_j² / p would come out infinite at such a node whatever
-# its true value. A component whose density there is zero in floating point is left out of it,
-# as it is of the masses; the node holds nothing else. Returns false when there is such a node:
-# the piece is flagged, as for a density taken away from its node.
-function _overflowed!(lq::Matrix{Float64}, lp::Vector{Float64}, x::Vector{Float64}, reference)
-    seen = true
+# Nodes where the reference's log density has overflowed to -Inf. That of a normal, a Student-t
+# or a skew-t squares the standardised outcome, which fails beyond about 1.3e154 scales (from
+# 9.5e152 for a Student-t with ν = 0.005), while that of a slightly wider component is still
+# finite there. The true value is not known there: about -711 for a Student-t with ν = 1 at
+# 1.5e154, -1.1e308 for a normal. ∫ p_j² / p cannot be computed at such a node, and every
+# component is left out of it there, not of the masses. The design is flagged unless the
+# integral of each component with a finite log density there comes out infinite anyway
+# (`_left_out!`): what is left out is negligible when the integral is finite (3e-93 of it for
+# 1.3 t(0.8) against t(1) beyond 1.3e154), and it is lost when the integral diverges only that
+# far out.
+#
+# A node counts when it is in `insupport(reference, x)`, more than `_OVERFLOW_IQRS`
+# interquartile ranges from the reference's median, and a component's log density is finite
+# there. Nearer, a log density of -Inf is a zero of the reference's own, and ∫ p_j² / p is
+# infinite: in a gap between the parts of a mixture, for instance, which Distributions'
+# `insupport` does not see (for a mixture of one variable it tests the interval from the lowest
+# end to the highest). Returns the log density to divide by in ∫ p_j p_k / p: `lp` itself when
+# no node counts, otherwise a copy with +Inf at those nodes.
+function _overflowed(ctx::_QuadContext, lq::Matrix{Float64}, lp::Vector{Float64}, x::Vector{Float64})
+    lr = lp
     @inbounds for i in eachindex(lp)
         lp[i] == -Inf || continue
-        any(j -> isfinite(lq[i, j]), axes(lq, 2)) || continue
-        minimum(reference) < x[i] < maximum(reference) || continue
-        seen = false
-        for j in axes(lq, 2)
-            exp(lq[i, j]) == 0 && (lq[i, j] = -Inf)
-        end
+        any(j -> lq[i, j] > -Inf, axes(lq, 2)) || continue
+        insupport(ctx.reference, x[i]) || continue
+        centre, far = _overflow_distance(ctx)
+        abs(x[i] - centre) > far || continue
+        lr === lp && (lr = copy(lp))
+        lr[i] = Inf
     end
-    return seen
+    return lr
+end
+
+# Far beyond where a log density is -Inf because its true value is below -floatmax() (that of a
+# Gumbel, from about 450 interquartile ranges), and short of where squaring a standardised
+# outcome overflows: 7e153 interquartile ranges for a Student-t with ν = 1, 1.3e148 for
+# ν = 0.05, 1e124 for ν = 0.01, 8e93 for ν = 0.005.
+const _OVERFLOW_IQRS = 1.0e50
+
+function _overflow_distance(ctx::_QuadContext)
+    if isnan(ctx.overflow[][1])
+        d = ctx.reference
+        iqr = Float64(quantile(d, 0.75)) - Float64(quantile(d, 0.25))
+        ctx.overflow[] = (Float64(quantile(d, 0.5)), _OVERFLOW_IQRS * iqr)
+    end
+    return ctx.overflow[]
 end
 
 # exp(2 log p_j - log p) carries a relative error of about eps times the size of the logs, which
@@ -340,7 +405,7 @@ function _noise(lp::Vector{Float64}, lq::Matrix{Float64})
     return noise .*= 8 * eps()
 end
 
-function _tracked(Δ::Vector{Float64}, lp::Vector{Float64}, lq::Matrix{Float64})
+function _tracked(Δ::Vector{Float64}, lp::Vector{Float64}, lr::Vector{Float64}, lq::Matrix{Float64})
     K = size(lq, 2)
     q = zeros(3K + 2)
     @inbounds for i in eachindex(Δ)
@@ -355,7 +420,7 @@ function _tracked(Δ::Vector{Float64}, lp::Vector{Float64}, lq::Matrix{Float64})
             q[1 + j] += Δ[i] * pj
             q[1 + K + j] += Δ[i] * _harmonic(p, pj)
             # In logs: the reference can underflow where p_j² / p is still far from negligible.
-            q[1 + 2K + j] += Δ[i] * exp(2l - lp[i])
+            q[1 + 2K + j] += Δ[i] * exp(2l - lr[i])
         end
         q[3K + 2] += Δ[i] * _harmonic(p, mix / K)
     end
@@ -385,6 +450,7 @@ function _store!(acc::_Accumulator, P::_Panel, scale::Vector{Float64})
     K = size(P.lq, 2)
     acc.npanels += 1
     P.near || (acc.converged = false)
+    P.lr === P.lp || _left_out!(acc, P)
     acc.q .+= P.q
     acc.panels === nothing || push!(acc.panels, P)
     @inbounds for i in eachindex(P.x), k in 1:K
@@ -393,7 +459,7 @@ function _store!(acc::_Accumulator, P::_Panel, scale::Vector{Float64})
         for j in 1:k
             lj = P.lq[i, j]
             lj == -Inf && continue
-            acc.C[j, k] += P.Δ[i] * exp(lj + lk - P.lp[i])
+            acc.C[j, k] += P.Δ[i] * exp(lj + lk - P.lr[i])
         end
     end
     if any(m -> P.q[m] > _DROP_SHARE * scale[m], 1:(K + 1))
@@ -404,6 +470,18 @@ function _store!(acc::_Accumulator, P::_Panel, scale::Vector{Float64})
                 push!(acc.rows, P.Δ[i] * exp(P.lq[i, j]))
             end
         end
+    end
+    return acc
+end
+
+# The components left out of ∫ p_j² / p at a node where the reference's log density overflowed
+# (`_overflowed`): those with a finite log density there. Their integrals are unresolved, which
+# flags the design unless each comes out infinite anyway (`_settle!`): a Cauchy component against
+# a normal reference, whose integral nothing at that node could make finite.
+function _left_out!(acc::_Accumulator, P::_Panel)
+    K = size(P.lq, 2)
+    @inbounds for i in eachindex(P.lr), j in 1:K
+        P.lr[i] == Inf && P.lq[i, j] > -Inf && (acc.unresolved[2K + 1 + j] = true)
     end
     return acc
 end

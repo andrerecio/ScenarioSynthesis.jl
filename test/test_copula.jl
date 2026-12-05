@@ -314,6 +314,19 @@ end
     rounded = GaussianCopulaDistribution([RoundedNormal(), second], 0.0)
     err = try discretize(rounded, [GaussianCopulaDistribution([Normal(1, 1), second], 0.0)]) catch e; e end
     @test err isa ArgumentError && occursin("normal score of marginal 1", err.msg)
+    # Within 1e-8 interquartile ranges of a finite end a tail of -Inf is taken from the density
+    # ("Joint: a node on the end of a marginal's support"); further from it the marginal is
+    # still refused. Truncated at 10, the rounded normal has an upper tail of -Inf from 8.3 on,
+    # where ∫ p_j² / p of this component is largest.
+    cut = GaussianCopulaDistribution([truncated(RoundedNormal(); upper = 10.0), second], 0.0)
+    err = try discretize(cut, [GaussianCopulaDistribution([Normal(3, 1.2), second], 0.0)]) catch e; e end
+    @test err isa ArgumentError && occursin("upper tail probability there is -Inf", err.msg)
+    # A log tail that is finite but below -9.7e89, too small for the normal quantile function:
+    # a normal 1.4e45 standard deviations out, where a Pareto with index 0.05 puts nodes. The
+    # message says so, and no longer that the probability rounds to 0.
+    err = try discretize(GaussianCopulaDistribution([Normal(), second], 0.0),
+                         [GaussianCopulaDistribution([Pareto(0.05), second], 0.0)]) catch e; e end
+    @test err isa ArgumentError && occursin("too small for the normal quantile function", err.msg)
 end
 
 @testitem "Joint: a node on the end of a marginal's support" tags = [:copula, :joint, :evaluation] setup = [JointSetup] begin
@@ -343,6 +356,22 @@ end
     design = quiet(() -> discretize(joint, parts))
     @test captured_mass(design)[1] ≈ 1 atol = 1e-9
     @test emr(design, 1) ≈ emr(discretize(joint, parts, MonteCarlo(2 * 10^5; rng = StableRNG(1))), 1) atol = 3e-3
+
+    # Moved onto 0, or truncated there, a marginal has a log tail of -Inf just inside its end too:
+    # on the numbers that round onto the end of the distribution moved (5.6e-17 below 0 for
+    # Beta(1, 1) - 1), or at which the two c.d.f.s whose difference is the tail are the same
+    # number. Beta(2, 0.6) - 1, unbounded at 0, puts nodes there, and the grid refused them. The
+    # tail there is now the density times the distance to the end: at correlation 0 the grid
+    # gives what one variable gives. Density 0 would have given the uniform component, whose tail
+    # does not round, an effective sample size of 0.
+    beside = [Uniform(-1, 0), Beta(2, 0.6) - 1.0]
+    for r in (Beta(1, 1) - 1.0, truncated(Normal(); upper = 0.0))
+        flat = quiet(() -> discretize(r, beside))
+        grid = quiet(() -> discretize(GaussianCopulaDistribution([r, second], 0.0),
+                                      [GaussianCopulaDistribution([p, second], 0.0) for p in beside]))
+        @test within(emr(grid), emr(flat), 1e-10)
+        @test ess(grid, 1) ≈ ess(flat, 1) rtol = 1e-8
+    end
 end
 
 @testitem "Joint: on draws, in any number of variables" tags = [:copula, :joint, :montecarlo] setup = [JointSetup] begin

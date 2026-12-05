@@ -768,12 +768,34 @@ $\beta_i$, mass matrix $M$; $\pi_{pf}(\alpha)=\sum_i\beta_iF_i/(\beta_i+F_i)$ wi
   out 0 with `converged = true`. Points are no longer graded where the reference's log density
   is $-\infty$. Some nodes cannot keep out: those of the piece out to a breakpoint between
   $10^{154}$ and $10^{156}$ or of the tail beyond it, those of a companion with mass out there
-  (a Pareto with index 0.05). At a node inside the reference's support where its log density
-  is $-\infty$ and a component's is finite, a component whose density is 0 in floating point is
-  left out of $\int p_j^2/p$, as it is of the masses, and the design is flagged. On a scan of
-  1,282 breakpoints from $10^{140}$ to $10^{300}$ and of 83 companions (Pareto, log-normal and
-  Lévy distributions with very heavy tails), no ESS of $N(0,1.3^2)$ is wrong; 14
-  breakpoints, from $10^{154}$ to $5.6\times10^{155}$, and 48 companions are flagged.
+  (a Pareto with index 0.05). Such a node is one in `insupport(reference, x)`, more than
+  $10^{50}$ interquartile ranges from the reference's median, at which the reference's log
+  density is $-\infty$ and a component's is finite. The true log density is not known there (about
+  $-711$ for a Student-$t$ with one degree of freedom at $1.5\times10^{154}$), and every
+  component is left out of $\int p_j^2/p$ at such a node, not of the masses. What is left out
+  is negligible when the integral is finite, and lost when it diverges only that far out. The
+  integrals of the components whose log density is finite there are marked unresolved
+  (`_left_out!`), and `_settle!` flags the design unless each of them comes out infinite
+  anyway, as for a Cauchy component against a normal reference. Nearer, a log density of
+  $-\infty$ is a zero of the reference's own, as in a gap between the parts of a mixture
+  (which Distributions' `insupport` does not see), and $\int p_j^2/p$ is infinite. $10^{50}$
+  interquartile ranges is far beyond where a log density is $-\infty$ because its true value
+  is below `-floatmax()` (that of a Gumbel, from about 450 interquartile ranges), and short of
+  where a Student-$t$ overflows:
+  $7\times10^{153}$ interquartile ranges for one degree of freedom, $10^{124}$ for 0.01,
+  $8\times10^{93}$ for 0.005. The median and the interquartile range are computed only when a
+  node needs them. The first version of the rule counted every node strictly inside the
+  reference's range, left out only the components whose density is 0 in floating point, and
+  flagged every design with such a node. A reference with a gap was flagged though every
+  number was exact (two uniform parts against $U(0,3)$, two Beta(2, 2) parts against
+  $N(1.5,1)$), and so was $N(0,10^{-8})$ next to a Cauchy or a Laplace with scale 1000 and a
+  breakpoint at $-10^{300}$. And $1.3\,t_{0.8}$, whose log density at
+  $1.5\times10^{154}$ is $-640$, had an ESS of 0 against $t_1$ with a breakpoint from
+  $10^{154}$ to $10^{155}$; it now has the exact 0.9016, flagged. On a scan of 1,282
+  breakpoints from $10^{140}$ to $10^{300}$ and of 83 companions (Pareto, log-normal and Lévy
+  distributions with very heavy tails), no ESS of $N(0,1.3^2)$ is wrong; 14 breakpoints, from
+  $10^{154}$ to $5.6\times10^{155}$ on either side, and 34 companions are flagged (48 when every
+  design with such a node was).
 - **Logs.** $C$ is accumulated as $\Delta\exp(\log p_j+\log p_k-\log p)$, on pieces whose nodes are
   not kept when they carry no mass: its integrand can peak where the densities underflow. The
   rounding error of that expression ($\epsilon_{\text{mach}}$ times the size of the logs) is used as
@@ -796,15 +818,21 @@ $\beta_i$, mass matrix $M$; $\pi_{pf}(\alpha)=\sum_i\beta_iF_i/(\beta_i+F_i)$ wi
   Distributions gives that infinity outside the support too: Beta(2, 0.5) moved to $[-1,0]$ is
   infinite from $-5.6\times10^{-17}$ to $1.1\times10^{-16}$. A node outside the support has
   density 0. From a node inside, the search doubles its step until the density is no longer
-  infinite, then halves the last step down to the first finite number; a mixture is searched
-  part by part. Doubling alone, on both sides, stepped over the support from most nodes in such
-  a run, and the evaluator threw (Beta(2, 0.8) − 1 next to a Gamma(0.5, 1), which puts nodes at
-  $7\times10^{-25}$); and taking the larger side gave nodes just outside a moved end the density
-  inside it. What lies within one unit in the last place of the end is lost, and the
-  refinement cannot do better. For Beta(2, 0.6) against $U(0,1)$ the last unit below 1 holds
-  $4\times10^{-10}$ of the mass and $9\times10^{-4}$ of $\int p_j^2/p$: the EMR is exact to
-  $10^{-13}$, the ESS $7\times10^{-4}$ too high. For a gamma with shape 0.7 moved to 1.6 the last
-  unit holds $10^{-11}$ of its mass, and its ESS against a Laplace is $5\times10^{-7}$ off.
+  infinite, then halves the last step down to the first finite number. Doubling alone, on both
+  sides, stepped over the support from most nodes in such a run, and the evaluator threw
+  (Beta(2, 0.8) − 1 next to a Gamma(0.5, 1), which puts nodes at $7\times10^{-25}$); and taking
+  the larger side gave nodes just outside a moved end the density inside it. A mixture is
+  searched part by part, and so is a mixture moved as a whole (what `location_shift` makes of
+  one), each part moved. Searched as one distribution, Beta(2, 0.5) and $U(0,2)$ in equal parts
+  moved by $-1$ gave $10^{-17}$, outside the Beta part, the density inside that part, found
+  $8.7\times10^{18}$ numbers away (flagged). Searched in the unmoved mixture instead,
+  $10^{-17}$ rounds onto the end of the Beta part, and the search there finds the same density
+  one number away, without a flag. What lies within one unit in the last place of the end is
+  lost, and the refinement cannot do better. For Beta(2, 0.6) against $U(0,1)$ the last unit
+  below 1 holds $4\times10^{-10}$ of the mass and $9\times10^{-4}$ of $\int p_j^2/p$: the EMR is
+  exact to $10^{-13}$, the ESS $7\times10^{-4}$ too high. For a gamma with shape 0.7 moved to
+  1.6 the last unit holds $10^{-11}$ of its mass, and its ESS against a Laplace is
+  $5\times10^{-7}$ off.
 - `converged = false` (with a warning) when halving gives up on a piece (after 40 halvings, at
   adjacent numbers, or when the 200,000 pieces have run out) while the whole and its halves
   still disagree on a mass, a misclassification rate or an integral $\int p_j^2/p$ that comes out
@@ -1097,7 +1125,17 @@ joint distributions in `montecarlo.jl`, `scenario.jl`, `synthesis.jl`, `plots.jl
   `_logccdf` (methodology §12.4). The grid refuses a score that is infinite where the density is
   not, except at an end of the support or beyond it, where the tail probability is 0 exactly:
   a node there, which pieces a unit in the last place wide put on the end of $U(0,1)$ next to
-  Beta(2, 0.6), has density 0. $\rho^{-1}-I$, the Cholesky
+  Beta(2, 0.6), has density 0. And except just inside a finite end of a moved or truncated
+  marginal, where the tail rounds to 0 on the numbers that round onto the end: Beta(1, 1) − 1
+  on the $5.6\times10^{-17}$ below 0, where Beta(2, 0.6) − 1 puts nodes, or
+  `truncated(Normal(); upper = 0)` on the $7\times10^{-17}$ below its bound. Within $10^{-8}$
+  interquartile ranges of the end the tail is taken there as the density times the distance to
+  the end. The grid used to refuse these marginals, while the design of one variable took
+  them. Density 0, the rule at the end, would make $\int p_j^2/p$ infinite at such
+  a node of the reference wherever a component's density is not 0. Further from an end a tail
+  of $-\infty$ is still refused: the density would give a wrong score there (truncated at 10, a
+  normal whose upper tail is computed as $\log(1-F)$ has density times distance nine times its
+  tail at 9). $\rho^{-1}-I$, the Cholesky
   factor and $\log|\rho|$ are computed once in the constructor, which refuses a matrix that is
   not a positive definite correlation matrix.
 - **Draws.** $z=L\varepsilon$, then the quantile of each marginal at $\Phi(z_k)$, from the upper
@@ -1129,7 +1167,8 @@ joint distributions in `montecarlo.jl`, `scenario.jl`, `synthesis.jl`, `plots.jl
   $6\times10^7$ entries. Without this, at $\rho=0.99$ a shifted normal distribution with unit
   standard deviations had its misclassification rate 1.7–4% too high and the design
   `converged = true`: the two densities differ along a band about $1/|\Sigma^{-1}\delta|$ wide,
-  0.024 there, much narrower than the pieces. Now it is within $1.2\times10^{-9}$. Halves of a
+  0.024 there, much narrower than the pieces. Now it is within $1.2\times10^{-9}$, and other
+  shifts at 0.99 within $5.9\times10^{-9}$ (methodology §12.6). Halves of a
   piece are computed once and shared by the cells along it, the quarters are summed without
   being stored and built only when a cell is cut, and marginals that several densities share
   have their terms computed once. Above the median the normal score is taken from the upper
@@ -1162,7 +1201,17 @@ joint distributions in `montecarlo.jl`, `scenario.jl`, `synthesis.jl`, `plots.jl
   misclassification rate or a finite $\int p_j^2/p$. The grid is not extended beyond the axes:
   a component at correlation 0.99 against independent variables has $\int p_j^2/p$ along the
   diagonal far beyond them, and is flagged (its effective sample size comes out 2.5 times the
-  exact one).
+  exact one). Nor does `converged = true` bound the error of the whole at strong correlation:
+  each cell is held to `rtol` of a total from the first pass, which overstates a small
+  misclassification rate on cells wider than the ridge (4 times at $\rho=0.999$, up to 18 at
+  0.9999), and the errors of thousands of cells add up. Shifted across the ridge, normal
+  distributions with standard deviations 1 and 2 have their rate up to $3.5\times10^{-8}$ off
+  at 0.999 and $3.8\times10^{-7}$ at 0.9999 in designs reported as converged (the last
+  $5\times10^{-9}$ with `rtol = 1e-12`). Holding the cells to totals estimated again after a
+  first refinement, or to a share of the tolerance that falls with their number, would bound
+  it more closely. Neither is done: the first refines the cells a second time, and the
+  second, `rtol` over the square root of the number of cells, would cut 9 of the 7,800 cells
+  of the joint panel of [P2], where none is cut now.
 - **Synthesis.** `synthesize` is one method for both cases; the components are univariate or
   multivariate according to the baseline. The distance of each component from the baseline is
   by quadrature wherever a grid exists, otherwise by the method of the synthesis. Percentile

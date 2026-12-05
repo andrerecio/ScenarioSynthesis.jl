@@ -441,6 +441,9 @@ Facts that are easy to get wrong:
   go back to doubling on both sides (it steps over the support), and do not clamp nodes into
   their piece and drop pieces with no number inside (that lost 1.7e-8 of the mass of
   Beta(2, 0.6)). What lies within one unit in the last place of such an end cannot be resolved.
+  A mixture is searched part by part, and so is a mixture inside an `AffineDistribution` (what
+  `location_shift` makes of one), each part moved: searched as one distribution, a node just
+  outside a moved part got the density inside it.
 - When halving gives up (depth 40, a piece with no number inside, the piece limit) the quadrature
   records which integrals disagree, and `_settle!` decides `converged` at the end: a `∫ p_j²/p`
   that came out infinite does not count. A density taken further than the next number from its
@@ -460,10 +463,15 @@ Facts that are easy to get wrong:
   Do not remove it; a factor of 8 was as accurate but changed a design of [P]. Score tilts grade
   their knots the same way. The log density of a normal, Student-t or skew-t is −Inf beyond about
   1.3e154 standard deviations (the outcome is squared) while a slightly wider component's is
-  still finite: `_grade!` places no point there. At a node inside the reference's support where
-  its log density is −Inf and a component's is not, `_overflowed!` leaves out the components
-  whose density is 0 in floating point and flags the design. The flag is expected for
-  breakpoints between 1e154 and 1e156; the values are right.
+  still finite: `_grade!` places no point there. A node counts as such an overflow
+  (`_overflowed`) when it is in `insupport(reference, x)`, more than `_OVERFLOW_IQRS = 1e50`
+  interquartile ranges from the reference's median, and a component's log density there is
+  finite. Every component is left out of `∫ p_j²/p` at that node (the true log p is unknown:
+  about −711 for a Student-t with ν = 1 at 1.5e154), not of the masses, and the design is
+  flagged unless each such component's integral is infinite anyway (`_left_out!`, `_settle!`).
+  Do not go back to "strictly inside the reference's range": a mixture with a gap between its
+  parts was flagged though every number was exact. Nor to leaving out only components whose
+  density is 0 there: 1.3 t(0.8) against t(1) had an ESS of 0 instead of 0.9016.
 
 And for the second paper:
 
@@ -522,6 +530,10 @@ And for the second paper:
   resolved in eight cuts, when the dropped cells hold more than rtol of a total, when a mass is
   not 1 to 1e-6, or when the outermost pieces hold a share of a mass or a rate. On the joint
   panel of [P2] no cell is cut but most are compared: the design takes 0.31 s instead of 0.13 s.
+  `converged = true` does not bound the error of the whole at strong correlation: each cell is
+  held to rtol of a first-pass total, and across the ridge a converged rate is up to 3.5e-8 off
+  at ρ = 0.999 and 3.8e-7 at 0.9999 (methodology §12.6). A rule with rtol/√(cells) would cut 9
+  of the panel's 7,800 cells; it is not adopted.
 - Quadrature for joint distributions is for two variables and for distributions built on a
   copula (and mixtures of them); anything else, and three or more variables, goes to
   `MonteCarlo`, and the error message says so. Sample ESS on few draws is noisy (70.2 exact,
@@ -532,7 +544,10 @@ And for the second paper:
   `_node_logdensity`, `_node_logmass!` and `_track!` are function barriers.
 - A node of the grid at or beyond an end of a marginal's support, where the tail log probability
   is −Inf, has density 0 (`_at_end`): the axis pieces go down to one ulp next to an end where a
-  density is unbounded, and half their nodes round onto it.
+  density is unbounded, and half their nodes round onto it. Just inside a finite end of a
+  moved or truncated marginal the tail rounds to −Inf too (Beta(1, 1) − 1 on the 5.6e-17 below
+  0): within `_GRID_NEAR_END = 1e-8` interquartile ranges of the end it is taken as the density
+  times the distance (`_score_near_end`). Further in, a score that is not finite is refused.
 - `SynthesisResult.variables` is `[""]` for one variable; percentile columns of the table are
   then `P15`, `P50`, …, and `P15_<variable>` for several (a `Symbol` with spaces if the name has
   them: `table[Symbol("P50_GDP growth")]`).

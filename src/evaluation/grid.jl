@@ -27,6 +27,9 @@ const _GRID_TOLERANCE = 1.0e-6
 const _GRID_MAX_ENTRIES = 60_000_000
 # Halvings of a cell, at most.
 const _GRID_MAX_DEPTH = 8
+# Within this many interquartile ranges of a finite end of a marginal's support, a tail towards
+# that end that rounds to 0 is taken from the density (`_score_near_end`).
+const _GRID_NEAR_END = 1.0e-8
 # A cell is compared with its quarters unless every integral it holds is below this share of the
 # tolerance on that integral.
 const _GRID_CHECK_SHARE = 1.0e-3
@@ -78,18 +81,19 @@ function _axis_terms(parts::Vector{_GridPart}, k::Int, x::Vector{Float64})
         med = part.medians[k]
         z[p] = Float64[v > med ? norminvlogccdf(_logccdf(m, v)) : _normal_score(m, v) for v in x]
         # A score that is not finite where the density is: the marginal's log tail probability is
-        # the logarithm of a probability that rounded to 0 or 1. Its density would be taken as
-        # zero there, and an effective sample size as 0 or too high, with nothing to show for it.
-        # At an end of the support or beyond it a tail probability of 0 is exact: such a node, one
-        # of those that round onto the end of a piece a unit in the last place wide, has density 0.
+        # -Inf, or too small for the normal quantile function (below -9.7e89). Its density
+        # would be taken as zero there, and an effective sample size as 0 or too high, with
+        # nothing to show for it. At an end of the support or beyond it a tail probability of 0
+        # is exact: such a node, one of those that round onto the end of a piece a unit in the
+        # last place wide, has density 0. Just inside a finite end the tail is taken from the
+        # density (`_score_near_end`), and elsewhere the marginal is refused.
         for i in eachindex(x)
             (isfinite(lf[p][i]) && !isfinite(z[p][i])) || continue
-            _at_end(m, x[i]) ||
-                throw(ArgumentError("the normal score of marginal $k, a $(nameof(typeof(m))), is not " *
-                                    "finite at $(x[i]), where its log density is $(lf[p][i]): its logcdf or " *
-                                    "logccdf there is the logarithm of a probability that rounds to 0 or 1. A " *
-                                    "two-variable grid needs marginals whose log tail probabilities stay accurate."))
-            lf[p][i] = -Inf
+            if _at_end(m, x[i])
+                lf[p][i] = -Inf
+            else
+                z[p][i] = _score_near_end(m, k, x[i], x[i] > med, lf[p][i])
+            end
         end
     end
     return lf, z
@@ -97,6 +101,37 @@ end
 
 _at_end(m, v::Float64) = (v >= maximum(m) && _logccdf(m, v) == -Inf) ||
                          (v <= minimum(m) && _logcdf(m, v) == -Inf)
+
+# The normal score at a node v inside the support where the tail towards a finite end is -Inf
+# though the density is not 0: the upper tail above the median, the lower one below it. Next to
+# the end that is a rounding of the outcome or of the distribution function, not a tail that
+# small: (v - μ) / σ rounds onto the end of the distribution that `location_shift` or `d + c`
+# moved (Beta(2, 1) - 1 on the 5.6e-17 below 0), or the two c.d.f.s whose difference is the
+# tail of a `truncated` distribution are the same number (on the 7e-17 below the bound of
+# `truncated(Normal(); upper = 0)`). Within `_GRID_NEAR_END` interquartile ranges of the end the
+# tail is taken as the density times the distance to the end: right to that order for a density
+# that does not change on so short a span. One unbounded at the end, as d^(-a) at a distance d,
+# has a tail 1 / (1 - a) times that; the quadrature of its axis is flagged, as it is for every
+# unbounded end that was moved (`_finite_near`). Density 0 would make ∫ p_j² / p infinite at a
+# node of the reference wherever a component's density is not 0. Further from the end, on a
+# side with no end, or where the tail is not -Inf, the score is refused.
+function _score_near_end(m, k::Int, v::Float64, upper::Bool, lf::Float64)
+    tail = upper ? _logccdf(m, v) : _logcdf(m, v)
+    e = Float64(upper ? maximum(m) : minimum(m))
+    if tail == -Inf && isfinite(e) &&
+       abs(e - v) <= _GRID_NEAR_END * (Float64(quantile(m, 0.75)) - Float64(quantile(m, 0.25)))
+        t = lf + log(abs(e - v))
+        s = upper ? norminvlogccdf(t) : norminvlogcdf(t)
+        isfinite(s) && (s > 0) == upper && return s
+    end
+    why = -Inf < tail < -1 ? ", too small for the normal quantile function" : ""
+    throw(ArgumentError("the normal score of marginal $k, a $(nameof(typeof(m))), is not finite at $v, " *
+                        "where its log density is $lf: the logarithm of its $(upper ? "upper" : "lower") " *
+                        "tail probability there is $tail$why. A two-variable grid needs marginals whose " *
+                        "normal scores are finite where their densities are not 0; within " *
+                        "$(_GRID_NEAR_END) interquartile ranges of a finite end of the support a tail " *
+                        "of 0 is taken from the density."))
+end
 
 # Log density of the parts in `range` at the pair (x₁[i], x₂[j]), from the terms of each axis.
 @inline function _node_logdensity(parts::Vector{_GridPart}, range::UnitRange{Int},

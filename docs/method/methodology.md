@@ -876,9 +876,13 @@ from $p$ (Monte Carlo: that mass is not seen at all). Two ways to build the desi
   standard deviations, while that of a slightly wider component is still finite: a node there
   makes $C_{jj}$ infinite. Graded out to a breakpoint at $10^{200}$, the pieces put nodes there,
   and the ESS of $N(0,1.3^2)$ against $N(0,1)$ came out 0. Where such a node cannot be avoided
-  (a tail extended from a breakpoint at $10^{154}$, a companion with mass that far out) a
-  component whose density there is 0 in floating point is left out of $C$ at that node, and the
-  design is flagged.
+  (a tail extended from a breakpoint at $10^{154}$, a companion with mass that far out) every
+  component is left out of $C$ at that node, not of the masses: the true $\log p$ is not known
+  there, and what is left out is negligible when $C_{jj}$ is finite. The design is flagged
+  unless $C_{jj}$ is infinite for every component whose density there is not 0.
+  A node counts when it lies between the ends of the reference's support and more than
+  $10^{50}$ interquartile ranges from its median. Nearer, $\log p=-\infty$ is a zero of the
+  reference's own, as in a gap between the parts of a mixture, and $C_{jj}$ is infinite.
 
 ---
 
@@ -1499,9 +1503,17 @@ presents it as a workaround, the reference ideally being a joint assessment in t
     outcome itself, a Student-$t$ tail with three degrees of freedom came out short by
     $e^{-7.5}$ $10^{20}$ scales out;
   - a mixture: $\log\sum_i w_i\exp(\log F_i)$;
-  - an affine transformation: the log tail of its base.
+  - an affine transformation: the log tail of its base, at $(y-\mu)/\sigma$.
 
-  A score that is still infinite where the density is not stops the grid with an error.
+  Next to a finite end the last of these rounds: on the numbers that round onto the end of the
+  base, the tail is $-\infty$ where the density is not 0 (on the $5.6\times10^{-17}$ below 0 for
+  Beta(2, 1) moved by $-1$). So does the tail of a truncated distribution next to its bound,
+  where the two distribution functions whose difference it is are the same number. A score that
+  is still infinite where the density is not stops the grid with an error, with two exceptions
+  *(own construction)*. At an end of the support or beyond it the tail probability is 0
+  exactly, and the node has density 0. Within $10^{-8}$ interquartile ranges inside a finite end
+  a tail of $-\infty$ is such a rounding, and it is taken as the density times the distance to
+  the end.
 - **Ignoring dependence.** [P2, appendix A.2] mentions the alternative
   $w_j^i\propto\prod_k\big(p_{j,k}(y^i)/p_k(y^i)\big)^{\gamma_k}$ with $\gamma_k\ge 0$. With
   $\gamma_k=1$ this is (12.4) with $\rho=I$, available as a correlation of zero. Other values of
@@ -1577,15 +1589,30 @@ cells, at $\rho=0.99$ and with unit standard deviations, it had the misclassific
 1.7% too high for $\delta=(0.3,-0.3)$ and 4% for $\delta=(0.5,-0.5)$, 1.1% at $\rho=0.95$ for
 $\delta=(1,-1)$, all reported as converged (with standard deviations 1 and 2: 0.45% and 0.15%
 too high, $2\times10^{-6}$ too low). With them, both quantities are within $10^{-8}$ of the
-exact ones, relative, for these shifts and others up to $\rho=0.999$, down to a
-misclassification rate of $3\times10^{-63}$ for $\delta=(1,-1)$, whose effective sample size,
-$e^{-1125}$, is 0 in floating point, on the grid too. At $\rho=0.9999$ each density lies along
-a ridge 0.014 wide in the normal scores, which eight cuts do not resolve: the masses are
-$2\times10^{-10}$ off and the design is flagged. There $\delta=(0.3,-0.3)$ puts the densities
-32 standard deviations apart, and their misclassification rate of $4\times10^{-57}$ still comes
-out within $2\times10^{-8}$. For the table of [§13.4](#134-published-results) 6,244 of the
-7,800 cells are compared and none is cut: the grid has 446,000 nodes, takes a third of a
-second, and its results move by $4\times10^{-13}$ at most.
+exact ones, relative, for these shifts up to $\rho=0.999$, down to a misclassification rate of
+$3\times10^{-63}$ for $\delta=(1,-1)$, whose effective sample size, $e^{-1125}$, is 0 in
+floating point, on the grid too. At $\rho=0.9999$ each density lies along a ridge 0.014 wide in
+the normal scores, which eight cuts do not resolve: for $\delta=(0.3,-0.3)$ the masses are
+$2\times10^{-10}$ off and the design is flagged. That shift puts the densities 32 standard
+deviations apart, and their misclassification rate of $4\times10^{-57}$ still comes out within
+$2\times10^{-8}$. For the table of [§13.4](#134-published-results) 6,244 of the 7,800 cells
+are compared and none is cut: the grid has 446,000 nodes, takes a third of a second, and its
+results move by $4\times10^{-13}$ at most.
+
+*(Own check.)* A design reported as converged is not always within the tolerance at strong
+correlation. A cell agrees with its quarters within the tolerance relative to totals of the
+first pass, before any cell is cut; on cells much wider than the ridge that pass overstates a
+small misclassification rate, 4 times at $\rho=0.999$ and 12 to 18 times at $0.9999$, and the
+errors of thousands of cells, each within its own tolerance, add up. On shifts of normal
+distributions with standard deviations 1 and 2 in seven directions, at the default tolerance of
+$10^{-10}$ and Mahalanobis distances from 0.5 to 33, the misclassification rates of the
+converged designs are within $5.9\times10^{-9}$ of the exact ones at $\rho=0.99$ and
+$6.0\times10^{-9}$ at $0.995$. Across the ridge (direction $(1,-2)$) they are up to
+$3.5\times10^{-8}$ off at $\rho=0.999$, $7.3\times10^{-8}$ at $0.9995$ and
+$3.8\times10^{-7}$ at $0.9999$, where 57 of the 72 designs are reported as converged. The
+first component of six at $0.9999$, $\delta=(0.05,-0.1)$, is $1.1\times10^{-7}$ off. A smaller
+tolerance brings the error down with it: the design $3.8\times10^{-7}$ off at the default is
+$5\times10^{-9}$ off with $10^{-12}$.
 
 ### 12.7 Auxiliary constructions outside the package
 
