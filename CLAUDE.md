@@ -123,7 +123,11 @@ julia +1.10 --project=. -e 'using Pkg; Pkg.test()'           # the oldest suppor
 ```
 
 Tests are `@testitem`s (TestItems + TestItemRunner) in `test/test_*.jl`; `test/runtests.jl` applies the
-`TI_TAGS` / `TI_NAME` filters and restricts discovery to `test/`. There is no formatter config.
+`TI_TAGS` / `TI_NAME` filters. `JuliaTestItems.toml`, at the root, restricts discovery to `test/`:
+the runner reads every test snippet and module it finds before it filters the items, so without
+it those of a worktree under `.claude/` would replace ours (same names). It needs TestItemRunner
+1.3, where the worktree's own copy of the file cannot widen it; a test item runs a mock package
+through it. There is no formatter config.
 
 CI (`.github/workflows/CI.yml`) runs the suite on Julia 1.10 and the current release and builds
 the documentation on every pull request; on `main` it deploys the site to `gh-pages`, and on a
