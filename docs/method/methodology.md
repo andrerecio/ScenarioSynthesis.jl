@@ -654,17 +654,47 @@ were built: components $j$ and $k$ are redundant when the EMR between them,
 $\pi_{jk}=\int p_jp_k/(p_j+p_k)$, is 0.5. The package reports the pairs with
 $0.5-\pi_{jk}\le\text{atol}$ and leaves the choice of what to drop to the user.
 
-The EMR is flat near 0.5, so the tolerance is on a quadratic scale. For a tilt on the median
+The deficit is $0.5-\pi_{jk}=\tfrac14\int(p_j-p_k)^2/(p_j+p_k)$. How it grows with the distance
+between two point forecasts depends on how the densities were built. For a tilt on the median
 against its baseline, with $\delta=F_0(P50_j)-\tfrac12$,
 
 $$
 0.5-\pi_{0j}=\frac{\delta^2}{2(1-\delta^2)}, \tag{6.8}
 $$
 
-which is $10^{-6}$ for a median 0.004 baseline standard deviations away and $6\times10^{-4}$
-for the Dec-2007 "Greater cost pressure" (1.2 against a baseline of 1.3). The default
-tolerance, $10^{-6}$, flags densities that are equal for practical purposes; $10^{-3}$ is close to
-the rule of [M].
+which is quadratic: $10^{-6}$ for a median 0.0035 baseline standard deviations away and
+$6\times10^{-4}$ for the Dec-2007 "Greater cost pressure" (1.2 against a baseline of 1.3). Two
+shifts of the same baseline are quadratic too, as smooth densities are: $10^{-6}$ at about 0.003
+standard deviations apart.
+
+Two tilts on the median are not *(own derivation)*. Each is the baseline times one constant below
+its median and another above, so with $F=F_0(P50_j)\le G=F_0(P50_k)$ the integral has three pieces,
+
+$$
+\pi_{jk}=\frac12\left[\frac{F}{F+G}+\frac{G-F}{1-F+G}+\frac{1-G}{2-F-G}\right], \tag{6.9}
+$$
+
+of which (6.8) is the case $F=\tfrac12$. Between the two medians the densities differ by a factor
+of order one, since each jumps at its own, and to first order in $G-F$, with $\delta=F-\tfrac12$,
+
+$$
+0.5-\pi_{jk}\approx\frac{2\delta^2}{1-4\delta^2}\,(G-F),
+$$
+
+linear in the distance unless the two medians are at the baseline's. *Check (own).* On the
+Dec-2007 baseline, medians at $-0.35$ and $-0.345$, 0.004 standard deviations apart, give
+$7.6\times10^{-4}$ by quadrature and by (6.9); as shifts, $2.3\times10^{-6}$. There $10^{-6}$ is
+reached at $6\times10^{-6}$ standard deviations apart.
+
+The default tolerance, $10^{-6}$, flags densities that are equal for practical purposes. The rule
+of [M] is on the forecasts, and no tolerance on the EMR reproduces it. Against the baseline,
+$10^{-3}$ is reached a tenth of a standard deviation away (0.13–0.15 on the three Tealbook
+baselines), close to the rule. Between two tilts it is reached the sooner, the further they are
+from the baseline's median. Of the pairs a tenth apart in [P]'s data, the Dec-2019 "Weaker labor
+demand" (1.8) and "Lower long-run equilibrium federal funds rate" (1.9), against a baseline median
+of 2.1, give $7.9\times10^{-4}$ and are reported at $10^{-3}$; the Dec-2018 "Greater interest rate
+sensitivity" (1.5) and "Foreign slowdown" (1.6), against 2.4, give $5.6\times10^{-3}$ and are not.
+Near 1.5 on that baseline, $10^{-3}$ is reached 0.016 apart.
 
 *Check.* With the excluded scenarios put back, the pairs reported at the default tolerance are
 exactly those of the table above: "With better export performance" and "More room to grow" in

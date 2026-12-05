@@ -262,8 +262,11 @@ Facts that are easy to get wrong:
   is on the tail of the integrand (`_integrable_end` in `score_tilt.jl`), not on whether a
   quadrature returns a number: for a small tilting vector the divergence is too far out to see.
 - Redundant scenarios are reported as a diagnostic, never dropped automatically. The measure is
-  the EMR between two components, which is quadratic near 0.5: the default `atol = 1e-6` means
-  "the same density", and `1e-3` is about the authors' rule (forecasts within 0.1).
+  the EMR between two components, and the default `atol = 1e-6` means "the same density". It is
+  quadratic near 0.5 only for a scenario against its baseline and for shifts; there `1e-3` is
+  about the authors' rule (forecasts within 0.1). Two tilts on the median jump at their medians
+  and are linear in the distance, (6.9): −0.35 and −0.345 on the 2007 baseline give 7.6e-4
+  (pinned in `test/test_scores.jl`), 1.5 and 1.6 in 2018 give 5.6e-3.
 - `tilt` picks its method by the left-hand side of the pair: numbers give a `PercentileTilt`
   (closed form), functions a `ScoreTilt` (Newton on quadrature). Scores are stored as
   `Vector{Any}` so that a new anonymous function compiles nothing anew; keep it that way.

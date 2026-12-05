@@ -423,7 +423,7 @@ from Distributions.jl.
   "Credit crunch" has median −0.35 and mean 0.29, the baseline 1.3 for both.
 
 **As built (M7): redundancy** (`src/scenarios/redundancy.jl`). The measure is the EMR between two
-components (methodology §6.4, (6.8)), computed from the columns of a design; before a synthesis the
+components (methodology §6.4, (6.8)–(6.9)), computed from the columns of a design; before a synthesis the
 design is built against the equal-weight mixture of the components, which covers each of them.
 The printed result of `synthesize` names the pairs within $10^{-6}$ of 0.5. Nothing is dropped.
 
@@ -872,7 +872,7 @@ TestItems with tags; `StableRNG` wherever random numbers are drawn.
 | Skew-$t$ | c.d.f. (5.4) vs integral of the density for $\nu\in\{1,1.5,3,3.4,50,\infty\}$, $\vert\alpha\vert\le30$; $\alpha=0$ equals `TDist`; $\nu=\infty,\alpha=1$ gives $\Phi(z)^2$; reflection $F(z;\alpha)=1-F(-z;-\alpha)$; $F(\xi)=\tfrac12-\arctan(\alpha)/\pi$; quantile/c.d.f. round trip (the [M] docstring case: shape 3, df 5, levels 0.25/0.5/0.75); the four cumulant rows of §5.1; `rand` vs c.d.f.; `Float32` parameters at `Float64` points give the `Float64` values bit for bit, also through a tilt, a shift, a copula and a synthesis |
 | Fit | exact recovery of quantiles generated from a known skew-$t$; closed form (5.7): 1.146 for Dec 2007; objective no worse than at the published parameters |
 | Tilting | closed form vs Newton; tilted quantiles hit targets; ESS formula (6.7); mean score on a Gaussian baseline equals a location shift; mean score on a $t$ baseline is refused; gamma and Laplace baselines, where the search must stay inside the set on which the integral is finite; targets at or beyond the edge; dependent and constant scores |
-| Redundancy | the scenarios [P] excludes are the pairs found, and no others; (6.8); equal posterior-mode weights for redundant components |
+| Redundancy | the scenarios [P] excludes are the pairs found, and no others; (6.8); (6.9) for two tilts, linear in the distance; equal posterior-mode weights for redundant components |
 | Moments of tilts | a normal tilted on percentiles is a mixture of truncated normals; an unchanged tilt has the baseline's four moments; mean tilts of normal and gamma baselines; which moments exist for Student-$t$ baselines from 1 to 4.5 degrees of freedom; accuracy within $10^{-5}$ of the edge of existence; tilts of tilts against a plain integral; the mixture |
 | EMR / ESS | identical densities → 0.5 and 100%; $N(0,1)$ vs $N(a,1)$: ESS $=e^{-a^2}$, KL $=a^2/2$, bounds (3.4), $\pi_{pf}(a=1)=0.398$; $U(0,1)$ vs $U(0,2)$: $1/3$ by quadrature, $0.5$ with self-normalised weights (documents the pitfall) |
 | Optimiser | reference built as a known mixture returns the mixing probabilities with $\pi_{pf}=0.5$; brute-force grid for $K\le3$; KKT residuals and multiplier signs; identity $\lambda_0=\sum\alpha_jg_j+K\epsilon$; floor (4.8); exact ties under the modal constraint; duplicate columns |

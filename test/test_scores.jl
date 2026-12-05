@@ -369,8 +369,9 @@ end
     # Nothing among the scenarios the paper keeps, at either date or in 2019.
     @test all(tb -> isempty(redundant(baseline_of(tb), tb.scenarios)), (TB.dec2007, TB.dec2018, TB.dec2019))
 
-    # The tolerance: a forecast one tenth from the baseline's is caught at 1e-3, as by the
-    # authors' code, and every pair is listed at 0.5, most alike first.
+    # The tolerance: a forecast one tenth from the baseline's is caught at 1e-3 (the authors'
+    # code keeps this one, by a floating-point margin: methodology §11, item 8), and every pair
+    # is listed at 0.5, most alike first.
     b07 = baseline_of(TB.dec2007)
     @test names(redundant(b07, TB.dec2007.scenarios; atol = 1e-3)) == [("Baseline", "Greater cost pressure")]
     every = redundant(b07, TB.dec2007.scenarios; atol = 0.5)
@@ -381,6 +382,22 @@ end
     δ = cdf(b07, 1.2) - 0.5
     @test 0.5 - every[1].emr ≈ δ^2 / (2 * (1 - δ^2)) rtol = 1e-6
     @test every[1].emr ≈ emr(b07, tilt(b07, 0.5 => 1.2)) atol = 1e-9
+    # Two tilts on the median, away from the baseline's, are linear in the distance, (6.9):
+    # medians 0.005 apart, 0.004 standard deviations, are not reported at the default tolerance.
+    # As shifts they are on the quadratic scale of (6.8).
+    close = [Scenario("A"; median = -0.35), Scenario("B"; median = -0.345)]
+    pair = only(redundant(b07, close; atol = 0.01))
+    @test (pair.first, pair.second) == ("A", "B")
+    @test 0.5 - pair.emr ≈ 7.59e-4 rtol = 1e-3
+    F, G = cdf(b07, -0.35), cdf(b07, -0.345)
+    @test pair.emr ≈ (F / (F + G) + (G - F) / (1 - F + G) + (1 - G) / (2 - F - G)) / 2 atol = 1e-9
+    @test isempty(redundant(b07, close))
+    shifted = [Scenario("A"; median = -0.35, method = :shift), Scenario("B"; median = -0.345, method = :shift)]
+    @test 0.5 - only(redundant(b07, shifted; atol = 0.01)).emr ≈ 2.29e-6 rtol = 0.01
+    # A tenth apart, the two closest pairs of 2019 and 2018: on either side of 1e-3.
+    b18, b19 = baseline_of(TB.dec2018), baseline_of(TB.dec2019)
+    @test 0.5 - emr(tilt(b19, 0.5 => 1.8), tilt(b19, 0.5 => 1.9)) ≈ 7.9e-4 atol = 1e-5
+    @test 0.5 - emr(tilt(b18, 0.5 => 1.5), tilt(b18, 0.5 => 1.6)) ≈ 5.6e-3 atol = 1e-4
     @test_throws ArgumentError redundant(b07, TB.dec2007.scenarios; atol = 0.6)
     @test_throws ArgumentError redundant(b07, [1.0, 2.0])
     # Distributions without names, and another name for the baseline.

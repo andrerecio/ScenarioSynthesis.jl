@@ -44,9 +44,19 @@ close. The components are named by the scenarios' names, or numbered for a desig
 - `redundant(result)`: the components of a [`SynthesisResult`](@ref), backstop included.
 - `redundant(design)`: the components of an [`EvaluationDesign`](@ref).
 
-`atol` is on the scale of the EMR, which moves with the square of the difference between two
-densities: for two scenarios given by their medians, `1e-6` flags medians closer than about 0.004
-standard deviations of the baseline, and `1e-3` medians closer than about a tenth of one.
+`atol` is on the scale of the EMR, and the distance between two medians it stands for depends on
+how the densities were built (methodology §6.4):
+
+- a scenario against its baseline, or two shifts (`method = :shift`): 0.5 − EMR grows with the
+  square of the distance. `1e-6` flags medians closer than about 0.003 standard deviations of the
+  baseline, and `1e-3` medians closer than about a tenth of one, which is near the rule of the
+  authors' code (forecasts less than 0.1 apart);
+- two tilts on the median (the default): it grows linearly, because each density jumps at its
+  median, and the faster the further the two are from the baseline's median. On the December
+  2007 baseline, medians at −0.35 and −0.345 (0.004 standard deviations apart) give 7.6e-4. Two
+  forecasts a tenth apart give 7.9e-4 at 1.8 and 1.9 on the December 2019 baseline (median 2.1),
+  and 5.6e-3 at 1.5 and 1.6 on the December 2018 one (median 2.4).
+
 `atol = 0.5` lists every pair.
 
 # Examples
