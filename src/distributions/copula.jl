@@ -122,11 +122,36 @@ function _marginal(d::Distributions.AbstractMixtureModel, k::Int)
 end
 _marginal(d, k::Int) = nothing
 
+# Logarithms of the two tail probabilities, accurate where the probabilities underflow:
+# methodology §12.4. For a mixture Distributions computes them as the logarithm of a rounded
+# probability, `log(1 - cdf)` on the right, which is −Inf about eight standard deviations out for
+# a normal part. An affine transformation passes them on to its base, so it needs a method too.
+_logcdf(m, x::Real) = logcdf(m, x)
+_logccdf(m, x::Real) = logccdf(m, x)
+_logcdf(m::Distributions.UnivariateMixture, x::Real) = _logmixture(_logcdf, m, x)
+_logccdf(m::Distributions.UnivariateMixture, x::Real) = _logmixture(_logccdf, m, x)
+function _logcdf(m::Distributions.AffineDistribution, x::Real)
+    z = (x - m.μ) / m.σ
+    return m.σ > 0 ? _logcdf(m.ρ, z) : _logccdf(m.ρ, z)
+end
+function _logccdf(m::Distributions.AffineDistribution, x::Real)
+    z = (x - m.μ) / m.σ
+    return m.σ > 0 ? _logccdf(m.ρ, z) : _logcdf(m.ρ, z)
+end
+
+# log Σ wᵢ exp(f(partᵢ, x)), without leaving logarithms.
+function _logmixture(f, m, x::Real)
+    terms = [log(w) + f(part, x) for (part, w) in zip(Distributions.components(m), Distributions.probs(m)) if w > 0]
+    top = maximum(terms)
+    isfinite(top) || return top
+    return top + log(sum(t -> exp(t - top), terms))
+end
+
 # Standard normal score of the outcome `x` under the marginal `m`: Φ⁻¹(F(x)), computed from the
 # logarithm of the nearer tail so that it stays accurate far from the centre.
 function _normal_score(m::ContinuousUnivariateDistribution, x::Real)
-    lower = logcdf(m, x)
-    return lower <= -logtwo ? norminvlogcdf(lower) : norminvlogccdf(logccdf(m, x))
+    lower = _logcdf(m, x)
+    return lower <= -logtwo ? norminvlogcdf(lower) : norminvlogccdf(_logccdf(m, x))
 end
 
 # The outcome with standard normal score `z` under the marginal `m`.

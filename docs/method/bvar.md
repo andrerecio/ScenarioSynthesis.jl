@@ -264,6 +264,42 @@ central differences), started at $\lambda=0.2$, $\mu=\delta=1$, $\alpha=2$,
 $\psi_i=\hat\sigma_i^2$. The Jacobian of the map is *not* part of the objective: the mode is that
 of $p(\gamma\mid Y)$ in $\gamma$.
 
+*(Own note.)* The search has three rules because it failed without them on simulated data
+(`test/test_bvar.jl`, "the search for the mode where it used to fail"):
+
+1. The first approximation to the inverse Hessian is the identity divided by the largest
+   component of the gradient. Before the first update it is replaced by $(s'y/y'y)\,I$
+   (Nocedal and Wright 2006, (6.20)), and no coordinate of $\theta$ moves by more than 1 in
+   one iteration. Without the scaling the first step is minus the gradient, which for a large
+   model runs to thousands. That step took the logit of $\lambda$ to a region where the
+   posterior is flat but higher than at the start. The gradient there is zero, so the search
+   reported convergence on the lower bound of $\lambda$. With the priors of [P2], twelve
+   random walks with drift and four lags ended four units of log posterior below the mode.
+   Two samples of 34 of them, with five lags, ended 43 and 65 units below. Each coordinate
+   is clipped on its own. Scaling the whole direction down to its longest coordinate stalled
+   the search when a mode is on a bound: the logit running to infinity took the whole step,
+   and the other coordinates moved by a thousandth. Random walks in units of $10^{-5}$, where
+   $\psi$ ends on its upper bound, then did not converge in a thousand iterations.
+2. A step is taken only if it lowers the objective. Near the minimum the Armijo term is
+   smaller than the rounding error of the objective, so a step that changed nothing kept being
+   accepted until the iterations ran out.
+3. The posterior can have more than one mode. Twelve series around a common trend have one
+   mode with $\mu$ small and another, 58.5 units higher (four lags), with $\mu$ near its upper
+   bound. From
+   the starting values above, the search found the first. So the search also starts from the
+   three highest points of a grid in which:
+   - $\lambda\in\{0.001,0.01,0.05,0.2,1\}$;
+   - $\mu,\delta\in\{0.03,0.3,3,30\}$ when they are estimated;
+   - the other hyperparameters are at their starting values;
+   - each chosen point is at least two grid steps from the others in some coordinate.
+
+   The highest end point is kept. That of the usual start is kept unless another is higher by
+   more than $10^{-6}$, or is as high (within $10^{-6}$) and converged where the usual start
+   did not.
+
+On the authors' data (§12) these rules leave the mode where it was, to $10^{-6}$ in each
+hyperparameter.
+
 ### 7.3 The sampler
 
 A random-walk Metropolis algorithm on $\gamma$ itself:
@@ -288,7 +324,7 @@ proposals; on the simulated model of the tests 38% with two hyperparameters and 
 ### 7.4 Cost
 
 One evaluation is a factorisation of a $(T_*+k)\times k$ matrix. For the model of [P2]
-($n=34$, $p=5$, $k=171$, $T=235$) the mode is found in a fraction of a second, and the 25,000
+($n=34$, $p=5$, $k=171$, $T=235$) the mode is found from its four starts in under a second, and the 25,000
 iterations of its run, each with a draw of the coefficients and a simulated path, take about
 forty seconds. The draws of the coefficients of that run would fill a gigabyte ($171\times34$
 numbers each), so `bvar_forecast` can simulate while it samples and keep only the paths.
@@ -825,7 +861,9 @@ On simulated data only (`test/test_bvar.jl`, tag `bvar`):
   goes to $b$ as $\lambda$ falls and to least squares as the prior loosens;
 - the hyperpriors (6.2), the bounds and what is fixed when a hyperparameter is not estimated;
 - the mode: zero gradient in the free hyperparameters, inside the bounds, and no higher point
-  on a grid;
+  on a grid. The same checks run where the search used to fail (§7.2): on random walks and on
+  a posterior with two modes. The two rules of the optimiser are tested on functions built to
+  break them;
 - draws of (5.2) with the hyperparameters held still: mean of $B$ and of $\Sigma$, covariance of
   the coefficients of an equation, against their closed forms;
 - the sampler: the chain stays inside the bounds, acceptance in a sensible range, and for a
@@ -870,6 +908,7 @@ These continue the list of [`implementation.md`](implementation.md).
   space time series analysis. *Biometrika* 89(3), 603–616.
 - Giannone, D., Lenza, M. and Primiceri, G. E. (2015). Prior selection for vector
   autoregressions. *Review of Economics and Statistics* 97(2), 436–451. — **[GLP]**
+- Nocedal, J. and Wright, S. J. (2006). *Numerical Optimization*, 2nd edition. Springer.
 - Roberts, G. O., Gelman, A. and Gilks, W. R. (1997). Weak convergence and optimal scaling of
   random walk Metropolis algorithms. *Annals of Applied Probability* 7(1), 110–120.
 - Sims, C. A. (1993). A nine-variable probabilistic macroeconomic forecasting model. In *Business

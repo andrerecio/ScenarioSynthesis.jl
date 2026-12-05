@@ -194,6 +194,52 @@ end
     @test within(fit.coefficients[2:4, :]', [0.6 0.1 0.0; 0.0 0.5 0.1; 0.1 0.0 0.7], 0.25)
 end
 
+@testitem "BVAR: the search for the mode where it used to fail" tags = [:bvar] setup = [BVARSetup] begin
+    using ScenarioSynthesis: _bfgs, _bounds, _log_posterior
+
+    # The first step was minus the gradient: here 1.8e4, to where the objective is flat and lower
+    # than at the start. The search stopped there and reported convergence.
+    x, _, converged, _ = _bfgs(x -> 1.0e4 * (tanh(x[1]) - 0.9)^2, [0.0])
+    @test converged
+    @test x[1] ≈ atanh(0.9) atol = 1e-4
+    # Near the minimum the Armijo term is below the rounding of the value: a step that changed
+    # nothing was taken a thousand times, and the search did not converge.
+    x, _, converged, iterations = _bfgs(x -> (x[1] - 1)^2 + 1.0e-8 * sin(1.0e9 * x[1]), [5.0])
+    @test converged
+    @test iterations < 50
+    @test abs(x[1] - 1) < 1e-3
+    # A coordinate whose minimum is at infinity, like the logit of a hyperparameter whose mode is
+    # on a bound. With the whole direction scaled down to its longest coordinate, that one took
+    # the step and the other moved by a thousandth: no convergence in a thousand iterations.
+    x, _, converged, _ = _bfgs(x -> (x[1] - 1)^2 + 1.0e6 * exp(-x[2]), [0.0, 0.0])
+    @test converged
+    @test x[1] ≈ 1 atol = 1e-4
+    # The same in a model: random walks in very small units, where ψ ends on its upper bound.
+    tiny = fit_bvar(cumsum(0.3 .+ randn(StableRNG(2), 120, 3); dims = 1) .* 1e-5; lags = 1)
+    @test tiny.converged
+    lower, upper = _bounds(tiny.model)
+    psi = findall(==(:psi), tiny.names)
+    @test length(psi) == 3 && all(isapprox.(tiny.mode[psi], upper[psi]; rtol = 1e-6))
+
+    # Twelve random walks with drift, the priors of [P2] with four lags: the search ended on the
+    # lower bound of λ, four units of log posterior below the mode. Twelve series around a common
+    # trend: two modes, and the search from the usual start ended on the lower one, 58.5 below.
+    walks = cumsum(0.5 .+ randn(StableRNG(1), 200, 12); dims = 1) .+ 100
+    rng = StableRNG(1)
+    trend = cumsum(0.5 .+ randn(rng, 200))
+    cointegrated = trend .+ 0.5 .* randn(rng, 200, 12) .+ 100
+    for (data, away) in ((walks, fit -> fit.mode[1] > 0.01), (cointegrated, fit -> fit.mode[2] > 10))
+        fit = fit_bvar(data; lags = 4, single_unit_root = false, estimate_psi = false)
+        @test fit.converged
+        lower, upper = _bounds(fit.model)
+        @test all(lower .< fit.mode .< upper)
+        @test away(fit)
+        grid = [first(_log_posterior(fit.model, [l, μ], lower, upper))
+                for l in exp.(range(log(1.5e-4), log(3.0); length = 40)), μ in exp.(range(log(2e-3), log(49.0); length = 40))]
+        @test maximum(grid) <= fit.logposterior + 1e-8
+    end
+end
+
 @testitem "BVAR: draws from the posterior" tags = [:bvar] setup = [BVARSetup] begin
     using ScenarioSynthesis: _bounds, _log_posterior, _posterior
 
