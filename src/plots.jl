@@ -166,7 +166,34 @@ _jump_points(d::Distributions.AbstractMixtureModel) =
 _jump_points(d::PercentileTilt) = vcat(d.values, _jump_points(d.baseline))
 _jump_points(d::ScoreTilt) = vcat(filter(isfinite, d.knots), _jump_points(d.baseline))
 # Moved and scaled, as `location_shift` leaves anything but a skew-t: the jumps of the base, mapped.
-_jump_points(d::Distributions.AffineDistribution) = Float64[d.μ + d.σ * x for x in _jump_points(d.ρ)]
+_jump_points(d::Distributions.AffineDistribution) = Float64[_mapped_jump(d, v) for v in _jump_points(d.ρ)]
+
+# The wrapper evaluates its base at (x − μ)/σ, which rounds, so the density can jump a number or
+# two away from μ + σv. The point is moved to the nearest number whose two neighbours lie on the
+# two sides of the jump, so that the step is drawn there.
+function _mapped_jump(d::Distributions.AffineDistribution, v::Float64)
+    # The side of the jump on which the base has its value at v itself.
+    lv = logpdf(d.ρ, v)
+    gap(l) = l == lv ? 0.0 : abs(l - lv)
+    right = gap(logpdf(d.ρ, nextfloat(v))) < gap(logpdf(d.ρ, prevfloat(v)))
+    # Whether the density at x is on the side that comes later, from left to right in x.
+    function later(x)
+        z = (x - d.μ) / d.σ
+        past = right ? z >= v : z > v
+        return d.σ > 0 ? past : !past
+    end
+    x = Float64(d.μ + d.σ * v)
+    for _ in 1:64
+        if later(x)
+            later(prevfloat(x)) || return x
+            x = prevfloat(x)
+        else
+            later(nextfloat(x)) && return x
+            x = nextfloat(x)
+        end
+    end
+    return Float64(d.μ + d.σ * v)
+end
 # Truncated: the jumps of the untruncated density between the bounds, and the bounds that lie
 # inside its support, where the density is finite on both sides.
 function _jump_points(d::Distributions.Truncated)

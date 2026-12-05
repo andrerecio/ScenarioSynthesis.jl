@@ -292,6 +292,35 @@ end
     @test err isa ArgumentError && occursin("normal score of marginal 1", err.msg)
 end
 
+@testitem "Joint: a node on the end of a marginal's support" tags = [:copula, :joint, :evaluation] setup = [JointSetup] begin
+    using Logging
+    quiet(f) = with_logger(f, NullLogger())
+
+    # Beta(2, 0.6) is unbounded at 1, and the pieces of its axis go down to a unit in the last
+    # place there, with nodes that round onto 1. The uniform reference has a density of 1 at 1
+    # and a normal score of +Inf: at the end of its support that node has density 0. Before, the
+    # grid refused it, as if its tail probabilities had underflowed.
+    b = 0.6
+    reference, component = Uniform(0, 1), Beta(2, b)
+    second = Normal()
+    # At correlation 0 the second variable drops out. In one variable as in two, the last unit
+    # below 1 holds 9e-4 of ∫ p_j² / p, and the design says it has not converged.
+    one = quiet(() -> discretize(reference, [component]))
+    two = quiet(() -> discretize(GaussianCopulaDistribution([reference, second], 0.0),
+                                 [GaussianCopulaDistribution([component, second], 0.0)]))
+    @test !two.converged
+    @test emr(two, 1) ≈ emr(one, 1) atol = 1e-10
+    c = 2b - 1
+    @test ess(two, 1) ≈ c * (c + 1) * (c + 2) / (2 * (b * (1 + b))^2) rtol = 2e-3
+    @test captured_mass(two)[1] ≈ 1 atol = 1e-9
+    # At correlation 0.5, against draws.
+    joint = GaussianCopulaDistribution([reference, second], 0.5)
+    parts = [GaussianCopulaDistribution([component, second], 0.5)]
+    design = quiet(() -> discretize(joint, parts))
+    @test captured_mass(design)[1] ≈ 1 atol = 1e-9
+    @test emr(design, 1) ≈ emr(discretize(joint, parts, MonteCarlo(2 * 10^5; rng = StableRNG(1))), 1) atol = 3e-3
+end
+
 @testitem "Joint: on draws, in any number of variables" tags = [:copula, :joint, :montecarlo] setup = [JointSetup] begin
     # Two variables: the sample agrees with the grid.
     δ = [0.5, -0.4]

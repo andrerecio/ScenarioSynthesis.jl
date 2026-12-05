@@ -34,6 +34,21 @@
     F = cdf(baseline, -0.35)
     @test ys[left] ≈ pdf(baseline, -0.35) * 0.5 / F rtol = 1e-10
     @test ys[right] ≈ pdf(baseline, -0.35) * 0.5 / (1 - F) rtol = 1e-10
+    # The wrapper evaluates the tilt at (x − μ)/σ, which rounds: moved by 1, the jump of a tilt at
+    # −1.6 lies between −0.6 and the next number, not at 1 + (−1.6). Each point is moved onto its
+    # jump, so that the numbers next to it carry the two limits of the tilt there, scaled. Before,
+    # 7 of these 24 points missed, and the step was drawn as a slope a grid step wide.
+    three = tilt(baseline, [0.15, 0.5, 0.85] => [-1.6, -0.35, 0.9])
+    function sides(f, x, v, σ)
+        a, b = pdf(three, prevfloat(v)) / abs(σ), pdf(three, nextfloat(v)) / abs(σ)
+        σ < 0 && ((a, b) = (b, a))
+        return isapprox(pdf(f, prevfloat(x)), a; rtol = 1e-10) && isapprox(pdf(f, nextfloat(x)), b; rtol = 1e-10)
+    end
+    for (μ, σ) in ((1.0, 1.0), (1.7, 1.0), (2.0, -3.0), (0.1, 1 / 3), (-0.7, 0.123456789), (1e3, 7.1),
+                   (0.3, -0.37), (-2.3, 2.9))
+        @test [sides(μ + σ * three, x, v, σ) for (x, v) in zip(_jump_points(μ + σ * three), three.values)] == trues(3)
+    end
+    @test _jump_points(location_shift(three, 0.65)) == [-0.6, 0.65, 1.9]
 
     # The grid, plus the two neighbours of each jump inside the range — and only those.
     xs = _curve_points(crunch, -6.0, 8.0, 15)

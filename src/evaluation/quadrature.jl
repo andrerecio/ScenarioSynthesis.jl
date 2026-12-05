@@ -27,7 +27,14 @@ beyond it.
 
 The densities need `logpdf`, `quantile`, `minimum` and `maximum`. A density may be unbounded at
 an end of its support. Away from 0 what lies within one unit in the last place of such an end
-cannot be resolved, and when that is more than the tolerance the design has `converged = false`.
+cannot be resolved, and when that is more than the tolerance on a mass, a misclassification rate
+or an integral ``∫ p_j² / p`` that is finite, the design has `converged = false`. An unbounded
+end moved by [`location_shift`](@ref) or `d + c` to where numbers are denser than at the end it
+had is infinite on all the numbers that round onto it. There the density is taken at the first
+number inside where it is finite, and part of what those numbers hold is lost: `Beta(2, 0.5) - 1`
+loses 8e-9 of its mass on the numbers within 5.6e-17 below 0. The design then has
+`converged = false`, whatever that loss is. Where `logpdf` gives infinity outside the support,
+as it does next to such an end, the density is taken as 0.
 
 # Two variables
 
@@ -51,7 +58,8 @@ outermost pieces hold more than that share of a mass, a misclassification rate o
 ``∫ p_j² / p``: such an integral can reach much further out in two variables than in either
 alone (a component at correlation 0.99 against independent variables), and the grid does not
 follow it there. An effective sample size is exactly 0 when it is for one of the two marginals. The marginals' `logcdf` and
-`logccdf` must stay finite where their densities are not zero, because the copula needs the
+`logccdf` must stay finite where their densities are not zero (the ends of a support aside, where
+a node has density 0), because the copula needs the
 normal scores far into the tails. This holds for `SkewT`, normal, tilted, mixed and shifted
 marginals. A marginal whose log tail is the logarithm of a probability that rounds to 0 is
 refused with an error. For three variables or more, and for other joint distributions, use
@@ -193,10 +201,11 @@ end
 # A density can be infinite at an end of its support: Beta(2, 0.6) at 1, a gamma with shape below
 # one moved off 0. On a piece a few units in the last place wide the nodes round onto its ends,
 # and the end is a mesh point. Moved and scaled, a density is infinite on all the numbers that
-# round onto the end of the distribution it moves, which near 0 can be many. At such a node the
-# density is taken at the nearest numbers on either side at which it is finite, the larger of the
-# two, which is the side of the support. What lies within one number of the end is all that is
-# lost, and the refinement sees it; what lies further is not seen, and the piece says so.
+# round onto the end of the distribution it moves, which near 0 can be many, and Distributions
+# returns that infinity on both sides of the moved end. At a node outside the support the density
+# is 0. At a node inside, it is taken at the nearest number towards the inside at which it is
+# finite. What lies within one number of the end is all that is lost, and the refinement sees it;
+# what lies further is not seen, and the piece says so.
 function _logdensities(d, x::Vector{Float64})
     out = similar(x)
     near = true
@@ -204,7 +213,7 @@ function _logdensities(d, x::Vector{Float64})
         l = Float64(logpdf(d, x[i]))
         if l == Inf
             l, steps = _finite_near(d, x[i])
-            near &= steps == 1
+            near &= steps <= 1
         end
         (isnan(l) || l == Inf) &&
             throw(ArgumentError("the log density of $d at $(x[i]) is $l; it must be finite or -Inf"))
@@ -213,22 +222,69 @@ function _logdensities(d, x::Vector{Float64})
     return out, near
 end
 
-# The larger finite log density at the numbers n below and n above y, for n = 1, 2, 4, ..., 2^62:
-# far beyond any run of numbers that round onto one end. Returned with the n at which it was found.
+# The log density at y, where `logpdf` gives +Inf, and how many numbers away it was taken: -Inf
+# and 0 outside the support, and otherwise the first finite value towards the inside, away from
+# the nearer end (both ways, the larger, when the two ends are as far, as when neither is
+# finite). +Inf if there is none.
 function _finite_near(d, y::Float64)
-    n = 1
-    for _ in 1:63
-        l = max(_finite_logpdf(d, prevfloat(y, n)), _finite_logpdf(d, nextfloat(y, n)))
-        l > -Inf && return l, n
-        n *= 2
+    lo, hi = Float64(minimum(d)), Float64(maximum(d))
+    lo <= y <= hi || return -Inf, 0
+    below, above = y - lo, hi - y
+    l, n = -Inf, 0
+    if above <= below
+        l, n = _first_finite(d, y, -1, lo, hi)
     end
-    return Inf, n
+    if below <= above
+        lu, nu = _first_finite(d, y, 1, lo, hi)
+        lu > l && ((l, n) = (lu, nu))
+    end
+    return l > -Inf ? (l, n) : (Inf, n)
 end
 
-function _finite_logpdf(d, y::Float64)
-    isfinite(y) || return -Inf
-    l = Float64(logpdf(d, y))
-    return isfinite(l) ? l : -Inf
+# In a mixture, part by part: a node outside the support of one part can be inside that of
+# another, where it has a density of its own.
+function _finite_near(d::Distributions.AbstractMixtureModel, y::Float64)
+    l, n = -Inf, 0
+    for (part, w) in zip(Distributions.components(d), Distributions.probs(d))
+        w > 0 || continue
+        lp, np = Float64(logpdf(part, y)), 0
+        lp == Inf && ((lp, np) = _finite_near(part, y))
+        lp == Inf && return Inf, np
+        t = log(w) + lp
+        l = l == -Inf ? t : t == -Inf ? l : max(l, t) + log1p(exp(-abs(l - t)))
+        n = max(n, np)
+    end
+    return l, n
+end
+
+# The log density at the first number from y in direction `dir` at which it is not +Inf, and how
+# many numbers away that is: the step doubled until it gets there, then the last one halved. The
+# infinite numbers are a run that rounds onto one point. Outside [lo, hi] the density is 0.
+function _first_finite(d, y::Float64, dir::Int, lo::Float64, hi::Float64)
+    inner, n = 0, 1                       # infinite `inner` numbers away; not `n` numbers away
+    l = _logpdf_within(d, y, dir, n, lo, hi)
+    while l == Inf
+        n == typemax(Int) && return -Inf, n
+        inner, n = n, n >= 2^62 ? typemax(Int) : 2n
+        l = _logpdf_within(d, y, dir, n, lo, hi)
+    end
+    while n - inner > 1
+        m = inner + (n - inner) ÷ 2
+        lm = _logpdf_within(d, y, dir, m, lo, hi)
+        if lm == Inf
+            inner = m
+        else
+            l, n = lm, m
+        end
+    end
+    return l, n
+end
+
+function _logpdf_within(d, y::Float64, dir::Int, n::Int, lo::Float64, hi::Float64)
+    z = dir > 0 ? nextfloat(y, n) : prevfloat(y, n)
+    (isfinite(z) && lo <= z <= hi) || return -Inf
+    l = Float64(logpdf(d, z))
+    return isnan(l) ? -Inf : l
 end
 
 function _panel(ctx::_QuadContext, a::Float64, b::Float64)
@@ -288,13 +344,16 @@ mutable struct _Accumulator
     rows::Vector{Float64}    # component masses, one node after the other
     npanels::Int
     converged::Bool
+    # The integrals of `q` on which halving gave up; whether the design has converged depends on
+    # what they come to (`_settle!`).
+    unresolved::Vector{Bool}
     # The pieces themselves, kept only on request: the grid for two variables is built on them.
     panels::Union{Nothing,Vector{_Panel}}
 end
 
 _Accumulator(K::Int, keep::Bool = false) =
     _Accumulator(zeros(3K + 2), zeros(K, K), Float64[], Float64[], Float64[], 0, true,
-                 keep ? _Panel[] : nothing)
+                 fill(false, 3K + 2), keep ? _Panel[] : nothing)
 
 function _store!(acc::_Accumulator, P::_Panel, scale::Vector{Float64})
     K = size(P.lq, 2)
@@ -331,45 +390,78 @@ function _merge!(acc::_Accumulator, sub::_Accumulator)
     append!(acc.rows, sub.rows)
     acc.npanels += sub.npanels
     acc.converged &= sub.converged
+    acc.unresolved .|= sub.unresolved
     acc.panels === nothing || append!(acc.panels, sub.panels)
     return acc
 end
 
-# Does one rule on the whole piece agree with the same rule on its two halves?
-function _agree(whole::_Panel, left::_Panel, right::_Panel, scale::Vector{Float64}, rtol::Float64)
-    K = length(whole.noise)
-    @inbounds for m in eachindex(whole.q)
+# Does one rule on the whole piece agree with the same rule on its two halves, on integral m?
+@inline function _agrees(whole::_Panel, left::_Panel, right::_Panel, scale::Vector{Float64},
+                         rtol::Float64, m::Int)
+    @inbounds begin
         coarse = whole.q[m]
         fine = left.q[m] + right.q[m]
-        (isfinite(fine) && isfinite(coarse)) || continue
+        (isfinite(fine) && isfinite(coarse)) || return true
+        K = length(whole.noise)
         j = m - (2K + 1)
         tol = 1 <= j <= K ? max(rtol, whole.noise[j]) : rtol
-        abs(coarse - fine) <= tol * max(scale[m], abs(fine)) || return false
+        return abs(coarse - fine) <= tol * max(scale[m], abs(fine))
+    end
+end
+
+function _agree(whole::_Panel, left::_Panel, right::_Panel, scale::Vector{Float64}, rtol::Float64)
+    for m in eachindex(whole.q)
+        _agrees(whole, left, right, scale, rtol, m) || return false
     end
     return true
 end
 
+# The integrals on which they do not agree, when halving gives up on them.
+function _unresolved!(acc::_Accumulator, whole::_Panel, left::_Panel, right::_Panel,
+                      scale::Vector{Float64}, rtol::Float64)
+    for m in eachindex(whole.q)
+        _agrees(whole, left, right, scale, rtol, m) || (acc.unresolved[m] = true)
+    end
+    return acc
+end
+
+_divisible(a::Float64, b::Float64) = a < a + (b - a) / 2 < b
+
 function _refine!(acc::_Accumulator, ctx::_QuadContext, whole::_Panel, scale::Vector{Float64},
                   depth::Int)
     mid = whole.a + (whole.b - whole.a) / 2
-    if !(whole.a < mid < whole.b)
-        # No number inside: reached by halving, the piece is half of one that did not agree with
-        # its halves, and nothing finer can be had. Next to an end of the support away from 0
-        # where the density is unbounded, the unit in the last place holds more than the tolerance.
-        depth > 0 && (acc.converged = false)
-        return _store!(acc, whole, scale)
-    end
+    # No number inside: nothing finer can be had. Reached by halving, what the piece's parent
+    # disagreed on has been recorded.
+    whole.a < mid < whole.b || return _store!(acc, whole, scale)
     left = _panel(ctx, whole.a, mid)
     right = _panel(ctx, mid, whole.b)
     if _agree(whole, left, right, scale, ctx.rtol)
         _store!(acc, whole, scale)
     elseif depth >= _MAX_DEPTH || acc.npanels >= _MAX_PANELS
-        acc.converged = false
+        _unresolved!(acc, whole, left, right, scale, ctx.rtol)
         _store!(acc, left, scale)
         _store!(acc, right, scale)
     else
+        # A half with no number inside cannot be halved again, and what the whole and its halves
+        # disagree on stays unresolved. Next to an end of the support away from 0 where the
+        # density is unbounded, the unit in the last place can hold more than the tolerance.
+        (_divisible(whole.a, mid) && _divisible(mid, whole.b)) ||
+            _unresolved!(acc, whole, left, right, scale, ctx.rtol)
         _refine!(acc, ctx, left, scale, depth + 1)
         _refine!(acc, ctx, right, scale, depth + 1)
+    end
+    return acc
+end
+
+# What halving gave up on, at its depth, at adjacent numbers or when the pieces ran out: the
+# design has not converged, unless it is only integrals ∫ p_j² / p that come out infinite, which
+# nothing in the pieces where halving stopped would make finite.
+function _settle!(acc::_Accumulator)
+    K = size(acc.C, 1)
+    for m in eachindex(acc.unresolved)
+        acc.unresolved[m] || continue
+        j = m - (2K + 1)
+        (1 <= j <= K && acc.C[j, j] == Inf) || (acc.converged = false)
     end
     return acc
 end
@@ -563,5 +655,5 @@ function _quadrature(reference, components, method::Quadrature; keep::Bool = fal
     for k in 1:K, j in 1:(k - 1)
         C[k, j] = C[j, k]
     end
-    return acc
+    return _settle!(acc)
 end

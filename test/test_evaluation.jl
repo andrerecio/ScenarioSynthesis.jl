@@ -199,10 +199,18 @@ end
         @test emr(m, 1) ≈ emr(a, 1) atol = 1e-12
         @test ess(m, 1) ≈ ess(a, 1) rtol = 1e-5
         @test captured_mass(m)[1] ≈ 1 atol = 1e-9
-        p isa Normal && @test m.converged
+        @test m.converged == (p isa Normal)
     end
     result = quiet(() -> synthesize(Normal(1.0, 2.0), Gamma(0.5, 2.0), [Scenario("Up"; median = 2.0, method = :shift)]; backstop = false))
     @test all(x -> 0 < x < 0.5, emr(result.design))
+    # Next to the moved end halving gives up on ∫ p_j² / p alone, which against a normal is
+    # infinite through the tails whatever the end holds: the design has converged. Before, it
+    # had not against N(2, 3), and had against N(1, 1), depending on the scale of the reference.
+    design = quiet(() -> discretize(Normal(2, 3), [moved]))
+    @test design.converged
+    @test ess(design, 1) == 0
+    result = quiet(() -> synthesize(Normal(2, 3), base, [Scenario("Up"; median = 2.0, method = :shift)]; backstop = false))
+    @test result.design.converged
 
     # Moved so that its end lands where numbers are denser than at the end it had: the density is
     # then infinite on every number that rounds onto that end, here all those within 5.6e-17
@@ -214,6 +222,69 @@ end
     @test emr(m, 1) ≈ emr(a, 1) atol = 1e-12
     @test 0 <= 1 - captured_mass(m)[1] < 1.5 * sqrt(5.6e-17)
     @test !m.converged
+end
+
+@testitem "Evaluation: the numbers that round onto a moved end" tags = [:evaluation, :shift] setup = [EvaluationSetup] begin
+    using Logging
+    using ScenarioSynthesis: _finite_near
+    quiet(f) = with_logger(f, NullLogger())
+
+    # Moved to [−1, 0], Beta(2, 0.5) has a density that Distributions gives as infinite on all
+    # the numbers that round onto its end: those within 5.6e-17 below 0, and those within 1.1e-16
+    # above it, outside the support. Outside, the density is 0. Inside, it is taken at the first
+    # finite number below, found from anywhere in the run: doubling the step alone jumped over
+    # the support from most of these points, and quadrature threw.
+    d = Beta(2, 0.5) - 1.0
+    for y in (-1e-37, -1e-100, -1e-300, -5e-324, 0.0)
+        l, n = _finite_near(d, y)
+        @test isfinite(l)
+        @test l == logpdf(d, prevfloat(y, n))
+        @test logpdf(d, prevfloat(y, n - 1)) == Inf
+    end
+    for y in (1e-37, 5e-17)
+        @test logpdf(d, y) == Inf
+        @test _finite_near(d, y) == (-Inf, 0)
+    end
+
+    # Nodes in that run come from a reference centred in it, from a breakpoint, or from a gamma
+    # next to it, whose pieces are dense near 0. Moved to [−1, 0], Beta(2, b) is the mirror image
+    # of Beta(b, 2), and the reference is symmetric.
+    p = Normal(0, 2)
+    mirror = quiet(() -> discretize(p, [Beta(0.5, 2)]))
+    for found in (quiet(() -> discretize(Normal(-3e-37, 2), [d])),
+                  quiet(() -> discretize(p, [d], Quadrature(; breakpoints = [-1e-37]))),
+                  quiet(() -> discretize(p, [d, Gamma(0.5, 1.0)])))
+        @test emr(found, 1) ≈ emr(mirror, 1) atol = 1e-12
+        @test 0 <= 1 - captured_mass(found)[1] < 1.5 * sqrt(5.6e-17)
+    end
+    both = discretize(p, [Beta(2, 0.8) - 1.0, Gamma(0.5, 1.0)])
+    @test both.converged
+    @test emr(both, 1) ≈ emr(p, Beta(0.8, 2)) atol = 1e-12
+    @test ess(both, 1) ≈ ess(p, Beta(0.8, 2)) rtol = 1e-8
+    @test emr(both, 2) ≈ emr(p, Gamma(0.5, 1.0)) atol = 1e-12
+
+    # Just outside the support the density is 0, not the value inside: Beta(2, 0.5) moved to end
+    # at 0.001, next to a gamma that starts there. Before, nodes beyond the end held 7.9e-9 of its
+    # mass, and the design captured more than all of it.
+    shifted = Beta(2, 0.5) - 0.999
+    stop = maximum(shifted)
+    @test logpdf(shifted, nextfloat(stop, 100)) == Inf
+    @test _finite_near(shifted, nextfloat(stop, 100)) == (-Inf, 0)
+    design = quiet(() -> discretize(Normal(), [shifted, Gamma(0.5, 1.0) + stop]))
+    beyond = design.nodes .> stop
+    @test count(beyond) > 100
+    @test all(iszero, design.M[beyond, 1])
+    @test captured_mass(design)[1] < 1
+
+    # In a mixture, part by part: 1e-17 is outside the support of the moved part, where it is
+    # infinite, and inside that of the other.
+    mix = MixtureModel([Beta(2, 0.8) - 1.0, Beta(0.8, 2)])
+    @test logpdf(mix, 1e-17) == Inf
+    @test _finite_near(mix, 1e-17)[1] ≈ log(0.5) + logpdf(Beta(0.8, 2), 1e-17) rtol = 1e-14
+    a, b = discretize(p, [mix]), discretize(p, [MixtureModel([-1.0 * Beta(0.8, 2), Beta(0.8, 2)])])
+    @test a.converged
+    @test emr(a, 1) ≈ emr(b, 1) atol = 1e-12
+    @test ess(a, 1) ≈ ess(b, 1) rtol = 1e-9
 end
 
 @testitem "Evaluation: jumps and kinks" tags = [:evaluation] setup = [EvaluationSetup] begin
@@ -306,7 +377,7 @@ end
         @test emr(design, 1) ≈ exact atol = 1e-10
     end
     for (f, cuts) in ((truncated(spiky; lower = -5), (-5.0, 0.3 - 1e-3, 0.3, 0.3 + 1e-3)),
-                      (truncated(spiky; upper = 0.30005), (0.3 - 1e-3, 0.3, 0.30005)))
+                      (truncated(spiky; upper = 5), (0.3 - 1e-3, 0.3, 0.3 + 1e-3, 5.0)))
         design = discretize(reference, [f])
         @test design.converged
         @test captured_mass(design)[1] ≈ 1 atol = 1e-10

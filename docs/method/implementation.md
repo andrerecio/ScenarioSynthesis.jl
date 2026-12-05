@@ -588,23 +588,33 @@ $\beta_i$, mass matrix $M$; $\pi_{pf}(\alpha)=\sum_i\beta_iF_i/(\beta_i+F_i)$ wi
 - **Ends where a density is unbounded.** Near 0 numbers are dense enough to come as close to the
   end as the tolerance needs. Elsewhere the nodes of the last pieces round onto the end, where
   the density is infinite (Beta(2, 0.6) at 1, a gamma with shape below one moved off 0), and the
-  evaluator threw. At such a node the density is now taken at the nearest numbers on either side
-  where it is finite, the larger of the two. Moved and scaled, a density is infinite on every
-  number that rounds onto the end of the distribution it moves, which near 0 is many: the search
-  steps out by doubling. What lies within one unit in the last place of the end is lost, and the
+  evaluator threw. At such a node the density is now taken at the nearest number towards the
+  inside of the support where it is finite. Moved and scaled, a density is infinite on every
+  number that rounds onto the end of the distribution it moves, which near 0 is many, and
+  Distributions gives that infinity outside the support too: Beta(2, 0.5) moved to $[-1,0]$ is
+  infinite from $-5.6\times10^{-17}$ to $1.1\times10^{-16}$. A node outside the support has
+  density 0. From a node inside, the search doubles its step until the density is no longer
+  infinite, then halves the last step down to the first finite number; a mixture is searched
+  part by part. Doubling alone, on both sides, stepped over the support from most nodes in such
+  a run, and the evaluator threw (Beta(2, 0.8) − 1 next to a Gamma(0.5, 1), which puts nodes at
+  $7\times10^{-25}$); and taking the larger side gave nodes just outside a moved end the density
+  inside it. What lies within one unit in the last place of the end is lost, and the
   refinement cannot do better. For Beta(2, 0.6) against $U(0,1)$ the last unit below 1 holds
   $4\times10^{-10}$ of the mass and $9\times10^{-4}$ of $\int p_j^2/p$: the EMR is exact to
   $10^{-13}$, the ESS $7\times10^{-4}$ too high. For a gamma with shape 0.7 moved to 1.6 the last
   unit holds $10^{-11}$ of its mass, and its ESS against a Laplace is $5\times10^{-7}$ off.
-- `converged = false` (with a warning) when a piece is still not resolved after 40 halvings or
-  the tail masses have not died out; when halving has come down to adjacent numbers and the two
-  halves still do not agree with the whole; and when a density had to be taken further than the
-  next number from a node. The second applies to the ends above when what is lost exceeds the
-  tolerance, and not otherwise: the moved gamma against a normal reference converges. The third
-  is for a moved density whose end has landed where numbers are denser than at its own end:
-  Beta(2, 0.5) moved to $[-1,0]$ loses $8\times10^{-9}$ of its mass on the numbers within
-  $5.6\times10^{-17}$ below 0, where the halving sees a finite density and agrees. It fires
-  whatever those numbers hold.
+- `converged = false` (with a warning) when halving gives up on a piece (after 40 halvings, at
+  adjacent numbers, or when the 200,000 pieces have run out) while the whole and its halves
+  still disagree on a mass, a misclassification rate or an integral $\int p_j^2/p$ that comes out
+  finite; when the tail masses have not died out; and when a density had to be taken further
+  than the next number from a node. The first applies to the ends above when what is lost
+  exceeds the tolerance, and not otherwise. Against a normal reference, the moved gamma
+  converges: next to its end halving gives up on $\int p_j^2/p$ alone, which is infinite through
+  the normal's tails whatever the end holds. Before the condition on finite integrals, it
+  converged against $N(1,1)$ and not against $N(2,3)$. The last is for a moved density whose
+  end has landed where numbers are denser than at its own end: Beta(2, 0.5) moved to $[-1,0]$
+  loses $8\times10^{-9}$ of its mass on the numbers within $5.6\times10^{-17}$ below 0, where
+  the halving sees a finite density and agrees. It fires whatever those numbers hold.
 - Not covered: densities without `quantile`; element types other than `Float64`.
 
 **As built (M6, `src/evaluation/montecarlo.jl`, `scripts/replicate_paper.jl`).**
@@ -648,7 +658,9 @@ $\beta_i$, mass matrix $M$; $\pi_{pf}(\alpha)=\sum_i\beta_iF_i/(\beta_i+F_i)$ wi
   end of the support (a gamma density against a log-normal reference, near zero), the design
   returns an astronomically large cross moment ($10^{283}$) rather than `Inf`, with
   `converged = true`: the ESS is $10^{-283}$ instead of exactly 0. The divergence test of M2
-  covers infinite tails only. Harmless in use; noted for anyone testing `ess(...) == 0`.
+  covers infinite tails only. Harmless in use; noted for anyone testing `ess(...) == 0`. A
+  logarithmic divergence at such an end gives a cross moment that is only large: Beta(0.5, 2)
+  against $N(0,2)$, near 0, has an ESS of 0.004 instead of 0, with `converged = false`.
 - Not done: standard errors of the estimates (the tests compute that of the EMR themselves);
   several variables (M9), for which this evaluator is the only one.
 
@@ -811,7 +823,10 @@ separate polish.
   (`_jump_points`: the targets of a `PercentileTilt`, the knots of a `ScoreTilt`, those of the
   parts of a mixture, those of the base of a moved or scaled distribution, mapped, and those of a
   truncated one between its bounds, with the bounds that lie inside the untruncated support), so
-  that jumps are vertical. This part needs no plotting package and is
+  that jumps are vertical. A moved or scaled distribution evaluates its base at $(x-\mu)/\sigma$,
+  which rounds, so a mapped point $\mu+\sigma v$ can miss the jump by a number or two (7 of 24
+  in a test); it is moved to the nearest number whose neighbours lie on the two sides of the
+  jump. This part needs no plotting package and is
   tested without one. The ends of a bounded support are not treated as jumps: next to one a
   density can be unbounded (a gamma with shape below one), and a point that close would set the
   scale of the plot.
@@ -861,7 +876,9 @@ joint distributions in `montecarlo.jl`, `scenario.jl`, `synthesis.jl`, `plots.jl
   marginals are exact as far out only if their log tails do not round. Tilts have methods that
   do not round, and mixtures and affine wrappers go through the internal `_logcdf` and
   `_logccdf` (methodology §12.4). The grid refuses a score that is infinite where the density is
-  not. $\rho^{-1}-I$, the Cholesky
+  not, except at an end of the support or beyond it, where the tail probability is 0 exactly:
+  a node there, which pieces a unit in the last place wide put on the end of $U(0,1)$ next to
+  Beta(2, 0.6), has density 0. $\rho^{-1}-I$, the Cholesky
   factor and $\log|\rho|$ are computed once in the constructor, which refuses a matrix that is
   not a positive definite correlation matrix.
 - **Draws.** $z=L\varepsilon$, then the quantile of each marginal at $\Phi(z_k)$, from the upper

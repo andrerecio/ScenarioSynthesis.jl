@@ -79,16 +79,23 @@ function _axis_terms(parts::Vector{_GridPart}, k::Int, x::Vector{Float64})
         # A score that is not finite where the density is: the marginal's log tail probability is
         # the logarithm of a probability that rounded to 0 or 1. Its density would be taken as
         # zero there, and an effective sample size as 0 or too high, with nothing to show for it.
+        # At an end of the support or beyond it a tail probability of 0 is exact: such a node, one
+        # of those that round onto the end of a piece a unit in the last place wide, has density 0.
         for i in eachindex(x)
-            isfinite(lf[p][i]) && !isfinite(z[p][i]) &&
+            (isfinite(lf[p][i]) && !isfinite(z[p][i])) || continue
+            _at_end(m, x[i]) ||
                 throw(ArgumentError("the normal score of marginal $k, a $(nameof(typeof(m))), is not " *
                                     "finite at $(x[i]), where its log density is $(lf[p][i]): its logcdf or " *
                                     "logccdf there is the logarithm of a probability that rounds to 0 or 1. A " *
                                     "two-variable grid needs marginals whose log tail probabilities stay accurate."))
+            lf[p][i] = -Inf
         end
     end
     return lf, z
 end
+
+_at_end(m, v::Float64) = (v >= maximum(m) && _logccdf(m, v) == -Inf) ||
+                         (v <= minimum(m) && _logcdf(m, v) == -Inf)
 
 # Log density of the parts in `range` at the pair (x₁[i], x₂[j]), from the terms of each axis.
 @inline function _node_logdensity(parts::Vector{_GridPart}, range::UnitRange{Int},
