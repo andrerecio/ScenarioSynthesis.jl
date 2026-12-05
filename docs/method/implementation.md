@@ -520,8 +520,26 @@ $\beta_i$, mass matrix $M$; $\pi_{pf}(\alpha)=\sum_i\beta_iF_i/(\beta_i+F_i)$ wi
 - Cost: 8 skew-$t$ components against a skew-$t$ reference give about 1,700 nodes in 19 ms, almost
   all of it the quantiles for the mesh; EMR of a mixture then takes 3 µs and ESS 40 ns, without
   allocation.
+- **Ends where a density is unbounded.** Near 0 numbers are dense enough to come as close to the
+  end as the tolerance needs. Elsewhere the nodes of the last pieces round onto the end, where
+  the density is infinite (Beta(2, 0.6) at 1, a gamma with shape below one moved off 0), and the
+  evaluator threw. At such a node the density is now taken at the nearest numbers on either side
+  where it is finite, the larger of the two. Moved and scaled, a density is infinite on every
+  number that rounds onto the end of the distribution it moves, which near 0 is many: the search
+  steps out by doubling. What lies within one unit in the last place of the end is lost, and the
+  refinement cannot do better. For Beta(2, 0.6) against $U(0,1)$ the last unit below 1 holds
+  $4\times10^{-10}$ of the mass and $9\times10^{-4}$ of $\int p_j^2/p$: the EMR is exact to
+  $10^{-13}$, the ESS $7\times10^{-4}$ too high. For a gamma with shape 0.7 moved to 1.6 the last
+  unit holds $10^{-11}$ of its mass, and its ESS against a Laplace is $5\times10^{-7}$ off.
 - `converged = false` (with a warning) when a piece is still not resolved after 40 halvings or
-  the tail masses have not died out.
+  the tail masses have not died out; when halving has come down to adjacent numbers and the two
+  halves still do not agree with the whole; and when a density had to be taken further than the
+  next number from a node. The second applies to the ends above when what is lost exceeds the
+  tolerance, and not otherwise: the moved gamma against a normal reference converges. The third
+  is for a moved density whose end has landed where numbers are denser than at its own end:
+  Beta(2, 0.5) moved to $[-1,0]$ loses $8\times10^{-9}$ of its mass on the numbers within
+  $5.6\times10^{-17}$ below 0, where the halving sees a finite density and agrees. It fires
+  whatever those numbers hold.
 - Not covered: densities without `quantile`; element types other than `Float64`.
 
 **As built (M6, `src/evaluation/montecarlo.jl`, `scripts/replicate_paper.jl`).**

@@ -19,7 +19,9 @@ are then extended outwards until they contribute less than `rtol`. There is no s
 - `breakpoints`: extra points at which to cut, for densities with jumps or kinks at known places.
   Jumps elsewhere are still found by the halving, at the cost of more nodes.
 
-The densities need `logpdf`, `quantile`, `minimum` and `maximum`.
+The densities need `logpdf`, `quantile`, `minimum` and `maximum`. A density may be unbounded at
+an end of its support. Away from 0 what lies within one unit in the last place of such an end
+cannot be resolved, and when that is more than the tolerance the design has `converged = false`.
 
 # Two variables
 
@@ -166,30 +168,65 @@ struct _Panel
     lq::Matrix{Float64}
     q::Vector{Float64}
     noise::Vector{Float64}   # relative rounding error of each ∫ p_j² / p, computed from logs
+    near::Bool               # every density taken at its node or at a neighbouring number
 end
 
+# Log densities at the nodes, and whether each was taken at its node or at a neighbouring number.
+#
+# A density can be infinite at an end of its support: Beta(2, 0.6) at 1, a gamma with shape below
+# one moved off 0. On a piece a few units in the last place wide the nodes round onto its ends,
+# and the end is a mesh point. Moved and scaled, a density is infinite on all the numbers that
+# round onto the end of the distribution it moves, which near 0 can be many. At such a node the
+# density is taken at the nearest numbers on either side at which it is finite, the larger of the
+# two, which is the side of the support. What lies within one number of the end is all that is
+# lost, and the refinement sees it; what lies further is not seen, and the piece says so.
 function _logdensities(d, x::Vector{Float64})
     out = similar(x)
+    near = true
     for i in eachindex(x)
         l = Float64(logpdf(d, x[i]))
+        if l == Inf
+            l, steps = _finite_near(d, x[i])
+            near &= steps == 1
+        end
         (isnan(l) || l == Inf) &&
             throw(ArgumentError("the log density of $d at $(x[i]) is $l; it must be finite or -Inf"))
         out[i] = l
     end
-    return out
+    return out, near
+end
+
+# The larger finite log density at the numbers n below and n above y, for n = 1, 2, 4, ..., 2^62:
+# far beyond any run of numbers that round onto one end. Returned with the n at which it was found.
+function _finite_near(d, y::Float64)
+    n = 1
+    for _ in 1:63
+        l = max(_finite_logpdf(d, prevfloat(y, n)), _finite_logpdf(d, nextfloat(y, n)))
+        l > -Inf && return l, n
+        n *= 2
+    end
+    return Inf, n
+end
+
+function _finite_logpdf(d, y::Float64)
+    isfinite(y) || return -Inf
+    l = Float64(logpdf(d, y))
+    return isfinite(l) ? l : -Inf
 end
 
 function _panel(ctx::_QuadContext, a::Float64, b::Float64)
     h = (b - a) / 2
     x = (a + h) .+ h .* ctx.gx
     Δ = h .* ctx.gw
-    lp = _logdensities(ctx.reference, x)
+    lp, near = _logdensities(ctx.reference, x)
     K = length(ctx.components)
     lq = Matrix{Float64}(undef, length(x), K)
     for (j, d) in enumerate(ctx.components)
-        lq[:, j] = _logdensities(d, x)
+        l, nearj = _logdensities(d, x)
+        lq[:, j] = l
+        near &= nearj
     end
-    return _Panel(a, b, x, Δ, lp, lq, _tracked(Δ, lp, lq), _noise(lp, lq))
+    return _Panel(a, b, x, Δ, lp, lq, _tracked(Δ, lp, lq), _noise(lp, lq), near)
 end
 
 # exp(2 log p_j - log p) carries a relative error of about eps times the size of the logs, which
@@ -245,6 +282,7 @@ _Accumulator(K::Int, keep::Bool = false) =
 function _store!(acc::_Accumulator, P::_Panel, scale::Vector{Float64})
     K = size(P.lq, 2)
     acc.npanels += 1
+    P.near || (acc.converged = false)
     acc.q .+= P.q
     acc.panels === nothing || push!(acc.panels, P)
     @inbounds for i in eachindex(P.x), k in 1:K
@@ -298,6 +336,10 @@ function _refine!(acc::_Accumulator, ctx::_QuadContext, whole::_Panel, scale::Ve
                   depth::Int)
     mid = whole.a + (whole.b - whole.a) / 2
     if !(whole.a < mid < whole.b)
+        # No number inside: reached by halving, the piece is half of one that did not agree with
+        # its halves, and nothing finer can be had. Next to an end of the support away from 0
+        # where the density is unbounded, the unit in the last place holds more than the tolerance.
+        depth > 0 && (acc.converged = false)
         return _store!(acc, whole, scale)
     end
     left = _panel(ctx, whole.a, mid)

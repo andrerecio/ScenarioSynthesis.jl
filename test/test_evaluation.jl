@@ -119,6 +119,64 @@ end
     @test emr(design, 2) ≈ quadgk(y -> pdf(p, y) * pdf(Exponential(2.0), y) / (pdf(p, y) + pdf(Exponential(2.0), y)), 0, 1, Inf; rtol = 1e-12)[1] atol = 1e-9
 end
 
+@testitem "Evaluation: densities unbounded at an end of the support away from 0" tags = [:evaluation, :shift] setup = [EvaluationSetup] begin
+    using Logging
+    quiet(f) = with_logger(f, NullLogger())
+
+    # Away from 0 numbers are too sparse to come close to an end where a density is unbounded:
+    # the nodes of the last pieces round onto it, and quadrature threw. The density is now taken
+    # at the nearest number where it is finite. What lies within one unit in the last place of
+    # the end is lost, and when that is more than the tolerance the design says so.
+
+    # Beta(2, b) has the density b(1 + b) x (1 - x)^(b - 1), written here in u = 1 - x.
+    b = 0.6
+    f(u) = b * (1 + b) * (1 - u) * u^(b - 1)
+    design = quiet(() -> discretize(Uniform(0, 1), [Beta(2, b)]))
+    @test emr(design, 1) ≈ quadgk(u -> f(u) / (1 + f(u)), 0, 1; rtol = 1e-14)[1] atol = 1e-12
+    @test captured_mass(design)[1] ≈ 1 atol = 1e-9
+    # ∫ f² is (b(1 + b))² B(3, 2b − 1), and 9e-4 of it lies within one unit in the last place of 1.
+    c = 2b - 1
+    @test ess(design, 1) ≈ c * (c + 1) * (c + 2) / (2 * (b * (1 + b))^2) rtol = 2e-3
+    @test !design.converged
+
+    # A reference unbounded at both ends: the EMR and the ESS do not depend on what lies there.
+    g(x) = 6x * (1 - x)
+    arcsine(x) = 1 / (π * sqrt(x * (1 - x)))
+    design = quiet(() -> discretize(Beta(0.5, 0.5), [Beta(2, 2)]))
+    @test emr(design, 1) ≈ quadgk(x -> (a = arcsine(x); isfinite(a) ? a * g(x) / (a + g(x)) : g(x)), 0, 0.5, 1; rtol = 1e-14)[1] atol = 1e-12
+    @test ess(design, 1) ≈ 1 / quadgk(x -> g(x)^2 / arcsine(x), 0, 0.5, 1; rtol = 1e-14)[1] rtol = 1e-12
+    @test design.refmass ≈ 1 atol = 1e-8
+
+    # A gamma with shape below one, moved off 0 as `location_shift` moves it, and the reference
+    # moved with it: the EMR and ESS of the two not moved. Against the normal the end holds
+    # nothing that matters; against the Laplace one unit in the last place at 1.6 holds 1e-6 of
+    # ∫ p_j² / p.
+    base = Gamma(0.7, 1.0)
+    moved = location_shift(base, 2.0)
+    shift = minimum(moved)
+    @test shift > 1
+    for p in (Normal(), Laplace(0.2, 1.3))
+        a, m = discretize(p, [base]), quiet(() -> discretize(p + shift, [moved]))
+        @test emr(m, 1) ≈ emr(a, 1) atol = 1e-12
+        @test ess(m, 1) ≈ ess(a, 1) rtol = 1e-5
+        @test captured_mass(m)[1] ≈ 1 atol = 1e-9
+        p isa Normal && @test m.converged
+    end
+    result = quiet(() -> synthesize(Normal(1.0, 2.0), Gamma(0.5, 2.0), [Scenario("Up"; median = 2.0, method = :shift)]; backstop = false))
+    @test all(x -> 0 < x < 0.5, emr(result.design))
+
+    # Moved so that its end lands where numbers are denser than at the end it had: the density is
+    # then infinite on every number that rounds onto that end, here all those within 5.6e-17
+    # below 0, and what they hold is lost: no more than 1.5 √(5.6e-17). Halving sees a density
+    # that is finite there and agrees; the design says it is not converged all the same. Moved to
+    # [−1, 0], Beta(2, 0.5) is the mirror image of Beta(0.5, 2), and the reference is symmetric.
+    p = Normal(0, 2)
+    a, m = discretize(p, [Beta(0.5, 2)]), quiet(() -> discretize(p, [Beta(2, 0.5) - 1.0]))
+    @test emr(m, 1) ≈ emr(a, 1) atol = 1e-12
+    @test 0 <= 1 - captured_mass(m)[1] < 1.5 * sqrt(5.6e-17)
+    @test !m.converged
+end
+
 @testitem "Evaluation: jumps and kinks" tags = [:evaluation] setup = [EvaluationSetup] begin
     # A density with a jump that nothing declares: 1.5 on [0, 0.5), 0.5 on [0.5, 1].
     struct Step <: ContinuousUnivariateDistribution end
