@@ -254,6 +254,17 @@ constraint on/off cost nothing once the masses exist.
   $10^{-13}$ and allocates; two reformulations were tried and did not help uniformly. It is not on
   the critical path — the evaluators need densities, and the tilt needs a handful of c.d.f. values —
   but the quantile fit (M5) will call it a few thousand times, which is where to revisit it.
+- **Element types.** Each function of the outcome is computed in the type of the parameters
+  widened to that of its argument, as for `Normal`. The package evaluates at `Float64` points, so
+  a `SkewT{Float32}` gives there exactly the values of the same parameters as `Float64`, and so
+  do its tilts, its shifts, draws from a copula with it as a marginal and a synthesis by
+  quadrature. Until December 2026 its quantiles threw (a `Float64` starting point for a `Float32`
+  Newton iteration), and its distribution function returned the masses of a tilt as `Float32`,
+  which `PercentileTilt` refused. For `Float64` every conversion is the identity: the results are
+  the same to the last bit, and the compiled code is the same. `BigFloat` gets the distribution
+  function, the moments and draws, and with $\nu=\infty$ everything. For a finite $\nu$ the
+  density and the quantile need `tdistlogcdf` and `tdistinvcdf` of StatsFuns, which have no
+  `BigFloat` methods.
 - Not handled: quantiles so extreme that $z^2$ overflows ($|z|>10^{154}$, e.g. $p=10^{-300}$ with
   $\nu=1$).
 
@@ -797,7 +808,7 @@ TestItems with tags; `StableRNG` wherever random numbers are drawn.
 
 | Area | Tests |
 |---|---|
-| Skew-$t$ | c.d.f. (5.4) vs integral of the density for $\nu\in\{1,1.5,3,3.4,50,\infty\}$, $\vert\alpha\vert\le30$; $\alpha=0$ equals `TDist`; $\nu=\infty,\alpha=1$ gives $\Phi(z)^2$; reflection $F(z;\alpha)=1-F(-z;-\alpha)$; $F(\xi)=\tfrac12-\arctan(\alpha)/\pi$; quantile/c.d.f. round trip (the [M] docstring case: shape 3, df 5, levels 0.25/0.5/0.75); the four cumulant rows of §5.1; `rand` vs c.d.f. |
+| Skew-$t$ | c.d.f. (5.4) vs integral of the density for $\nu\in\{1,1.5,3,3.4,50,\infty\}$, $\vert\alpha\vert\le30$; $\alpha=0$ equals `TDist`; $\nu=\infty,\alpha=1$ gives $\Phi(z)^2$; reflection $F(z;\alpha)=1-F(-z;-\alpha)$; $F(\xi)=\tfrac12-\arctan(\alpha)/\pi$; quantile/c.d.f. round trip (the [M] docstring case: shape 3, df 5, levels 0.25/0.5/0.75); the four cumulant rows of §5.1; `rand` vs c.d.f.; `Float32` parameters at `Float64` points give the `Float64` values bit for bit, also through a tilt, a shift, a copula and a synthesis |
 | Fit | exact recovery of quantiles generated from a known skew-$t$; closed form (5.7): 1.146 for Dec 2007; objective no worse than at the published parameters |
 | Tilting | closed form vs Newton; tilted quantiles hit targets; ESS formula (6.7); mean score on a Gaussian baseline equals a location shift; mean score on a $t$ baseline is refused; gamma and Laplace baselines, where the search must stay inside the set on which the integral is finite; targets at or beyond the edge; dependent and constant scores |
 | Redundancy | the scenarios [P] excludes are the pairs found, and no others; (6.8); equal posterior-mode weights for redundant components |

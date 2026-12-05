@@ -21,6 +21,20 @@ the given `ν` are returned as `NaN` (or `Inf` for a divergent variance or kurto
 Location and scale changes return a `SkewT`: `d + c`, `c * d` (a negative `c` flips the sign of
 `α`), `-d`, `d / c`.
 
+The parameters may be of any floating-point type; integers become `Float64`. Each function of
+the outcome (`pdf`, `cdf`, `quantile`, …) is computed in the type of the parameters widened to
+that of its argument, as for `Normal`. A `SkewT{Float32}` gives a `Float32` at a `Float32` point,
+to a relative tolerance of about `1e-5`, and at a `Float64` point exactly what the same
+parameters give as `Float64`. A tilt of it, and a synthesis by quadrature that uses it, are
+therefore those of the `Float64` parameters; its draws are `Float32`.
+
+`BigFloat` works in part: `cdf`, `ccdf`, `logcdf`, `logccdf`, the moments and `rand` work, and
+with `ν = Inf` every function. For a finite `ν`, `pdf`, `logpdf`, `quantile` and `cquantile` need
+a Student-t function of StatsFuns that exists only for `Float32` and `Float64`, and throw a
+`MethodError`, also for `Float64` parameters at a `BigFloat` point. The distribution function is
+computed to a relative tolerance of `1e-13` in `BigFloat` as in `Float64`: `BigFloat` brings no
+extra accuracy.
+
 # Examples
 ```julia
 d = SkewT(2.7, 2.2, -0.5, 3.4)   # NY Fed reference, December 2007, as published
@@ -49,7 +63,11 @@ function SkewT(ξ::Real, ω::Real, α::Real, ν::Real; check_args::Bool = true)
     T = float(promote_type(typeof(ξ), typeof(ω), typeof(α), typeof(ν)))
     return SkewT{T}(T(ξ), T(ω), T(α), T(ν); check_args)
 end
-SkewT(ξ::Real, ω::Real, α::Real; check_args::Bool = true) = SkewT(ξ, ω, α, Inf; check_args)
+# ν = Inf in the type of the other parameters: a Float64 Inf would promote Float32 ones.
+function SkewT(ξ::Real, ω::Real, α::Real; check_args::Bool = true)
+    T = float(promote_type(typeof(ξ), typeof(ω), typeof(α)))
+    return SkewT(ξ, ω, α, T(Inf); check_args)
+end
 
 # ---------------------------------------------------------------------------------------------
 # Parameters and support
@@ -84,6 +102,18 @@ Base.:-(d::SkewT) = -1 * d
 
 _zscore(d::SkewT, x::Real) = (x - d.ξ) / d.ω
 
+# A function of the outcome is computed in the type of the parameters widened to that of its
+# argument, as `Normal` does: a `SkewT{Float32}` at a `Float64` point gives a `Float64`, the value
+# of the distribution with these parameters to the accuracy of `Float64`. For `Float64`
+# parameters and a `Float64` or integer argument every conversion below is the identity.
+_evaltype(::SkewT{T}, x::Real) where {T} = float(promote_type(T, typeof(x)))
+
+# The standardised outcome and the shape parameters, in that type.
+function _standardised(d::SkewT, x::Real)
+    S = _evaltype(d, x)
+    return S(_zscore(d, x)), S(d.α), S(d.ν)
+end
+
 # log(1 - exp(x)) for x ≤ 0, accurate at both ends.
 _log1mexp(x) = x > -0.6931471805599453 ? log(-expm1(x)) : log1p(-exp(x))
 
@@ -107,8 +137,9 @@ function _std_logpdf(z::T, α::T, ν::T) where {T<:Real}
     end
 end
 
-# P(Z ≤ 0) = 1/2 − atan(α)/π, without cancellation for large positive α.
-_mass_below_location(α) = α > 0 ? atan(inv(α)) / π : 1 / 2 - atan(α) / π
+# P(Z ≤ 0) = 1/2 − atan(α)/π, without cancellation for large positive α. In the type of α: a
+# literal 1 / 2 would make it a Float64 for a Float32 α.
+_mass_below_location(α) = α > 0 ? atan(inv(α)) / π : one(α) / 2 - atan(α) / π
 
 """
     _loglower(z, α, ν)
@@ -170,7 +201,8 @@ end
 # Solve log P(Z ≤ x) = logp given a bracket [lo, hi] that is expected, but not required, to
 # contain the root.
 function _solve_quantile(logp::T, α::T, ν::T, lo::T, hi::T) where {T<:Real}
-    x, residual = _newton_bisect(logp, α, ν, lo, hi, lo + (hi - lo) * (1 / 2 + atan(α) / π))
+    # The starting point is in T, as `_newton_bisect` requires: not a literal 1 / 2.
+    x, residual = _newton_bisect(logp, α, ν, lo, hi, lo + (hi - lo) * (one(T) / 2 + atan(α) / π))
     abs(residual) <= sqrt(eps(T)) && return x
     # The iteration stalled at an end of the bracket, so the root lies outside it: the Student-t
     # quantiles that define the bracket are library values and can be inaccurate at extreme
@@ -210,36 +242,43 @@ end
 # Distributions.jl interface
 # ---------------------------------------------------------------------------------------------
 
-function logpdf(d::SkewT{T}, x::Real) where {T}
-    return _std_logpdf(T(_zscore(d, x)), d.α, d.ν) - log(d.ω)
+function logpdf(d::SkewT, x::Real)
+    z, α, ν = _standardised(d, x)
+    return _std_logpdf(z, α, ν) - log(oftype(z, d.ω))
 end
 pdf(d::SkewT, x::Real) = exp(logpdf(d, x))
 
-cdf(d::SkewT{T}, x::Real) where {T} = _std_cdf(T(_zscore(d, x)), d.α, d.ν)
-ccdf(d::SkewT{T}, x::Real) where {T} = _std_cdf(-T(_zscore(d, x)), -d.α, d.ν)
-logcdf(d::SkewT{T}, x::Real) where {T} = _std_logcdf(T(_zscore(d, x)), d.α, d.ν)
-logccdf(d::SkewT{T}, x::Real) where {T} = _std_logcdf(-T(_zscore(d, x)), -d.α, d.ν)
+# The upper tail of the standardised variable at z is the lower tail of its reflection at −z.
+_reflected((z, α, ν)) = (-z, -α, ν)
+
+cdf(d::SkewT, x::Real) = _std_cdf(_standardised(d, x)...)
+ccdf(d::SkewT, x::Real) = _std_cdf(_reflected(_standardised(d, x))...)
+logcdf(d::SkewT, x::Real) = _std_logcdf(_standardised(d, x)...)
+logccdf(d::SkewT, x::Real) = _std_logcdf(_reflected(_standardised(d, x))...)
 
 function _check_probability(p::Real)
     (0 <= p <= 1) || throw(DomainError(p, "a probability must lie in [0, 1]"))
     return nothing
 end
 
-function quantile(d::SkewT{T}, p::Real) where {T}
+# Quantiles too are computed in the type of the parameters widened to that of the probability.
+function quantile(d::SkewT, p::Real)
     _check_probability(p)
-    iszero(p) && return T(-Inf)
-    isone(p) && return T(Inf)
-    q = T(p)
-    z = q <= 1 / 2 ? _std_quantile(q, d.α, d.ν) : -_std_quantile(1 - q, -d.α, d.ν)
+    S = _evaltype(d, p)
+    iszero(p) && return S(-Inf)
+    isone(p) && return S(Inf)
+    q, α, ν = S(p), S(d.α), S(d.ν)
+    z = q <= 1 / 2 ? _std_quantile(q, α, ν) : -_std_quantile(1 - q, -α, ν)
     return d.ξ + d.ω * z
 end
 
-function cquantile(d::SkewT{T}, p::Real) where {T}
+function cquantile(d::SkewT, p::Real)
     _check_probability(p)
-    iszero(p) && return T(Inf)
-    isone(p) && return T(-Inf)
-    q = T(p)
-    z = q <= 1 / 2 ? -_std_quantile(q, -d.α, d.ν) : _std_quantile(1 - q, d.α, d.ν)
+    S = _evaltype(d, p)
+    iszero(p) && return S(Inf)
+    isone(p) && return S(-Inf)
+    q, α, ν = S(p), S(d.α), S(d.ν)
+    z = q <= 1 / 2 ? -_std_quantile(q, -α, ν) : _std_quantile(1 - q, α, ν)
     return d.ξ + d.ω * z
 end
 

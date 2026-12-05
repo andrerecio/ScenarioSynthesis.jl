@@ -169,6 +169,41 @@ end
     @test_throws ArgumentError tilt(Uniform(0, 1), 0.5 => 2.0)                     # no baseline mass above 2
 end
 
+@testitem "Tilting and synthesis with Float32 parameters" tags = [:tilting, :synthesis, :shift] setup = [TiltingSetup] begin
+    # A skew-t with Float32 parameters is evaluated in Float64 at Float64 points, so its tilts, and
+    # a synthesis with it as reference or baseline, are exactly those of the same parameters as
+    # Float64. Each of these failed: the masses of the tilt came out as Float32, which the
+    # PercentileTilt rejected, and the quantiles, which the shift and the evaluator need, threw.
+    to64(d) = SkewT(Float64.(params(d))...)
+    reference = SkewT(2.7f0, 2.2f0, -0.5f0, 3.4f0)
+    for baseline in (SkewT(1.3f0, 1.146f0, 0.0f0, 50.0f0), SkewT(1.2f0, 1.9f0, 2.1f0, 50.0f0))
+        t = tilt(baseline, [0.15, 0.5, 0.85] => [0.5, 1.5, 3.0])
+        t64 = tilt(to64(baseline), [0.15, 0.5, 0.85] => [0.5, 1.5, 3.0])
+        @test t isa PercentileTilt{SkewT{Float32}}
+        @test t.mass == t64.mass
+        @test t.scale == t64.scale
+        @test quantile.(t, t.probs) == t.values
+        @test within(cdf.(t, t.values), t.probs, 1e-14)
+        @test tilting_ess(tilt(baseline, 0.5 => -0.35)) ==
+              tilting_ess(tilt(to64(baseline), 0.5 => -0.35))
+
+        scenarios = [Scenario("Recession"; median = -0.7), Scenario("Boom"; median = 2.0),
+                     Scenario("Banded"; median = 1.5, band = (0.15, 0.85))]
+        r = synthesize(reference, baseline, scenarios)
+        r64 = synthesize(to64(reference), to64(baseline), scenarios)
+        @test r.mode.weights == r64.mode.weights
+        @test r.mle.weights == r64.mle.weights
+        @test r.tilting_ess == r64.tilting_ess
+        @test r.design.converged
+
+        shifts = [Scenario("Recession"; median = -0.7, method = :shift),
+                  Scenario("Boom"; median = 2.0, method = :shift)]
+        s = synthesize(reference, baseline, shifts; backstop = false)
+        s64 = synthesize(to64(reference), to64(baseline), shifts; backstop = false)
+        @test s.mode.weights == s64.mode.weights
+    end
+end
+
 @testitem "Scenarios and the backstop" tags = [:tilting] setup = [TiltingSetup] begin
     # A point forecast taken as the median.
     s = Scenario("Credit crunch"; median = -0.35)

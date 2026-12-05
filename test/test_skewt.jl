@@ -266,6 +266,75 @@ end
     @test rand(StableRNG(1), SkewT(0.0f0, 1.0f0, 1.0f0, 5.0f0)) isa Float32
 end
 
+@testitem "SkewT: Float32 and BigFloat parameters" tags = [:skewt, :shift, :copula] setup = [SkewTSetup] begin
+    using StableRNGs
+    to64(d) = SkewT(Float64.(params(d))...)
+
+    # Float32 parameters stay Float32, also when ν is left out.
+    @test SkewT(0.0f0, 1.0f0, 1.0f0) isa SkewT{Float32}
+    @test dof(SkewT(0.0f0, 1.0f0, 1.0f0)) === Inf32
+
+    # At Float32 points and probabilities everything is computed in Float32, to the accuracy of
+    # that type (tolerances of about 1e-5). Quantiles failed for every Float32 skew-t, and the
+    # mass below the location came out as a Float64 for α ≤ 0.
+    for (α, ν) in ((1.0f0, 5.0f0), (0.0f0, 5.0f0), (-2.0f0, Inf32), (-0.5f0, 3.4f0))
+        d = SkewT(0.4f0, 1.3f0, α, ν)
+        for p in (1.0f-6, 0.01f0, 0.3f0, 0.5f0, 0.85f0, 0.999f0)
+            x = quantile(d, p)
+            @test x isa Float32
+            # Round trip on the smaller tail (1 - p is exact in Float32 for p ≥ 1/2).
+            @test (p <= 0.5f0 ? cdf(d, x) : ccdf(d, x)) ≈ min(p, 1 - p) rtol = 1e-4
+            @test abs(x - quantile(to64(d), Float64(p))) <= 1e-5 * (1 + abs(x))
+            # (1 − p is not representable accurately enough for p = 1e-6.)
+            p >= 0.01f0 && @test cquantile(d, 1 - p) ≈ x rtol = 1e-4
+        end
+        @test median(d) isa Float32
+        @test median(d) ≈ median(to64(d)) rtol = 1e-5
+        @test cdf(d, 0.4f0) isa Float32 && logcdf(d, 0.4f0) isa Float32
+        @test cdf(d, 0.4f0) ≈ 1 / 2 - atan(α) / π rtol = 1e-6
+    end
+
+    # At Float64 points and probabilities they are computed in Float64, as for Normal: the
+    # distribution with these parameters, to the accuracy of Float64. It returned Float32 before.
+    d = SkewT(2.7f0, 2.2f0, -0.5f0, 3.4f0)
+    d64 = to64(d)
+    for x in (-30.0, -1.0, 2.7, 4.0, 1.0e6)
+        @test cdf(d, x) === cdf(d64, x)
+        @test ccdf(d, x) === ccdf(d64, x)
+        @test logcdf(d, x) === logcdf(d64, x)
+        @test logccdf(d, x) === logccdf(d64, x)
+        @test logpdf(d, x) === logpdf(d64, x)
+        @test pdf(d, x) === pdf(d64, x)
+    end
+    for p in (1.0e-9, 0.15, 0.5, 0.9)
+        @test quantile(d, p) === quantile(d64, p)
+        @test cquantile(d, p) === cquantile(d64, p)
+    end
+    @test (quantile(d, 0.0), cquantile(d, 0.0)) === (-Inf, Inf)
+    # An integer point keeps the type of the parameters, as for Normal.
+    @test cdf(d, 1) isa Float32 && cdf(d64, 1) === cdf(d64, 1.0)
+
+    # What goes through the quantile: the shift of a skewed skew-t, and draws from a copula with
+    # a Float32 marginal (both failed).
+    @test location_shift(d, 1.0) === location_shift(d64, 1.0)
+    other = SkewT(1.0, 1.0, 0.0, 10.0)
+    @test rand(StableRNG(3), GaussianCopulaDistribution([d, other], 0.4), 5) ==
+          rand(StableRNG(3), GaussianCopulaDistribution([d64, other], 0.4), 5)
+
+    # BigFloat: the distribution function, the moments and draws work, and with ν = Inf every
+    # function; the density and the quantiles of a finite ν need a Student-t function that
+    # StatsFuns has only for Float32 and Float64 (the docstring says so). The distribution
+    # function is computed to the same relative tolerance, 1e-13, whatever the type.
+    b = SkewT(big(0.4), big(1.3), big(1.0), big(5.0))
+    @test cdf(b, big(0.5)) isa BigFloat
+    @test cdf(b, big(0.5)) ≈ cdf(SkewT(0.4, 1.3, 1.0, 5.0), 0.5) rtol = 1e-12
+    @test mean(b) isa BigFloat && rand(StableRNG(1), b) isa BigFloat
+    n = SkewT(big(0.4), big(1.3), big(1.0))
+    @test n isa SkewT{BigFloat}
+    @test pdf(n, big(0.5)) ≈ pdf(SkewT(0.4, 1.3, 1.0), 0.5) rtol = 1e-12
+    @test quantile(n, big(0.3)) ≈ quantile(SkewT(0.4, 1.3, 1.0), 0.3) rtol = 1e-10
+end
+
 @testitem "SkewT: location and scale changes" tags = [:skewt] setup = [SkewTSetup] begin
     d = SkewT(1.25, 1.5, 2.0, 50.0)
     @test d + 0.5 === SkewT(1.75, 1.5, 2.0, 50.0)
