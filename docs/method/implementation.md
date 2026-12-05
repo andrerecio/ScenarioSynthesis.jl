@@ -408,14 +408,30 @@ constraint on/off cost nothing once the masses exist.
   distribution function was wrong by 0.12. Over 574 intervals of widths 0.001–0.1 on a normal and
   on the Dec-2007 baseline, 61 came out wrong without a word before this, 1 after (narrower than
   a step, 0.016 scales, and starting $2\times10^{-15}$ above a knot); the others are right or
-  refused. The search costs 0.02–0.16 ms a tilt.
+  refused. Two jumps in one step are found one at a time: the search is repeated over the gaps
+  next to the jumps it has just found, until it finds none (eight passes at most). With one
+  pass, the second step of a staircase $\mathbb 1\{y>0.5\}+\mathbb 1\{y>0.505\}$ on the Dec-2007
+  baseline was not found, and the distribution function between the two was wrong by
+  $4\times10^{-4}$ without a word. A change of up to eight units in the last place is rounding,
+  not a jump: a score that levels off (tanh far out, a logistic, a normal distribution function)
+  moves by single units there, and each such step had been made a knot (fifteen for tanh on a
+  skew-$t$ baseline with three degrees of freedom, eight of them at one point for one with 2.05).
+  The search costs 0.02–0.16 ms a tilt.
 - **What the search misses is looked for.** Each finite piece between knots is integrated in one
   and in eighths, and the two must agree to $10^{-8}$; the total must also be 1 to $10^{-6}$, as
-  integrated in the search for $\tau$. Two jumps in one step leave a stretch that quadrature sees
-  or misses depending on where its nodes fall, and a disagreement refuses the tilt with an error
-  that asks for `breakpoints`. Most intervals narrower than a step are refused anyway, as a score
-  that is constant under the baseline. `breakpoints` remains for kinks and for two jumps in one
-  step.
+  integrated in the search for $\tau$. Two jumps in one step that the search does not find, up
+  and down again (the ends of an interval), leave a stretch that quadrature sees or misses
+  depending on where its nodes fall, and a disagreement refuses the tilt with an error that asks
+  for `breakpoints`. A single jump that is missed leaves no such sign: the masses agree, and the
+  distribution function is wrong between the jump and the next knot; that is what the repeated
+  search is for. Most intervals narrower than a step are refused anyway, as a score that is
+  constant under the baseline. The check is left out for a piece narrower than 512 units in the
+  last place, for one that ends where the baseline density is infinite, and where an eighth
+  cannot be integrated: next to the end at 1 of Beta(1/2, 1/2) a piece is a hundred units wide,
+  QuadGK met the infinite density in its eighths, and the tilt stopped with a `DomainError`, on
+  bounded scores too. There the piece itself, in the outcome, comes out 3% short ($4\times10^{-9}$),
+  and the tilt is good to a few times $10^{-9}$. `breakpoints` remains for kinks and for jumps the
+  search does not find.
 - **Existence** (methodology §6.3). A candidate step is accepted only where the integral is
   finite, decided by the tail of the log integrand at distances $10^{50}$ and $10^{100}$ baseline
   spreads (nearer if the scores cannot be evaluated there). Refusals carry the reason: tails too
@@ -423,21 +439,39 @@ constraint on/off cost nothing once the masses exist.
   score's range, target more than 500 nats from the baseline. There is no option to force a tilt
   that does not exist; truncating the baseline is the way to ask for one that does.
 - **Effective sample size** relative to the baseline, $1/\int p_j^2/p_0$. It is 0 when the tail
-  test refuses $2\tau$, or when the integrand does not fall where its tail is cut ($10^{140}$),
-  and only then. Beyond the outer knots the integral is taken in the logarithm of the distance,
-  as for the moments: near the edge of existence the integrand falls like a small power of $y$,
-  and quadrature in $y$ missed its tolerance. A log score on a Student-$t$ baseline with five
-  degrees of freedom, $\tau=1.2$, had 0 in place of 0.0370. The integrand is scaled by the
-  largest value met, so a tilt far from its baseline gives a number that underflows, not an
-  overflow. A result short of its tolerance comes with a warning.
+  test refuses $2\tau$; when the same test refuses it at a finite end of the support, where the
+  logarithm of the integrand plus that of the distance from the end must fall towards the end,
+  by a margin (between $10^{-50}$ and $10^{-100}$ spreads from an end at 0, as close as the
+  numbers allow elsewhere); or when the integrand does not fall where its tail is cut
+  ($10^{140}$); and only then. Without the test at a finite end, a gamma baseline tilted on
+  $\log y$ to half its shape or less, where $\int p_j^2/p_0$ is infinite at 0, had 1, or a
+  number between $10^{-195}$ and $5\times10^{-4}$, with no more than a warning. Beyond the outer
+  knots the integral is taken in the logarithm of the distance, as for the moments: near the
+  edge of existence the integrand falls like a small power of $y$, and quadrature in $y$ missed
+  its tolerance. A log score on a Student-$t$ baseline with five degrees of freedom, $\tau=1.2$,
+  had 0 in place of 0.0370. Towards a finite end it is taken in the logarithm of the distance
+  from the end, down to where outcomes are told apart to six digits ($10^{-300}$ from 0,
+  $2\times10^{-10}$ from 1, $10^{-7}$ from 1000); what lies beyond is added from the rate of decay
+  there, and knots closer to the end are left out. At an end at 1000 the piece below a tilt's
+  $10^{-11}$ quantile, $4\times10^{-8}$ from the end and integrated in the outcome, had the
+  effective sample size near its edge 5% off; it is now within $2\times10^{-6}$. The integrand
+  is scaled by the largest value met, so a tilt far from its baseline gives a number that
+  underflows, not an overflow. A result short of its tolerance comes with a warning. An integral
+  of zero or not a number, which $\int p_j^2/p_0\ge1$ cannot be, is an error: it had been an
+  effective sample size of 1.
 - Distribution function and quantiles: the mass of each piece between knots is tabulated from
   both ends, and a probability is counted from the end nearer to it, so $F$ and $1-F$ keep their
   relative accuracy ($10^{-9}$ quantiles agree with the normal ones to $10^{-8}$). The knots are
   quantiles of the baseline, and of the tilt itself at the levels where those do not resolve it:
   no knot with a probability within a factor of ten of the level beyond it, or none near its
   median. With the baseline's alone, the lower tail of a normal tilted twenty standard
-  deviations away was $1-(1-F)$, wrong by $10^{-15}$ and not monotone. A tilt close to its
-  baseline needs no more knots and costs nothing more.
+  deviations away was $1-(1-F)$, wrong by $10^{-15}$ and not monotone. A tilt whose
+  probabilities beyond the outermost knots of its baseline stay within a factor of ten of their
+  levels needs no more knots. A tilt on the mean moves them by more than that even when it is
+  close: $N(1.3, 1.1^2)$ tilted to mean 0.5 gets one more knot, and so does the Dec-2007 baseline
+  tilted on tanh to $-0.2$. Each costs a quantile far out in a tail of the tilt, which on
+  Student-$t$ tails is most of the time of a tilt (six knots, 3 of the 4.2 ms of a log score on a
+  Student-$t$ baseline with five degrees of freedom).
 - A value needs one short integral. A quantile is a bracketed Newton search: on the mass from the
   nearest knot, each integrated from the near end of the bracket; beyond the outermost knot, on
   the logarithm of the tail probability as the distribution function computes it, over the
@@ -466,14 +500,24 @@ constraint on/off cost nothing once the masses exist.
   steps by the error of the tabulated mass beyond it, $4\times10^{-11}$ of it for a Cauchy
   baseline. Sampling inverts the distribution function.
 - Scores are stored untyped: nothing is compiled anew for each new function (40 ms was).
-- Cost with a skew-$t$ baseline: 3 ms for a tilt, 0.15 ms for a distribution-function value,
-  0.02–0.2 ms for a quantile. The Dec-2007 synthesis with one such scenario added takes 0.05 s,
-  against 0.04 s without it.
+- Cost of a tilt, the fastest of five runs, with the cost before the review of December 2026
+  (before the check in eighths, the tilt's own quantiles as knots and the effective sample size
+  in the logarithm of the distance) in brackets: 1.3–2.1 ms on the Dec-2007 baseline (1.1–1.6;
+  4.2 for a narrow interval that the search for jumps did not find then); 0.3–1 ms for a mean
+  on a normal baseline (0.2–0.4), 2.6–3.5 ms for one a hundred times narrower (1.8–2.5); 0.6–1.2
+  ms on a Student-$t$ baseline with three degrees of freedom (0.5–0.8); 3.3–6.2 ms on a skew-$t$
+  baseline with 2.05 or three degrees of freedom and for a log score on a Student-$t$ with five
+  (1.1–2.9), most of the difference in the quantiles of the tilt added as knots and the rest in
+  the check in eighths; 7–13 ms on a Cauchy baseline (6.4–8.3). A distribution-function value
+  takes 0.15 ms and a quantile 0.02–0.2 ms on a skew-$t$ baseline. The Dec-2007 synthesis with
+  one such scenario added takes 0.05 s, against 0.04 s without it.
 - In the evaluators: the quadrature mesh takes the tilt's knots and quantiles; the Monte Carlo
   evaluator computes the shared baseline once, as for tilts on percentiles.
 - Accuracy against closed forms: indicators against (6.6)–(6.7) ($10^{-9}$ in quantiles and ESS),
   mean and variance on a normal baseline, also when the tilt is a hundred times narrower than the
-  baseline or thirty standard deviations away, the gamma and Laplace families.
+  baseline or thirty standard deviations away, the gamma and Laplace families. The effective
+  sample size at a finite end: gamma and beta baselines tilted on $\log y$ or $\log(1-y)$ to
+  $10^{-8}$, and exactly 0 where it is; Beta(1/2, 1/2) tilted on its mean to $10^{-7}$.
 - Not done: scores of several variables (M9); a starting point other than $\tau=0$, needed only
   when the scores have no variance under the baseline but the tilt exists.
 

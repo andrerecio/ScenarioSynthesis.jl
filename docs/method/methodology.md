@@ -631,7 +631,11 @@ the support.
 The effective sample size of the tilt is $e^{2K_0(\tau)}/e^{K_0(2\tau)}$, with $K_0$ the function
 $K$ for $m=0$: it is zero when $2\tau\notin D$, as for the gamma and Laplace tilts above once the
 tilt is strong enough. Such a scenario has a density, but a baseline sample could not be reweighted
-into it with finite variance.
+into it with finite variance. The integral can also be infinite at a finite end of the support: a
+gamma baseline with shape $k$ tilted on $\log y$ is the gamma with another shape $k'$, and
+$\int p_j^2/p_0=\Gamma(k)\Gamma(2k'-k)/\Gamma(k')^2$ is infinite for $k'\le k/2$, from the end at
+0. There the test is on $2\tau's(y)+\log p_0(y)+\log|y-e|$, which must be decreasing as $y$
+approaches the end $e$.
 
 ### 6.4 Redundant scenarios
 

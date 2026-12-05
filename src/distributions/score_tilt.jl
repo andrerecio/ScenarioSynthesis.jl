@@ -232,7 +232,7 @@ function _solve_tilt(baseline, scores::Vector{Any}, m::Vector{Float64}, cuts::Ve
     τ = zeros(length(m))
     state = _tilt_integrals(baseline, scores, m, τ, cuts)
     state === nothing &&
-        _no_tilt("a score has no finite variance under the baseline. Tilting on an unbounded score, such as a mean, needs a baseline with light tails; bounded scores, such as percentiles, always work")
+        _no_tilt("a score has no finite variance under the baseline. Tilting on an unbounded score, such as a mean, needs a baseline with light tails; bounded scores, such as percentiles, always work, unless the baseline density is infinite at an end of its support and quadrature cannot get close enough to it")
     spread = sqrt.(max.(diag(state.hessian), 0.0))      # of each score under the baseline
     any(<=(1.0e-150), spread) && throw(ArgumentError("a score is constant under the baseline"))
     for iteration in 1:_TILT_MAXITER
@@ -452,27 +452,28 @@ function _score_tilt(baseline::ContinuousUnivariateDistribution, @nospecialize(f
     # its mass and its tails elsewhere, and a probability counted from a knot far from it loses
     # its relative accuracy: the lower tail of a normal tilted twenty standard deviations came
     # out as 1 − ccdf, wrong by 1e-15 and not monotone. Quantiles of the tilt itself, from a
-    # first tabulation, are added where the knots do not resolve it yet. Only the second
-    # tabulation is checked, and it takes the pieces the first one has integrated already: on a
-    # Cauchy baseline the two infinite ones are most of the cost.
+    # first tabulation, are added where the knots do not resolve it yet. The second tabulation
+    # takes the pieces the first one has integrated and checked already: on a Cauchy baseline the
+    # two infinite ones are most of the cost.
     pieces = Dict{NTuple{2,Float64},NTuple{2,Float64}}()
-    d = _tabulate(baseline, scores, targets, τ, lognorm, knots; check = false, pieces)
+    d = _tabulate(baseline, scores, targets, τ, lognorm, knots, pieces)
     append!(knots, _unresolved_quantiles(d))
     filter!(x -> lo < x < hi, knots)
     unique!(sort!(knots))
-    d = _tabulate(baseline, scores, targets, τ, lognorm, knots; pieces)
+    d = _tabulate(baseline, scores, targets, τ, lognorm, knots, pieces)
     ess = _tilt_ess(baseline, scores, τ, d.lognorm, [lo; knots; hi])
     return ScoreTilt(baseline, scores, targets, τ, d.lognorm, ess, knots, d.below, d.above)
 end
 
 # The tilt with the mass of each piece between `knots` tabulated from both ends; its effective
 # sample size is left out. `pieces` holds the integrals of pieces, with their error estimates,
-# from an earlier call with the same τ and log normaliser.
+# from an earlier call with the same τ and log normaliser; those are not checked again.
 #
-# With `check`, each finite piece is integrated in one and in eighths, and the two must agree. A
-# score that jumps twice within one step of `_jumps` leaves a stretch that quadrature sees or
-# misses depending on where its nodes fall; the distribution function, which cuts the piece
-# anywhere, may then miss it, without a sign. The disagreement is that sign.
+# Each finite piece is integrated in one and in eighths, and the two must agree. A score that
+# jumps twice within one step of `_jumps`, up and down again, and whose second jump is still not
+# found, leaves a stretch that quadrature sees or misses depending on where its nodes fall; the
+# distribution function, which cuts the piece anywhere, may then miss it, without a sign. The
+# disagreement is that sign.
 #
 # A piece too narrow to be cut in eighths (`_checkable`), or one that ends where the baseline
 # density is infinite, is not checked: near an end at 1 its eighths are a few units in the last
@@ -480,14 +481,15 @@ end
 # a tilt that exists (an indicator on a beta baseline with both shapes 1/2). The same is done when
 # the eighths cannot be integrated at all.
 function _tabulate(baseline, scores::Vector{Any}, targets::Vector{Float64}, τ::Vector{Float64},
-                   lognorm::Float64, knots::Vector{Float64}; check::Bool = true,
+                   lognorm::Float64, knots::Vector{Float64},
                    pieces::Dict{NTuple{2,Float64},NTuple{2,Float64}} = Dict{NTuple{2,Float64},NTuple{2,Float64}}())
     cuts = [Float64(minimum(baseline)); knots; Float64(maximum(baseline))]
     mass = zeros(length(cuts) - 1)
     for i in eachindex(mass)
         a, b = cuts[i], cuts[i + 1]
+        checked = haskey(pieces, (a, b))
         mass[i], err = get!(() -> _tilt_piece(baseline, scores, τ, lognorm, a, b), pieces, (a, b))
-        (check && _checkable(baseline, a, b, i == 1, i == length(mass))) || continue
+        (!checked && _checkable(baseline, a, b, i == 1, i == length(mass))) || continue
         eighths = _in_eighths(baseline, scores, τ, lognorm, a, b)
         eighths === nothing && continue
         parts, parts_err = eighths

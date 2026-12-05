@@ -155,8 +155,8 @@ end
         result = try
             stepped = tilt(baseline, (y -> (y > a) + (y > a + gap)) => 0.3)
             reference = exact_stairs(baseline, a, a + gap, 0.3)
-            ys = [collect(range(a - 2, a + 2; length = 81)); a - 1e-9; a + gap / 2; a + gap + 1e-9]
-            within([cdf(stepped, y) for y in ys], [cdf(reference, y) for y in ys], 1e-9) ? :right : :wrong
+            grid = [collect(range(a - 2, a + 2; length = 81)); a - 1e-9; a + gap / 2; a + gap + 1e-9]
+            within([cdf(stepped, y) for y in grid], [cdf(reference, y) for y in grid], 1e-9) ? :right : :wrong
         catch e
             e isa ArgumentError || e isa ErrorException || rethrow()
             :refused
@@ -167,8 +167,8 @@ end
 
 @testitem "Tilting on scores: rounding is not a jump" tags = [:tilting, :scores] setup = [ScoresSetup] begin
     # Far out a score that levels off moves by single units in the last place, or not at all:
-    # those steps were taken for jumps and made knots (fifteen for tanh on a skew-t baseline, eight
-    # of them at one point for a Student-t with 2.05 degrees of freedom).
+    # those steps were taken for jumps and made knots (fifteen for tanh on a skew-t baseline with
+    # three degrees of freedom, eight of them at one point for one with 2.05).
     jumps(s, knots) = ScenarioSynthesis._jumps(Any[s], knots)
     knots = collect(range(-25.0, 25.0; length = 11))
     logistic(y) = 1 / (1 + exp(-y))

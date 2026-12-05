@@ -57,7 +57,10 @@ Points where a score jumps or has a kink go in `breakpoints`.
 
 A tilt on an unbounded score does not always exist. The integral of `exp(τ's(y))` against the
 baseline must be finite, and for a baseline with Student-t tails it is not for a mean: there is
-then no tilt, and an error says so. Bounded scores always work.
+then no tilt, and an error says so. Bounded scores always work, bar one numerical limit: where
+the baseline density is infinite at an end of the support, the piece next to that end can be a
+few units in the last place wide, quadrature then meets the end itself, and the tilt is refused
+(`Beta(0.3, 0.3)` and `Beta(2, 0.5)`, though not `Beta(0.5, 0.5)`).
 
 [`tilting_ess`](@ref) measures how far the tilt had to move the baseline.
 
