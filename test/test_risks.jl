@@ -116,8 +116,8 @@ end
     @test within(collect(params(oar)), collect(params(RU.dec2018.published.outlook_at_risk)), 0.05)
     # The Tealbook's own assessment. With the 30.8 degrees of freedom the paper prints, scale and
     # shape agree with the printed parameters, and the location, 2.147, is printed as 2.2. The
-    # authors' code refits at 30 (MATLAB R2026b, methodology §13.2), where every parameter rounds
-    # to the printed one. Left free, the degrees of freedom run to the bound.
+    # authors' code refits at 30 (MATLAB R2026b, methodology §13.2), where location, scale and
+    # shape round to the printed ones. Left free, the degrees of freedom run to the bound.
     printed = collect(params(RU.dec2018.published.tealbook_risk))
     tvmr = fit_skewt(RU.dec2018.tealbook_risk; fixed = (dof = RU.dec2018.tealbook_risk_dof,)).distribution
     @test within(collect(params(tvmr))[2:4], printed[2:4], 0.05)

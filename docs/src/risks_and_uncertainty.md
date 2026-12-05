@@ -137,9 +137,9 @@ ru18.description
 
 For growth alone the paper has two references, as the first paper does: the Outlook-at-Risk and
 the Tealbook's own assessment of risk. The degrees of freedom of the second are not pinned down
-by five percentiles printed to one decimal; the value the paper prints, 30.8, is part
-of the inputs, and is needed to reproduce their table (the authors' code refits at 30, which would
-put three more of its numbers on the printed digit; [methodology](methodology.md), §13.2).
+by five percentiles printed to one decimal. The value used here is the one the paper prints, 30.8,
+and it is part of the inputs. The authors' code refits at 30, which would put three more of the
+table's numbers on the printed digit ([methodology](methodology.md), §13.2).
 
 ```@example risks
 growth_baseline = symmetric(ru18.baseline)
@@ -278,5 +278,6 @@ in the [method](methodology.md), section 14: the strength of the prior is `0.005
 default here, and not the 0.05 of the text; the two references of 2007 are used at the precision
 of the replication files, not with the one decimal of the printed table; the inflation reference
 is fitted to the *converted* percentiles, although the figure of the paper prints the parameters
-of the unconverted ones; and two fits have their degrees of freedom where the authors' search
-stopped.
+of the unconverted ones; and the degrees of freedom of two references are given as inputs, 30.8 as
+the paper prints it for the Tealbook's assessment and 30 for inflation (methodology, §13.2 and
+§13.3).

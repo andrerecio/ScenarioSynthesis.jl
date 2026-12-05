@@ -694,7 +694,7 @@ from the baseline's median. Of the pairs a tenth apart in [P]'s data, the Dec-20
 demand" (1.8) and "Lower long-run equilibrium federal funds rate" (1.9), against a baseline median
 of 2.1, give $7.9\times10^{-4}$ and are reported at $10^{-3}$; the Dec-2018 "Greater interest rate
 sensitivity" (1.5) and "Foreign slowdown" (1.6), against 2.4, give $5.6\times10^{-3}$ and are not.
-Near 1.5 on that baseline, $10^{-3}$ is reached 0.016 apart.
+Near 1.5 on that baseline, $10^{-3}$ is reached about 0.017 apart.
 
 *Check.* With the excluded scenarios put back, the pairs reported at the default tolerance are
 exactly those of the table above: "With better export performance" and "More room to grow" in
@@ -1252,7 +1252,7 @@ accounted for by the procedure:
 | Table 4, Dec 2007: backstop IS% | 67.2 | 67.07 | 67.01 | 67.09 (67.01 – 67.37) |
 | Table 4, Dec 2018: backstop IS% | 37.9 | 39.8 | 39.8 | 39.8 (38.0 – 42.2) |
 | Table 4, Dec 2018: "Greater interest rate sensitivity" ET% | 69.4 | 69.54 | 69.54 | 69.60 (69.51 – 69.72) |
-| Table 4, Dec 2018: "Financial-based recession" IS% | 8.4 | 8.52 | 8.56 | 8.49 (8.17 – 8.70) |
+| Table 4, Dec 2018: "Financial-based recession" IS% | 8.4 | 8.52 | 8.55 | 8.49 (8.17 – 8.70) |
 | Table 4, Dec 2018: "Financial-based recession" P50 | −0.6 | −0.70 | −0.70 | −0.63 (−0.70 – −0.47) |
 | Table 6: backstop ET% | 27.7 | 27.3 | 27.3 | 27.4 (27.1 – 27.7) |
 | Table 6: backstop IS% | 62.4 | 62.1 | 62.1 | 62.3 (61.6 – 62.6) |
@@ -1704,9 +1704,12 @@ search of theirs stopped *(own check, MATLAB R2026b)*:
 - the parameters printed in [P2]'s figure, with $\nu=30$, are those of other percentiles
   ([§14](#14-the-second-paper-and-its-code-discrepancies-and-quirks), item 2).
 
-The table cannot tell 30 from 31.24 apart. By the rule of
+The table does not decide between 30 and 31.24. By the rule of
 [§13.5](#135-how-close-the-replication-is) the panel has 13, 4 and 3 numbers with 30, and 15, 2
-and 3 with 31.24; on draws its effective sample sizes spread over 1.3 points. Free, the fit of
+and 3 with 31.24. The entries that differ (the baseline, Supply constraints, Greater interest
+rate sensitivity and the synthesis) move by 0.08 to 0.16 points between the two values, about as
+much as they spread on draws: 0.07 to 0.40 points over four runs of $10^6$ (Foreign slowdown
+spreads over 1.3). Free, the fit of
 the package gives $\nu=37.3$, the same EMR and weights to three decimals, and effective sample
 sizes up to 1.7 points lower (68.5 for Foreign slowdown, against 70.2 with $\nu=30$ and 70.1
 published): 10, 4 and 6. Correlation of the copula: $\rho=0.004986686$; with $\rho=0$ the
