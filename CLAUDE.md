@@ -290,8 +290,19 @@ Facts that are easy to get wrong:
   search is repeated next to the jumps it found (`_find_jumps!`, at most eight passes): one pass
   finds only one step of a staircase of two jumps in one step, and nothing else shows the miss
   (the masses agree, the distribution function is wrong by 4e-4). A change of up to eight units
-  in the last place is rounding, not a jump (`_JUMP_ROUNDING`): tanh, logistics and Φ level off
-  in single ulps. `_tabulate` integrates each piece whole and in eighths and refuses the tilt
+  in the last place, in the precision the score returns, is rounding, not a jump
+  (`_JUMP_ROUNDING`): tanh, logistics and Φ level off in single ulps. So is a step at most
+  `_JUMP_SLOPE = 16` times the change over the `_JUMP_NEIGHBOURS = 8` numbers on either side: a
+  smooth score of a quantised argument (log y next to 1, log(y − 1e5)) steps at every number,
+  and without that rule each step was a jump and the passes made 840,328 knots for log y on
+  Beta(0.8, 0.8). The passes stop at `_JUMP_PASSES = 8` or `_JUMP_KNOTS = 1000` knots added,
+  and a search still finding jumps then is an error asking for `breakpoints`: never stop
+  silently (a crowding staircase was left 5e-5 wrong). Once the tilt is solved, the gaps its
+  own quantiles add beyond the baseline's knots are searched too (`_find_jumps_beyond!`), and
+  the tilt solved again if a jump is found there. A score computed in `Float32` and returned
+  as `Float64` is refused at the limit of the passes; that is intended. Three jumps in one step
+  that go up, down and up are still not seen (implementation §4.3).
+  `_tabulate` integrates each piece whole and in eighths and refuses the tilt
   when they disagree; do not drop that check to save time, it turns a missed interval into an
   error. It skips pieces narrower than 512 ulps and pieces that end where the baseline density
   is infinite (Beta(1/2, 1/2) at 1). Kinks are not looked for, and an interval narrower than a
@@ -302,6 +313,11 @@ Facts that are easy to get wrong:
   finite end: a gamma tilted on log y to half its shape or less) says the integral diverges. The
   integral is taken in a log-stretched variable beyond the outer knots and in the logarithm of
   the distance from a finite end, relative to the largest value met (`_log_stretched_integral`).
+  The existence test at a finite end is on the scale of the end, not of 0 (a bounded baseline
+  far from 0 had an ESS of 0 for every tilt). Closer to the end than the stretch, a power of the
+  distance is assumed only where the integrand is unbounded; where it stays bounded
+  (`_bounded_towards`) that piece is integrated in the outcome (a power law was 9% short for a
+  truncated normal of width 0.001 at 1e5).
   A missed tolerance warns; an integral of 0, NaN or below 1 is an error, never an ESS of 0 or
   1. The quadrature evaluator's `ess` gives a huge finite cross moment in the finite-end case
   instead (below): the two differ on purpose.
@@ -386,9 +402,15 @@ Facts that are easy to get wrong:
   refused release must not reset the count of blind steps (it did, and the search cycled to
   maxiter). In `_newton_direction` the step of the block with the largest terms comes from the
   sum constraint: for a component of curvature 1e-211 the direct difference had the wrong sign.
-  Between two components about 1e-5 apart (L1) or closer, how the weight is split is not
-  identified: a copy can hold 0.06 of it at a cost below what is measurable (implementation
-  §4.5).
+  Every weight a step sends to zero joins the zero set, not only the one that stopped the step
+  (a far component's near copy, free at zero with an unbounded curvature, made the direction
+  NaN), and the gain predicted for releasing a tie leaves out the components that do not move
+  (`_quadratic`: infinity times a zero step is NaN). Between two components about 1e-5 apart
+  (L1) or closer, how the weight is split is not identified: a copy can hold 0.06 of it at a
+  cost below what is measurable. With `epsilon = 0` and the modal constraint, near copies of two
+  components 1e-3 to 4e-2 apart can stop the search up to 3.3e-8 short in log π with
+  `converged` true, as in 0.3.0: a configuration that only moves on both pairs at once. Not
+  fixed on purpose (implementation §4.5); compare with the posterior mode at `epsilon = 1e-15`.
 - In `_emr_derivatives!`, where `β_i + F_i` is below `sqrt(floatmin)`, the Hessian term is formed
   as `2 v_j v_k` with `v = (b / s) m / sqrt(s)`. Do not fold it back into `w2 = 2 w1 / s`: for a
   component about 38 sd out in a normal reference `s` is subnormal and `w2` overflows (the

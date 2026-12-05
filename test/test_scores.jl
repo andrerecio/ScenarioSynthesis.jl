@@ -395,8 +395,9 @@ end
 @testitem "Tilting on scores: the effective sample size at a finite end of the support" tags = [:tilting, :scores] setup = [ScoresSetup] begin
     # A gamma baseline with shape k tilted on log y is the gamma with another shape k′, and
     # ∫ p_j² / p_0 = Γ(k) Γ(2k′ − k) / Γ(k′)²: infinite for k′ ≤ k / 2, from the end at 0, where
-    # the integrand grows like y^(2k′ − k − 1). The effective sample size was 1 there, or a number
-    # between 1e-195 and 5e-4, with no more than a warning.
+    # the integrand grows like y^(2k′ − k − 1). Version 0.3.0 gave 0 there only because a
+    # quadrature short of its tolerance gave 0; once it no longer did, the effective sample size
+    # was 1 there, or a number between 1e-195 and 5e-4, with no more than a warning.
     γ = Base.MathConstants.eulergamma
     meanlog = Dict(1.0 => -γ, 1.5 => 2 - γ - 2 * log(2), 2.0 => 1 - γ, 2.5 => 8 / 3 - γ - 2 * log(2))  # of Gamma(k′, 1)
     for k′ in (1.0, 1.5)
