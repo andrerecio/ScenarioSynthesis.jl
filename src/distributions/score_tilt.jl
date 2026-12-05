@@ -113,6 +113,32 @@ function _integrable(baseline, scores::Vector{Any}, τ::Vector{Float64}, cuts::V
            (cuts[end] < Inf || _integrable_end(baseline, scores, τ, centre, spread, 1))
 end
 
+# Whether exp(τ's) p0 can be integrated up to a finite end of the support, `edge`, the lower one
+# for `direction` −1: its logarithm, plus that of the distance from the end, must be falling as the
+# end is approached, and by a margin, as in `_moment_end` — at the edge of existence it is level,
+# and rounding would decide. Looked at as close to the end as the numbers there allow: within
+# 1e-100 spreads of an end at 0, within 1e-12 of an end at 1.
+function _integrable_bound(baseline, scores::Vector{Any}, τ::Vector{Float64}, edge::Float64,
+                           spread::Float64, direction::Int)
+    function height(distance)
+        y = edge - direction * distance * spread
+        return _score_exponent(scores, τ, y) + logpdf(baseline, y) + log(abs(y - edge))
+    end
+    for (near, far) in ((1.0e-50, 1.0e-100), (1.0e-12, 1.0e-24), (1.0e-6, 1.0e-12), (1.0e-4, 1.0e-8))
+        far * spread >= 1024 * eps(abs(edge)) || continue
+        a, b = height(near), height(far)
+        (isnan(a) || isnan(b)) && continue
+        return b == -Inf || b < a - 1.0e-6 * log(near / far)
+    end
+    return false
+end
+
+function _integrable_bounds(baseline, scores::Vector{Any}, τ::Vector{Float64}, cuts::Vector{Float64})
+    spread = cuts[end - 1] > cuts[2] ? cuts[end - 1] - cuts[2] : 1.0
+    return (cuts[1] == -Inf || _integrable_bound(baseline, scores, τ, cuts[1], spread, -1)) &&
+           (cuts[end] == Inf || _integrable_bound(baseline, scores, τ, cuts[end], spread, 1))
+end
+
 # Points between the knots at which a score jumps. Each gap between two knots is looked at in
 # `_JUMP_STEPS` even steps. A stretch across which a score changes is halved, keeping the half
 # with the larger change, down to two neighbouring numbers: a change that has not shrunk with the
@@ -125,19 +151,43 @@ end
 #   each step.
 #
 # The ends of a gap are looked at just inside it: what a score does at a knot itself does not
-# matter, and an interval that starts at a knot is seen there. Two jumps in one step, such as the
-# ends of an interval narrower than it, are not found; the tabulation of the tilt checks for what
-# they leave behind (`_tabulate`), and `breakpoints` are the way to point them out. With eighths
-# alone, an interval 0.13 baseline scales wide could go unseen, and the distribution function
-# came out wrong by 0.12.
+# matter, and an interval that starts at a knot is seen there. With eighths alone, an interval
+# 0.13 baseline scales wide could go unseen, and the distribution function came out wrong by 0.12.
+#
+# A change of a few units in the last place of the score is rounding, not a jump: a smooth score
+# that levels off (tanh far out, a normal distribution function) moves by single units there, and
+# each of them was taken for a jump and made a knot.
+#
+# Two jumps in one step are found one at a time: one in a first pass, and the other in a pass
+# over the gaps next to it, which is what `_find_jumps!` does. Those the passes still miss leave
+# a stretch that the tabulation of the tilt looks for (`_tabulate`); `breakpoints` are the way to
+# point them out.
 const _JUMP_STEPS = 64
+const _JUMP_PASSES = 8           # passes of the search for jumps, the first over every gap
+const _JUMP_ROUNDING = 8         # a change of at most this many units in the last place is rounding
 
-function _jumps(scores::Vector{Any}, knots::Vector{Float64})
+# Adds the jumps of the scores to `knots`, sorted: a first pass over every gap, then passes over
+# the gaps next to the jumps just found, until one finds nothing.
+function _find_jumps!(knots::Vector{Float64}, scores::Vector{Any})
+    near = nothing
+    for pass in 1:_JUMP_PASSES
+        found = _jumps(scores, knots, near)
+        isempty(found) && break
+        near = unique!(sort!(found))
+        append!(knots, found)
+        unique!(sort!(knots))
+    end
+    return knots
+end
+
+# The jumps between `knots`, in every gap, or only in those with an end in `near` (sorted).
+function _jumps(scores::Vector{Any}, knots::Vector{Float64}, near = nothing)
     found = Float64[]
     points = zeros(_JUMP_STEPS + 1)
     values = zeros(_JUMP_STEPS + 1)
     for s in scores, i in 1:(length(knots) - 1)
         nextfloat(knots[i]) < prevfloat(knots[i + 1]) || continue
+        near === nothing || insorted(knots[i], near) || insorted(knots[i + 1], near) || continue
         points .= range(knots[i], knots[i + 1]; length = _JUMP_STEPS + 1)
         points[1], points[end] = nextfloat(knots[i]), prevfloat(knots[i + 1])
         for j in eachindex(values)
@@ -156,9 +206,11 @@ function _jumps(scores::Vector{Any}, knots::Vector{Float64})
     return found
 end
 
+_rounding(flo::Float64, fhi::Float64) = _JUMP_ROUNDING * eps(max(abs(flo), abs(fhi)))
+
 function _bisect_jump!(found::Vector{Float64}, s, lo::Float64, hi::Float64, flo::Float64, fhi::Float64)
     change = abs(fhi - flo)
-    (isfinite(change) && change > 0) || return found
+    (isfinite(change) && change > _rounding(flo, fhi)) || return found
     while abs(fhi - flo) > 1.0e-6 * change
         mid = (lo + hi) / 2
         lo < mid < hi || break
@@ -169,7 +221,7 @@ function _bisect_jump!(found::Vector{Float64}, s, lo::Float64, hi::Float64, flo:
             lo, flo = mid, fmid
         end
     end
-    abs(fhi - flo) > 1.0e-6 * change && push!(found, lo)
+    abs(fhi - flo) > max(1.0e-6 * change, _rounding(flo, fhi)) && push!(found, lo)
     return found
 end
 
@@ -247,16 +299,24 @@ _tilt_mass(baseline, scores::Vector{Any}, τ::Vector{Float64}, lognorm::Float64,
     first(_tilt_piece(baseline, scores, τ, lognorm, a, b))
 
 # Effective sample size of the tilt relative to its baseline: 1 / ∫ p_j² / p_0, zero when the
-# integral is infinite. That is decided by the tail test on 2τ, as for the tilt itself, and by
-# the decay of the integrand where its stretched tail ends; never by a quadrature that misses its
-# tolerance, whose result is returned with a warning.
+# integral is infinite. That is decided by the tail test on 2τ, as for the tilt itself, by the
+# same test at a finite end of the support (`_integrable_bound`), and by the decay of the
+# integrand where a stretched tail ends; never by a quadrature that misses its tolerance, whose
+# result is returned with a warning. An integral that comes out zero or not a number, which
+# ∫ p_j² / p_0 ≥ 1 cannot be, is an error: it was an effective sample size of 1 for a tilt whose
+# integral is infinite at the lower end of a gamma baseline.
 function _tilt_ess(baseline, scores::Vector{Any}, τ::Vector{Float64}, lognorm::Float64, cuts::Vector{Float64})
-    _integrable(baseline, scores, 2 .* τ, cuts) || return 0.0
+    doubled = 2 .* τ
+    (_integrable(baseline, scores, doubled, cuts) && _integrable_bounds(baseline, scores, doubled, cuts)) ||
+        return 0.0
     function logintegrand(y)
         lp = logpdf(baseline, y)
         return lp == -Inf ? lp : 2 * (_score_exponent(scores, τ, y) - lognorm) + lp
     end
     logvalue, relerr = _log_stretched_integral(logintegrand, cuts)
+    logvalue == Inf && return 0.0
+    isfinite(logvalue) ||
+        error("the effective sample size of a tilt relative to its baseline could not be computed: the integral of the squared density ratio came out $(exp(logvalue))")
     relerr <= 1.0e-6 ||
         @warn "The effective sample size of a tilt relative to its baseline is known only to a relative accuracy of $relerr: the integral of the squared density ratio did not reach its tolerance."
     return min(exp(-logvalue), 1.0)
@@ -271,22 +331,47 @@ end
 # tolerance. What lies beyond the largest outcome used is added from the rate of decay there; an
 # integrand that does not decay there has an infinite integral.
 #
+# Between the outermost cut and a finite end of the support, the same is done in the logarithm of
+# the distance from the end: the outcome is written as end + (cut − end) exp(−u). An integrand
+# that grows like a power of the distance below −1 near the end, such as p_j² / p_0 for a gamma
+# baseline tilted on log y nearly to half its shape, falls exponentially in u; in the outcome
+# quadrature cannot get close enough to the end to converge. Near an end at 1 numbers are 1e-16
+# apart, and of ∫ (1 − y)^(−0.8) a part of 6e-4 lies closer than that. The stretch ends where
+# outcomes are no longer told apart to six digits (`_closest`), and what lies beyond is added
+# from the rate of decay there. It starts at the outermost knot at least e times that far from
+# the end; knots closer to it are left out. An end at 1000 is 1.2e-7 from where the stretch must
+# end, and a tilt's quantile of 1e-11 was 3.9e-8 from it: the piece in between, in the outcome,
+# had the effective sample size wrong by 5%.
+#
 # The integrand is taken relative to the largest value it has been seen to take, at first at the
 # cuts: for a tilt far from its baseline ∫ p_j² / p_0 is too large for a number, and it peaks
 # beyond the cuts (at twice the distance, for a normal tilted on its mean) or, for a narrow tilt,
 # between two of them. A pass that saw a value too large relative to that is done again.
 const _HEADROOM = 600.0
 
+# A stretched end: the cut it starts from, the end of the support it goes to (±Inf for an
+# infinite side), and the last u.
+const _Stretch = NTuple{3,Float64}
+
 function _log_stretched_integral(logf, cuts::Vector{Float64})
-    inner = filter(isfinite, cuts)
-    width = inner[end] > inner[1] ? inner[end] - inner[1] : 1.0
-    sides = Tuple{Float64,Float64,Float64}[]          # edge, direction, last u of each stretched tail
-    for (edge, direction, open) in ((inner[1], -1.0, cuts[1] == -Inf), (inner[end], 1.0, cuts[end] == Inf))
-        reach = log(_LARGEST_OUTCOME / (width + abs(edge)))
-        open && reach > 0 && push!(sides, (edge, direction, reach))
+    lo, hi = cuts[1], cuts[end]
+    far_enough(k) = !(isfinite(lo) && k - lo < ℯ * _closest(lo)) && !(isfinite(hi) && hi - k < ℯ * _closest(hi))
+    knots = filter(far_enough, cuts[2:(end - 1)])
+    isempty(knots) && (knots = cuts[2:(end - 1)])
+    width = knots[end] > knots[1] ? knots[end] - knots[1] : 1.0
+    inner = copy(knots)
+    sides = _Stretch[]
+    for (finish, knot) in ((lo, knots[1]), (hi, knots[end]))
+        reach = isfinite(finish) ? log(abs(knot - finish) / _closest(finish)) :
+                log(_LARGEST_OUTCOME / (width + abs(knot)))
+        if reach > 0
+            push!(sides, (knot, finish, reach))
+        elseif isfinite(finish)              # only when every knot is that close to the end
+            finish < knot ? pushfirst!(inner, finish) : push!(inner, finish)
+        end
     end
     # The cuts but not the ends of a bounded support, where a density may be infinite.
-    shift = mapreduce(y -> (l = logf(y); isfinite(l) ? l : -Inf), max, cuts[2:(end - 1)]; init = -Inf)
+    shift = mapreduce(y -> (l = logf(y); isfinite(l) ? l : -Inf), max, knots; init = -Inf)
     isfinite(shift) || (shift = 0.0)
     for attempt in 1:4
         logvalue, relerr, peak = _stretched_pass(logf, inner, width, sides, shift)
@@ -296,13 +381,19 @@ function _log_stretched_integral(logf, cuts::Vector{Float64})
     return error("an integral of a tilt could not be scaled to the range of floating-point numbers")
 end
 
-_stretched_log(logf, u::Float64, edge::Float64, direction::Float64, width::Float64) =
-    logf(edge + direction * width * expm1(u)) + log(width) + u
+# The smallest distance from a finite end of the support, `finish`, at which outcomes are told
+# apart to six digits.
+_closest(finish::Float64) = max(2.0^20 * eps(abs(finish)), 1.0e-300)
+
+# The logarithm of the integrand in u, Jacobian included, on a stretched end.
+function _stretched_log(logf, u::Float64, knot::Float64, finish::Float64, width::Float64)
+    isfinite(finish) || return logf(knot + sign(finish) * width * expm1(u)) + log(width) + u
+    return logf(finish + (knot - finish) * exp(-u)) + log(abs(knot - finish)) - u
+end
 
 # One pass of `_log_stretched_integral` relative to exp(shift); also returns the largest
 # logarithm of the integrand met.
-function _stretched_pass(logf, inner::Vector{Float64}, width::Float64,
-                         sides::Vector{Tuple{Float64,Float64,Float64}}, shift::Float64)
+function _stretched_pass(logf, inner::Vector{Float64}, width::Float64, sides::Vector{_Stretch}, shift::Float64)
     peak = Ref(-Inf)
     function relative(l)
         (isnan(l) || l == -Inf) && return 0.0
@@ -312,8 +403,8 @@ function _stretched_pass(logf, inner::Vector{Float64}, width::Float64,
     value, err = length(inner) >= 2 ?
                  quadgk(y -> relative(logf(y)), inner...; rtol = 1.0e-10, maxevals = _TILT_MAXEVALS) :
                  (0.0, 0.0)
-    for (edge, direction, reach) in sides
-        at(u) = relative(_stretched_log(logf, u, edge, direction, width))
+    for (knot, finish, reach) in sides
+        at(u) = relative(_stretched_log(logf, u, knot, finish, width))
         stops = [filter(<(reach), [0.0, 1.0, 10.0, 100.0]); reach]
         tail, tail_err = quadgk(at, stops...; rtol = 1.0e-10, maxevals = _TILT_MAXEVALS)
         back = min(10.0, reach / 2)
@@ -352,8 +443,7 @@ function _score_tilt(baseline::ContinuousUnivariateDistribution, @nospecialize(f
     # where the tilt has died out: it integrates to zero, and its eighths do not. It is cut as
     # the quadrature evaluator cuts such a piece (`_grade!`).
     _grade!(knots, cores)
-    append!(knots, _jumps(scores, knots))
-    unique!(sort!(knots))
+    _find_jumps!(knots, scores)
     cuts = [lo; knots; hi]
 
     τ, K = _solve_tilt(baseline, scores, targets, cuts)
@@ -362,41 +452,45 @@ function _score_tilt(baseline::ContinuousUnivariateDistribution, @nospecialize(f
     # its mass and its tails elsewhere, and a probability counted from a knot far from it loses
     # its relative accuracy: the lower tail of a normal tilted twenty standard deviations came
     # out as 1 − ccdf, wrong by 1e-15 and not monotone. Quantiles of the tilt itself, from a
-    # first tabulation, are added where the knots do not resolve it yet.
-    d = _tabulate(baseline, scores, targets, τ, lognorm, knots)
-    extra = _unresolved_quantiles(d)
-    if !isempty(extra)
-        append!(knots, extra)
-        filter!(x -> lo < x < hi, knots)
-        unique!(sort!(knots))
-        d = _tabulate(baseline, scores, targets, τ, lognorm, knots)
-    end
+    # first tabulation, are added where the knots do not resolve it yet. Only the second
+    # tabulation is checked, and it takes the pieces the first one has integrated already: on a
+    # Cauchy baseline the two infinite ones are most of the cost.
+    pieces = Dict{NTuple{2,Float64},NTuple{2,Float64}}()
+    d = _tabulate(baseline, scores, targets, τ, lognorm, knots; check = false, pieces)
+    append!(knots, _unresolved_quantiles(d))
+    filter!(x -> lo < x < hi, knots)
+    unique!(sort!(knots))
+    d = _tabulate(baseline, scores, targets, τ, lognorm, knots; pieces)
     ess = _tilt_ess(baseline, scores, τ, d.lognorm, [lo; knots; hi])
     return ScoreTilt(baseline, scores, targets, τ, d.lognorm, ess, knots, d.below, d.above)
 end
 
 # The tilt with the mass of each piece between `knots` tabulated from both ends; its effective
-# sample size is left out.
+# sample size is left out. `pieces` holds the integrals of pieces, with their error estimates,
+# from an earlier call with the same τ and log normaliser.
 #
-# Each finite piece is integrated in one and in eighths, and the two must agree. A score that
-# jumps twice within one step of `_jumps` leaves a stretch that quadrature sees or misses
-# depending on where its nodes fall; the distribution function, which cuts the piece anywhere,
-# may then miss it, without a sign. The disagreement is that sign.
+# With `check`, each finite piece is integrated in one and in eighths, and the two must agree. A
+# score that jumps twice within one step of `_jumps` leaves a stretch that quadrature sees or
+# misses depending on where its nodes fall; the distribution function, which cuts the piece
+# anywhere, may then miss it, without a sign. The disagreement is that sign.
+#
+# A piece too narrow to be cut in eighths (`_checkable`), or one that ends where the baseline
+# density is infinite, is not checked: near an end at 1 its eighths are a few units in the last
+# place wide, quadrature nodes round to the end, and QuadGK stopped on an infinite integrand for
+# a tilt that exists (an indicator on a beta baseline with both shapes 1/2). The same is done when
+# the eighths cannot be integrated at all.
 function _tabulate(baseline, scores::Vector{Any}, targets::Vector{Float64}, τ::Vector{Float64},
-                   lognorm::Float64, knots::Vector{Float64})
+                   lognorm::Float64, knots::Vector{Float64}; check::Bool = true,
+                   pieces::Dict{NTuple{2,Float64},NTuple{2,Float64}} = Dict{NTuple{2,Float64},NTuple{2,Float64}}())
     cuts = [Float64(minimum(baseline)); knots; Float64(maximum(baseline))]
     mass = zeros(length(cuts) - 1)
     for i in eachindex(mass)
         a, b = cuts[i], cuts[i + 1]
-        mass[i], err = _tilt_piece(baseline, scores, τ, lognorm, a, b)
-        (isfinite(a) && isfinite(b)) || continue
-        steps = range(a, b; length = 9)
-        parts, parts_err = 0.0, 0.0
-        for j in 1:8
-            value, e = _tilt_piece(baseline, scores, τ, lognorm, steps[j], steps[j + 1])
-            parts += value
-            parts_err += e
-        end
+        mass[i], err = get!(() -> _tilt_piece(baseline, scores, τ, lognorm, a, b), pieces, (a, b))
+        (check && _checkable(baseline, a, b, i == 1, i == length(mass))) || continue
+        eighths = _in_eighths(baseline, scores, τ, lognorm, a, b)
+        eighths === nothing && continue
+        parts, parts_err = eighths
         abs(mass[i] - parts) <= 1.0e-8 * max(mass[i], parts) + 10 * (err + parts_err) ||
             error("the tilted density integrates to $(mass[i]) between $a and $b in one piece and to $parts in eighths: a score has jumps or spikes that were not found, such as the two ends of an interval too narrow to be seen between the knots. Give them as `breakpoints`")
     end
@@ -411,20 +505,63 @@ function _tabulate(baseline, scores::Vector{Any}, targets::Vector{Float64}, τ::
     return ScoreTilt(baseline, scores, targets, τ, lognorm, NaN, copy(knots), below, above)
 end
 
+# Whether the piece (a, b) can be checked in eighths: finite, each eighth at least 64 units in the
+# last place wide, and not ending where the baseline density is infinite (`lowest`, `highest`: the
+# piece starts, or ends, at an end of the support).
+function _checkable(baseline, a::Float64, b::Float64, lowest::Bool, highest::Bool)
+    (isfinite(a) && isfinite(b)) || return false
+    b - a >= 8 * 64 * eps(max(abs(a), abs(b))) || return false
+    unbounded(y) = !(logpdf(baseline, y) < Inf)
+    return !(lowest && unbounded(a)) && !(highest && unbounded(b))
+end
+
+# The mass of the tilt on (a, b) as the sum of its eighths, with its error estimate; `nothing`
+# when an eighth cannot be integrated.
+function _in_eighths(baseline, scores::Vector{Any}, τ::Vector{Float64}, lognorm::Float64, a::Float64, b::Float64)
+    steps = range(a, b; length = 9)
+    parts, parts_err = 0.0, 0.0
+    for j in 1:8
+        value, e = try
+            _tilt_piece(baseline, scores, τ, lognorm, steps[j], steps[j + 1])
+        catch problem
+            problem isa DomainError || rethrow()
+            return nothing
+        end
+        parts += value
+        parts_err += e
+    end
+    return parts, parts_err
+end
+
 # Quantiles of a tilt at the levels of the knots of its baseline (`_mesh_levels`) that its knots
 # do not resolve: a level is resolved in a tail when a knot has a probability within a factor of
 # ten of it beyond it, and the median when the knot that splits the tilt (`_low_side`) leaves at
-# least a twentieth of it on its far side. A tilt close to its baseline needs none.
+# least a twentieth of it on its far side. A tilt whose probabilities beyond the outermost knots
+# of its baseline stay within a factor of ten of their levels needs none.
+#
+# A quantile that cannot be computed is left out: within the last few units in the last place
+# before an end where the baseline density is infinite, quadrature meets the end itself (the
+# upper tail of a beta baseline with both shapes 1/2, whose outermost knot is 2e-14 from 1).
 function _unresolved_quantiles(d::ScoreTilt)
     extra = Float64[]
     split = searchsortedfirst(d.below, 0.5)
-    (split <= length(d.knots) && d.above[split] >= 0.05) || push!(extra, quantile(d, 0.5))
+    (split <= length(d.knots) && d.above[split] >= 0.05) || _push_quantile!(extra, quantile, d, 0.5)
     for u in _mesh_levels(1.0e-10)
         u < 0.5 || continue
-        any(p -> u / 10 <= p <= 10u, d.below) || push!(extra, quantile(d, u))
-        any(p -> u / 10 <= p <= 10u, d.above) || push!(extra, cquantile(d, u))
+        any(p -> u / 10 <= p <= 10u, d.below) || _push_quantile!(extra, quantile, d, u)
+        any(p -> u / 10 <= p <= 10u, d.above) || _push_quantile!(extra, cquantile, d, u)
     end
     return extra
+end
+
+function _push_quantile!(extra::Vector{Float64}, f, d::ScoreTilt, u::Float64)
+    y = try
+        f(d, u)
+    catch problem
+        problem isa DomainError || rethrow()
+        return extra
+    end
+    return push!(extra, y)
 end
 
 tilting_ess(d::ScoreTilt) = d.ess

@@ -131,6 +131,57 @@ end
         end
         @test outcome in (:right, :refused)
     end
+
+    # Two jumps of one score in one step that are a staircase, not an interval: the tilt on two
+    # percentiles again, with probabilities in the ratios P_k exp(kτ) of the baseline's P_k.
+    function exact_stairs(baseline, a, b, m)
+        P = [cdf(baseline, a), cdf(baseline, b) - cdf(baseline, a), ccdf(baseline, b)]
+        level(τ) = (P[2] * exp(τ) + 2 * P[3] * exp(2τ)) / (P[1] + P[2] * exp(τ) + P[3] * exp(2τ))
+        low, high = -50.0, 50.0
+        for _ in 1:200
+            middle = (low + high) / 2
+            level(middle) > m ? (high = middle) : (low = middle)
+        end
+        q = P .* exp.((0:2) .* low)
+        q ./= sum(q)
+        return tilt(baseline, [q[1], q[1] + q[2]] => [a, b])
+    end
+    # The second jump was not found. The jump left between two knots is a single one, so the masses
+    # agreed, and the distribution function between the two jumps was wrong by 4e-4 in silence.
+    stairs = tilt(BASELINE, (y -> (y > 0.5) + (y > 0.505)) => 0.3)
+    @test any(k -> abs(k - 0.505) < 1e-12, stairs.knots)
+    @test cdf(stairs, 0.5025) ≈ cdf(exact_stairs(BASELINE, 0.5, 0.505, 0.3), 0.5025) atol = 1e-10
+    for baseline in (Normal(), BASELINE), gap in (1e-4, 5e-3), a in range(-1.0, 2.0; length = 7)
+        result = try
+            stepped = tilt(baseline, (y -> (y > a) + (y > a + gap)) => 0.3)
+            reference = exact_stairs(baseline, a, a + gap, 0.3)
+            ys = [collect(range(a - 2, a + 2; length = 81)); a - 1e-9; a + gap / 2; a + gap + 1e-9]
+            within([cdf(stepped, y) for y in ys], [cdf(reference, y) for y in ys], 1e-9) ? :right : :wrong
+        catch e
+            e isa ArgumentError || e isa ErrorException || rethrow()
+            :refused
+        end
+        @test result == :right
+    end
+end
+
+@testitem "Tilting on scores: rounding is not a jump" tags = [:tilting, :scores] setup = [ScoresSetup] begin
+    # Far out a score that levels off moves by single units in the last place, or not at all:
+    # those steps were taken for jumps and made knots (fifteen for tanh on a skew-t baseline, eight
+    # of them at one point for a Student-t with 2.05 degrees of freedom).
+    jumps(s, knots) = ScenarioSynthesis._jumps(Any[s], knots)
+    knots = collect(range(-25.0, 25.0; length = 11))
+    logistic(y) = 1 / (1 + exp(-y))
+    for s in (tanh, logistic, y -> cdf(Normal(), y), y -> 2 * tanh(y / 3) - 7)
+        @test isempty(jumps(s, knots))
+    end
+    for (baseline, s) in ((SkewT(0.5, 1.0, 2.0, 3.0), tanh), (SkewT(0.0, 1.0, -1.0, 2.05), tanh), (TDist(3), logistic))
+        smooth = tilt(baseline, s => 0.6)
+        @test isempty(jumps(s, smooth.knots))
+    end
+    # A jump where the score has levelled off is still one, however small next to the score.
+    @test only(unique(jumps(y -> tanh(y) + (y > 17.3), knots))) ≈ 17.3 atol = 1e-14
+    @test only(unique(jumps(y -> tanh(y) + 1e-12 * (y > 17.3), knots))) ≈ 17.3 atol = 1e-14
 end
 
 @testitem "Tilting on scores: the tilted distribution" tags = [:tilting, :scores] setup = [ScoresSetup] begin
@@ -234,6 +285,77 @@ end
             @test tilting_ess(d) == 0
         end
     end
+end
+
+@testitem "Tilting on scores: the effective sample size at a finite end of the support" tags = [:tilting, :scores] setup = [ScoresSetup] begin
+    # A gamma baseline with shape k tilted on log y is the gamma with another shape k′, and
+    # ∫ p_j² / p_0 = Γ(k) Γ(2k′ − k) / Γ(k′)²: infinite for k′ ≤ k / 2, from the end at 0, where
+    # the integrand grows like y^(2k′ − k − 1). The effective sample size was 1 there, or a number
+    # between 1e-195 and 5e-4, with no more than a warning.
+    γ = Base.MathConstants.eulergamma
+    meanlog = Dict(1.0 => -γ, 1.5 => 2 - γ - 2 * log(2), 2.0 => 1 - γ, 2.5 => 8 / 3 - γ - 2 * log(2))  # of Gamma(k′, 1)
+    for k′ in (1.0, 1.5)
+        @test tilting_ess(tilt(Gamma(3.0, 0.4), log => meanlog[k′] + log(0.4))) == 0
+    end
+    @test tilting_ess(tilt(Gamma(3.0, 0.4), log => meanlog[2.0] + log(0.4))) ≈ 1 / 2 rtol = 1e-8
+    @test tilting_ess(tilt(Gamma(3.0, 0.4), log => meanlog[2.5] + log(0.4))) ≈ 9π / 32 rtol = 1e-8
+    @test tilting_ess(tilt(Gamma(3.5, 0.4), log => meanlog[2.0] + log(0.4))) ≈ 8 / (15π) rtol = 1e-8
+    # Moved to 1000, where numbers are 1e-13 apart, close to the edge (k′ = 1.55, the integrand
+    # grows like y^(-0.9)): the tilt's quantile of 1e-11 is 4e-8 from the end, and the piece
+    # below it, integrated in the outcome, had the effective sample size 5% off.
+    target = log(0.4) + 0.08
+    @test tilting_ess(tilt(1000 + Gamma(3.0, 0.4), (y -> log(y - 1000)) => target)) ≈
+          tilting_ess(tilt(Gamma(3.0, 0.4), log => target)) rtol = 1e-5
+
+    # The same at an end at 1: a beta baseline tilted on log(1 − y) is a beta with another second
+    # shape b′. For Beta(2, 3), E log(1 − y) = −1/b′ − 1/(b′ + 1) and the effective sample size is
+    # 12 (2b′ − 3) (2b′ − 2) / (b′ (b′ + 1))² for b′ > 3/2, 0 below; 0.023 at b′ = 3/2, and 1% off
+    # at 1.56. And at 0, on log y, for Beta(3, 2).
+    for b′ in (1.2, 1.5)
+        @test tilting_ess(tilt(Beta(2.0, 3.0), (y -> log1p(-y)) => -1 / b′ - 1 / (b′ + 1))) == 0
+        @test tilting_ess(tilt(Beta(3.0, 2.0), log => -1 / b′ - 1 / (b′ + 1))) == 0
+    end
+    for b′ in (1.56, 2.4)
+        exact = 12 * (2b′ - 3) * (2b′ - 2) / (b′ * (b′ + 1))^2
+        @test tilting_ess(tilt(Beta(2.0, 3.0), (y -> log1p(-y)) => -1 / b′ - 1 / (b′ + 1))) ≈ exact rtol = 1e-8
+        @test tilting_ess(tilt(Beta(3.0, 2.0), log => -1 / b′ - 1 / (b′ + 1))) ≈ exact rtol = 1e-8
+    end
+end
+
+@testitem "Tilting on scores: a baseline whose density is infinite at an end" tags = [:tilting, :scores] setup = [ScoresSetup] begin
+    # Beta(1/2, 1/2): the outermost knot is 2.5e-14 below 1, a piece a hundred units in the last
+    # place wide. Its eighths were checked against it, QuadGK met the infinite density at 1, and
+    # the tilt stopped with a DomainError, on bounded scores too. That piece is still integrated in
+    # the outcome, where QuadGK's error estimate fails against a density that grows like
+    # (1 − y)^(−1/2): its mass comes out 3% short, 4e-9, and the distribution function is good to
+    # about 1e-9.
+    arcsine = Beta(0.5, 0.5)
+    for (s, m, p, at) in (((y -> y > 0.7), 0.5, 0.5, 0.7), ((y -> y < 0.2), 0.6, 0.6, 0.2))
+        for baseline in (arcsine, Arcsine())
+            indicator = tilt(baseline, s => m)
+            percentile = tilt(baseline, p => at)
+            @test tilting_ess(indicator) ≈ tilting_ess(percentile) rtol = 1e-8
+            @test within([cdf(indicator, x) for x in 0.05:0.05:0.95], [cdf(percentile, x) for x in 0.05:0.05:0.95], 1e-8)
+        end
+    end
+    # On the mean, exp(τy) against the baseline is exp(τ/2) I₀(τ/2), so the effective sample
+    # size is I₀(τ/2)² / I₀(τ).
+    function I0(x)
+        term, total = 1.0, 1.0
+        for k in 1:200
+            term *= (x / 2)^2 / k^2
+            total += term
+        end
+        return total
+    end
+    for m in (0.3, 0.95)
+        moved = tilt(arcsine, identity => m)
+        τ = only(moved.tilting)
+        @test quadgk(y -> y * pdf(moved, y), 0, 0.5, 1)[1] ≈ m atol = 1e-8
+        @test tilting_ess(moved) ≈ I0(τ / 2)^2 / I0(τ) rtol = 1e-7
+    end
+    @test quadgk(y -> tanh(y) * pdf(tilt(arcsine, tanh => 0.4), y), 0, 0.5, 1)[1] ≈ 0.4 atol = 1e-8
+    @test tilting_ess(tilt(Beta(0.8, 0.8), identity => 0.5 + 1e-9)) ≈ 1 atol = 1e-12
 end
 
 @testitem "Tilting on scores: far tails, and tilts far from their baseline" tags = [:tilting, :scores] setup = [ScoresSetup] begin
