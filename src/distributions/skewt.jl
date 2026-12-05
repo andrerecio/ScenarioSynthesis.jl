@@ -23,17 +23,28 @@ Location and scale changes return a `SkewT`: `d + c`, `c * d` (a negative `c` fl
 
 The parameters may be of any floating-point type; integers become `Float64`. Each function of
 the outcome (`pdf`, `cdf`, `quantile`, …) is computed in the type of the parameters widened to
-that of its argument, as for `Normal`. A `SkewT{Float32}` gives a `Float32` at a `Float32` point,
-to a relative tolerance of about `1e-5`, and at a `Float64` point exactly what the same
-parameters give as `Float64`. A tilt of it, and a synthesis by quadrature that uses it, are
-therefore those of the `Float64` parameters; its draws are `Float32`.
+that of its argument, as for `Normal`, when that wider type is `Float32` or `Float64`. Otherwise
+(a `BigFloat` or `Rational{BigInt}` point) it is computed in the type of the parameters, the
+point rounded to it: `Float64` parameters give there the `Float64` value at the rounded point.
 
-`BigFloat` works in part: `cdf`, `ccdf`, `logcdf`, `logccdf`, the moments and `rand` work, and
-with `ν = Inf` every function. For a finite `ν`, `pdf`, `logpdf`, `quantile` and `cquantile` need
-a Student-t function of StatsFuns that exists only for `Float32` and `Float64`, and throw a
-`MethodError`, also for `Float64` parameters at a `BigFloat` point. The distribution function is
+A `SkewT{Float32}` gives at a `Float64` point exactly what the same parameters give as
+`Float64`. A tilt of it, and a synthesis by quadrature that uses it, are therefore those of the
+`Float64` parameters; its draws are `Float32`. At a `Float32` point it gives a `Float32`, with
+the accuracy and the range of that type: probabilities to about `1e-5` in relative terms, the
+density to about `1e-5` for `|α| ≤ 10` but `4e-4` at `|α| = 30`, and quantiles to about
+`1e-5 (1 + |z|)` with `z = (x − ξ)/ω`. Where the density or a tail
+probability falls below about `1e-38`, `logpdf`, `logcdf` and `logccdf` can lose digits, and
+below about `1e-45` they can be `-Inf` though the logarithm itself is representable. A
+quantile beyond `floatmax(Float32)`, about `3.4e38`, is `∓Inf`.
+
+`BigFloat` parameters work in part: `cdf`, `ccdf`, `logcdf`, `logccdf`, the moments and `rand`
+work, and with `ν = Inf` every function of the distribution (`pdf`, `quantile`, …). For a finite
+`ν`, `pdf`, `logpdf`, `quantile` and `cquantile` need a Student-t function of StatsFuns that
+exists only for `Float32` and `Float64`, and throw a `MethodError`. The distribution function is
 computed to a relative tolerance of `1e-13` in `BigFloat` as in `Float64`: `BigFloat` brings no
-extra accuracy.
+extra accuracy. `tilt` throws a `MethodError` for a `BigFloat` skew-t, and so does `synthesize`
+with one as the baseline. A skew-normal in `BigFloat` can be shifted (`location_shift`), and be
+the reference or a scenario of a synthesis.
 
 # Examples
 ```julia
@@ -103,10 +114,17 @@ Base.:-(d::SkewT) = -1 * d
 _zscore(d::SkewT, x::Real) = (x - d.ξ) / d.ω
 
 # A function of the outcome is computed in the type of the parameters widened to that of its
-# argument, as `Normal` does: a `SkewT{Float32}` at a `Float64` point gives a `Float64`, the value
-# of the distribution with these parameters to the accuracy of `Float64`. For `Float64`
-# parameters and a `Float64` or integer argument every conversion below is the identity.
-_evaltype(::SkewT{T}, x::Real) where {T} = float(promote_type(T, typeof(x)))
+# argument, as `Normal` does, but only to `Float32` or `Float64`: a `SkewT{Float32}` at a
+# `Float64` point gives a `Float64`, the value of the distribution with these parameters to the
+# accuracy of `Float64`. Any other widening (`Float64` parameters at a `BigFloat` or
+# `Rational{BigInt}` point) would reach the Student-t functions of StatsFuns, which have methods
+# for those two types only, and buy no accuracy: there the parameter type is kept, and the point
+# is rounded to it. For `Float64` parameters and a `Float64` or integer argument every
+# conversion below is the identity.
+function _evaltype(::SkewT{T}, x::Real) where {T}
+    S = float(promote_type(T, typeof(x)))
+    return S <: Union{Float32,Float64} ? S : T
+end
 
 # The standardised outcome and the shape parameters, in that type.
 function _standardised(d::SkewT, x::Real)
@@ -162,8 +180,8 @@ function _loglower(z::T, α::T, ν::T) where {T<:Real}
     rtol = max(T(1.0e-13), 100 * eps(T))
     isinf(ν) && return _loglower_normal(z^2 / 2, T(φmax), rtol)
     h = ν / 2
-    # log(1 + z²/ν), also when z² overflows.
-    logfactor = isfinite(z^2) ? log1p(z^2 / ν) : 2 * log(abs(z)) - log(ν)
+    # log(1 + z²/ν), also when z²/ν overflows (for ν < 1 before z² does).
+    logfactor = isfinite(z^2 / ν) ? log1p(z^2 / ν) : 2 * log(abs(z)) - log(ν)
     return -h * logfactor + log(_loglower_integral(1 / (1 + ν / z^2), h, T(φmax), rtol) / π)
 end
 
@@ -195,29 +213,47 @@ inside the bracket given by the two limiting half-t distributions (`α → ∓�
 function _std_quantile(p::T, α::T, ν::T) where {T<:Real}
     lo = T(tdistinvcdf(ν, p / 2))
     hi = T(tdistinvcdf(ν, (1 + p) / 2))
+    # The library quantile can overflow where the root does not: in Float32 T₁⁻¹(5e-21) is -Inf
+    # and the skew-t root for p = 1e-20 is -2e18 (α = 3, ν = 1); in Float64 p/2 underflows to 0
+    # for the smallest p. Neither Newton's method nor bisection can start from -Inf, and
+    # bisection from the largest finite number needs more halvings than it is given: the
+    # bracket is widened from its finite end instead, geometrically.
+    isfinite(lo) || return _widen_and_solve(log(p), α, ν, hi - 1, hi)
     return _solve_quantile(log(p), α, ν, lo, hi)
 end
 
-# Solve log P(Z ≤ x) = logp given a bracket [lo, hi] that is expected, but not required, to
-# contain the root.
+# Solve log P(Z ≤ x) = logp given a finite bracket [lo, hi] that is expected, but not required,
+# to contain the root. A root beyond the largest finite number of T gives ∓Inf.
 function _solve_quantile(logp::T, α::T, ν::T, lo::T, hi::T) where {T<:Real}
     # The starting point is in T, as `_newton_bisect` requires: not a literal 1 / 2.
     x, residual = _newton_bisect(logp, α, ν, lo, hi, lo + (hi - lo) * (one(T) / 2 + atan(α) / π))
     abs(residual) <= sqrt(eps(T)) && return x
     # The iteration stalled at an end of the bracket, so the root lies outside it: the Student-t
     # quantiles that define the bracket are library values and can be inaccurate at extreme
-    # probabilities. Widen it until it provably contains the root, then solve again.
+    # probabilities.
+    return _widen_and_solve(logp, α, ν, lo, hi)
+end
+
+# Widen a finite bracket until it provably contains the root, then solve in it. The ends stop at
+# the largest finite number: bisection cannot start from an infinite one.
+function _widen_and_solve(logp::T, α::T, ν::T, lo::T, hi::T) where {T<:Real}
+    top = floatmax(T)
     w = 1 + abs(hi - lo)
     while _std_logcdf(lo, α, ν) > logp
-        lo -= w
+        lo == -top && return -T(Inf)
+        lo = max(lo - w, -top)
         w *= 2
     end
     while _std_logcdf(hi, α, ν) < logp
-        hi += w
+        hi == top && return T(Inf)
+        hi = min(hi + w, top)
         w *= 2
     end
-    return first(_newton_bisect(logp, α, ν, lo, hi, (lo + hi) / 2))
+    return first(_newton_bisect(logp, α, ν, lo, hi, _midpoint(lo, hi)))
 end
+
+# (lo + hi) / 2, also when the sum overflows: two ends near the largest finite number.
+_midpoint(lo, hi) = (m = (lo + hi) / 2; isfinite(m) ? m : lo / 2 + hi / 2)
 
 # Newton's method on log F(x) − log p inside [lo, hi], falling back to bisection whenever a step
 # leaves the bracket. Returns the solution and the last residual evaluated.
@@ -230,7 +266,7 @@ function _newton_bisect(logp::T, α::T, ν::T, lo::T, hi::T, x::T) where {T<:Rea
         iszero(g) && return x, g
         g > 0 ? (hi = x) : (lo = x)
         xnew = x - g * exp(logF - _std_logpdf(x, α, ν))
-        (lo < xnew < hi) || (xnew = (lo + hi) / 2)
+        (lo < xnew < hi) || (xnew = _midpoint(lo, hi))
         converged = abs(xnew - x) <= tol * (1 + abs(x))
         x = xnew
         converged && break

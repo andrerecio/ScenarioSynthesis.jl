@@ -335,6 +335,87 @@ end
     @test quantile(n, big(0.3)) ≈ quantile(SkewT(0.4, 1.3, 1.0), 0.3) rtol = 1e-10
 end
 
+@testitem "SkewT: points of a type other than Float32 and Float64" tags = [:skewt] setup = [SkewTSetup] begin
+    # Float64 parameters at a BigFloat or Rational{BigInt} point compute in Float64, the point
+    # rounded to it. Widened to BigFloat, they reached Student-t functions that StatsFuns has only
+    # for Float32 and Float64: the density and the quantiles threw a MethodError, and the
+    # distribution function ran a BigFloat quadrature (1.5 ms against 4 µs) for no accuracy.
+    d = SkewT(2.7, 2.2, -0.5, 3.4)
+    n = SkewT(0.5, 2.0, 1.0)            # the skew-normal: it worked, in BigFloat
+    for e in (d, n), x in (big(1.0), big(-30.0), big(1) // 3)
+        for f in (pdf, logpdf, cdf, ccdf, logcdf, logccdf)
+            @test f(e, x) === f(e, Float64(x))
+        end
+    end
+    for e in (d, n), p in (big(0.3), big(1) // 3, big(1.0e-9))
+        @test quantile(e, p) === quantile(e, Float64(p))
+        @test cquantile(e, p) === cquantile(e, Float64(p))
+    end
+    @test @inferred(pdf(d, big(1.0))) isa Float64
+    @test @inferred(cdf(d, big(1) // 3)) isa Float64
+    @test @inferred(quantile(d, big(0.3))) isa Float64
+
+    # What is built on a SkewT and passes such a point on: a tilt, a mixture, a truncation and a
+    # quadrature with BigFloat ends (all threw).
+    t = tilt(d, 0.5 => 1.0)
+    @test pdf(t, big(1.0)) === pdf(t, 1.0)
+    @test cdf(t, big(1.0)) === cdf(t, 1.0)
+    @test quantile(t, big(0.3)) === quantile(t, 0.3)
+    @test pdf(MixtureModel([d, d]), big(1.0)) ≈ pdf(d, 1.0) rtol = 1e-15
+    @test quantile(truncated(d, big(0.0), Inf), 0.5) ≈ quantile(truncated(d, 0.0, Inf), 0.5) rtol = 1e-12
+    @test quadgk(x -> pdf(d, x), big(-Inf), big(Inf); rtol = 1e-10)[1] ≈ 1 rtol = 1e-9
+
+    # Float32 parameters keep Float32 there, as at a Float32 point.
+    d32 = SkewT(2.7f0, 2.2f0, -0.5f0, 3.4f0)
+    @test pdf(d32, big(1.0)) isa Float32
+    @test pdf(d32, big(1.0)) ≈ pdf(d32, 1.0f0) rtol = 1e-6
+    @test quantile(d32, big(0.3)) isa Float32
+    @test quantile(d32, big(0.3)) ≈ quantile(d32, 0.3f0) rtol = 1e-6
+end
+
+@testitem "SkewT: quantiles where the Student-t bracket overflows" tags = [:skewt] setup = [SkewTSetup] begin
+    # The lower end of the bracket, T_ν⁻¹(p/2) from StatsFuns, is -Inf in Float32 from about
+    # p = 1e-20 for ν = 1, though the root is finite, and in Float64 at the smallest p, where p/2
+    # underflows. The quantile came out -Inf: an iteration cannot leave it.
+    cauchy(p) = -cot(π * big(p))        # quantile of the standard Cauchy, α = 0 and ν = 1
+    c32 = SkewT(0.0f0, 1.0f0, 0.0f0, 1.0f0)
+    for p in (1.0f-20, 1.0f-30, 1.0f-38)
+        @test quantile(c32, p) ≈ cauchy(p) rtol = 1e-5
+        @test cquantile(c32, p) ≈ -cauchy(p) rtol = 1e-5
+    end
+    for (α, ν, p) in ((3.0f0, 1.0f0, 1.0f-20), (3.0f0, 1.5f0, 1.0f-30), (-30.0f0, 1.0f0, 1.0f-38))
+        x = quantile(SkewT(0.4f0, 1.3f0, α, ν), p)
+        @test x isa Float32
+        @test x ≈ quantile(SkewT(0.4, 1.3, Float64(α), Float64(ν)), Float64(p)) rtol = 1e-5
+    end
+    # A root beyond the largest Float32 is ∓Inf32, as it was.
+    @test quantile(c32, 1.0f-44) === -Inf32
+    @test cquantile(c32, 1.0f-44) === Inf32
+
+    # Float64 at the smallest probability, where every ν gave -Inf, and roots near the largest
+    # number, where the widened bracket or its midpoint overflowed.
+    tiny = nextfloat(0.0)
+    for (α, ν) in ((0.0, 3.4), (3.0, 3.4), (-3.0, 2.0), (0.0, 50.0), (2.0, Inf))
+        d = SkewT(0.0, 1.0, α, ν)
+        @test logcdf(d, quantile(d, tiny)) ≈ log(tiny) rtol = 1e-12
+    end
+    c = SkewT(0.0, 1.0, 0.0, 1.0)
+    @test quantile(c, tiny) === -Inf     # the root, -6e322, is beyond the largest Float64
+    for p in (3.5e-309, 2.0e-309)
+        @test quantile(c, p) ≈ cauchy(p) rtol = 1e-12
+    end
+
+    # For ν < 1, z²/ν overflows before z²: log F was -Inf there, and the quantile for p = 1e-100
+    # stuck at -9.5e153 for every α. For α = 0 the tail of the Student-t gives the root, -1e199:
+    # T_ν(t) ≈ c |t|^(-ν) / ν with c = Γ((ν+1)/2) ν^((ν+1)/2) / (√(νπ) Γ(ν/2)).
+    for α in (-3.0, 0.0, 3.0)
+        d = SkewT(0.0, 1.0, α, 0.5)
+        @test logcdf(d, quantile(d, 1.0e-100)) ≈ log(1.0e-100) rtol = 1e-12
+    end
+    c_half = 1.2254167024651776 * 0.5^0.75 / (sqrt(0.5 * π) * 3.6256099082219083)   # Γ(3/4), Γ(1/4)
+    @test quantile(SkewT(0.0, 1.0, 0.0, 0.5), 1.0e-100) ≈ -(c_half / (0.5 * 1.0e-100))^2 rtol = 1e-10
+end
+
 @testitem "SkewT: location and scale changes" tags = [:skewt] setup = [SkewTSetup] begin
     d = SkewT(1.25, 1.5, 2.0, 50.0)
     @test d + 0.5 === SkewT(1.75, 1.5, 2.0, 50.0)
