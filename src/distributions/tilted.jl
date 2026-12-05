@@ -155,8 +155,24 @@ function ccdf(d::PercentileTilt, y::Real)
     return (1 - d.probs[k]) + d.scale[k] * _mass_between(d.baseline, y, d.values[k])
 end
 
-logcdf(d::PercentileTilt, y::Real) = log(cdf(d, y))
-logccdf(d::PercentileTilt, y::Real) = log(ccdf(d, y))
+# In an outer interval the tilt is the baseline times a constant, so the logarithm of its tail
+# probability is that of the baseline's plus the logarithm of the constant: finite where the
+# probability itself underflows (methodology §12.4).
+function logcdf(d::PercentileTilt, y::Real)
+    isnan(y) && return oftype(float(y), NaN)
+    k = _interval(d, y)
+    k == 1 && return log(d.scale[1]) + _logcdf(d.baseline, y)
+    k > length(d.probs) && return log1p(-d.scale[k] * ccdf(d.baseline, y))
+    return log(cdf(d, y))
+end
+
+function logccdf(d::PercentileTilt, y::Real)
+    isnan(y) && return oftype(float(y), NaN)
+    k = _interval(d, y)
+    k == 1 && return log1p(-d.scale[1] * cdf(d.baseline, y))
+    k > length(d.probs) && return log(d.scale[k]) + _logccdf(d.baseline, y)
+    return log(ccdf(d, y))
+end
 
 function quantile(d::PercentileTilt, u::Real)
     0 <= u <= 1 || throw(DomainError(u, "a probability must be between 0 and 1"))

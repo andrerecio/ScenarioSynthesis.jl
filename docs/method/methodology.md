@@ -1397,6 +1397,29 @@ presents it as a workaround, the reference ideally being a joint assessment in t
 - **Numerical form** *(own note)*. $z_k=\Phi^{-1}(F_k(y_k))$ is computed from the logarithm of
   the nearer tail probability, $\Phi^{-1}$ applied to $\log F_k$ or to $\log(1-F_k)$, so that it
   stays accurate where $F_k$ rounds to 0 or 1. [M2] instead clamps $z$ to $\pm 8$.
+
+  This works only if the logarithms are themselves accurate there. Some marginals compute them
+  as the logarithm of a rounded probability:
+  - a mixture, whose upper tail Distributions takes as $\log(1-F)$, so it is $-\infty$ about
+    eight standard deviations out for a normal part;
+  - a tilt, whose probabilities underflow about 38 standard deviations out for a normal
+    baseline, and about $10^7$ scales out ($8\cdot10^6$ to $2\cdot10^7$) for the baselines of
+    the papers.
+
+  Where $z_k$ is infinite the density was taken as zero, even at $\rho=0$, where $z$ does not
+  enter. The grid then gave every component an effective sample size of 0, with no warning.
+  These marginals therefore get their log tails in a form that cannot round:
+  - a tilt on percentiles: the baseline's log tail plus the logarithm of the constant of its
+    outer interval;
+  - a tilt on scores, beyond its outer knots: $\log p(y)+\log\int p/p(y)$. The integral runs
+    over the distance from $y$ in units of the length over which the density falls by a
+    factor $e$ there. QuadGK spaces its nodes on an infinite interval one unit of the outcome
+    apart, so a tail that falls faster (a narrow baseline, or a normal tail $2\cdot10^5$
+    scales out) lay between all of them;
+  - a mixture: $\log\sum_i w_i\exp(\log F_i)$;
+  - an affine transformation: the log tail of its base.
+
+  A score that is still infinite where the density is not stops the grid with an error.
 - **Ignoring dependence.** [P2, appendix A.2] mentions the alternative
   $w_j^i\propto\prod_k\big(p_{j,k}(y^i)/p_k(y^i)\big)^{\gamma_k}$ with $\gamma_k\ge 0$. With
   $\gamma_k=1$ this is (12.4) with $\rho=I$, available as a correlation of zero. Other values of

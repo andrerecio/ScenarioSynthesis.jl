@@ -3,6 +3,8 @@
 # Written from the formulas there; no code of the authors' package is adapted.
 
 const _BVAR_BOUNDS = (lambda = (1.0e-4, 5.0), mu = (1.0e-4, 50.0), delta = (1.0e-4, 50.0), alpha = (0.1, 5.0))
+# The coarse grid from which the search for the mode also starts: bvar §7.2.
+const _BVAR_SCAN = (lambda = (0.001, 0.01, 0.05, 0.2, 1.0), mu = (0.03, 0.3, 3.0, 30.0), delta = (0.03, 0.3, 3.0, 30.0))
 
 # The gamma density with a given mode and standard deviation: bvar (6.2).
 function _gamma_from_mode(mode, sd)
@@ -273,26 +275,52 @@ end
 
 # Minimum of a smooth function by BFGS with a backtracking line search and gradients by central
 # differences. Returns the point, the value, whether it converged and the iterations taken.
-function _bfgs(f, x0::Vector{Float64}; gtol = 1.0e-5, maxiter = 1000)
+# Two of its rules are not optional; see rules 1 and 2 of bvar §7.2 and the test "the search for
+# the mode where it used to fail".
+# 1. The first inverse Hessian is the identity divided by the largest component of the gradient.
+#    Before the first update it is replaced by the scaling of Nocedal and Wright (2006, (6.20)),
+#    and no coordinate moves by more than `maxstep` in one iteration. Without this the first step
+#    is minus the gradient, which is in the thousands for a large model. That step took a logit
+#    to where the objective is flat and lower than at the start, and the search stopped there
+#    reporting convergence. Each coordinate is clipped on its own. Scaling the whole direction
+#    down to its longest coordinate stalled the search: a coordinate running to a bound took
+#    the whole step at every iteration, and the others moved by a thousandth.
+# 2. A step is taken only if it lowers the value. Near the minimum the Armijo term is smaller
+#    than the rounding error of the value, and a step that changed nothing was taken a thousand
+#    times.
+function _bfgs(f, x0::Vector{Float64}; gtol = 1.0e-5, maxiter = 1000, maxstep = 1.0)
     x = copy(x0)
     fx = f(x)
     isfinite(fx) || throw(ArgumentError("the objective is not finite at the starting point"))
     g = _central_gradient(f, x)
-    H = Matrix{Float64}(I, length(x), length(x))
+    n = length(x)
+    initial(g) = Matrix{Float64}(I, n, n) ./ max(1.0, norm(g, Inf))
+    H = initial(g)
+    rescaled = false
     for iteration in 1:maxiter
         norm(g, Inf) <= gtol && return x, fx, true, iteration - 1
         direction = -(H * g)
         slope = dot(direction, g)
         if slope >= 0                                  # not a descent direction: start again
-            H .= Matrix{Float64}(I, length(x), length(x))
-            direction, slope = -g, -dot(g, g)
+            H, rescaled = initial(g), false
+            direction = -(H * g)
+            slope = dot(direction, g)
+        end
+        if norm(direction, Inf) > maxstep
+            clipped = clamp.(direction, -maxstep, maxstep)
+            if dot(clipped, g) < 0
+                direction = clipped
+            else                                       # clipping lost descent: scale instead
+                direction .*= maxstep / norm(direction, Inf)
+            end
+            slope = dot(direction, g)
         end
         step, xnew, fnew = 1.0, x, fx
         accepted = false
         for _ in 1:60
             xnew = x + step * direction
             fnew = f(xnew)
-            if isfinite(fnew) && fnew <= fx + 1.0e-4 * step * slope
+            if isfinite(fnew) && fnew < fx && fnew <= fx + 1.0e-4 * step * slope
                 accepted = true
                 break
             end
@@ -305,13 +333,39 @@ function _bfgs(f, x0::Vector{Float64}; gtol = 1.0e-5, maxiter = 1000)
         s, y = xnew - x, gnew - g
         sy = dot(s, y)
         if sy > 1.0e-12 * norm(s) * norm(y)
+            if !rescaled
+                H = Matrix{Float64}(I, n, n) .* (sy / dot(y, y))
+                rescaled = true
+            end
             ρ = 1 / sy
             V = I - ρ * s * y'
-            H .= V * H * V' + ρ * s * s'
+            H = V * H * V' + ρ * s * s'
         end
         x, fx, g = xnew, fnew, gnew
     end
     return x, fx, false, maxiter
+end
+
+# Further starting points for the search: the highest points of the grid `_BVAR_SCAN` over λ, μ
+# and δ, the other hyperparameters at their starting values, each at least two steps of the grid
+# from the others in some coordinate. bvar §7.2.
+function _scan_starts(m::_BVARModel, lower, upper; count = 3)
+    names = _free(m)
+    base = _start(m)
+    axes = [haskey(_BVAR_SCAN, name) ? collect(_BVAR_SCAN[name]) : [base[i]] for (i, name) in enumerate(names)]
+    points = Tuple{Float64,Vector{Int},Vector{Float64}}[]
+    for index in Iterators.product((eachindex(a) for a in axes)...)
+        γ = [axes[i][index[i]] for i in eachindex(axes)]
+        value = first(_log_posterior(m, γ, lower, upper))
+        isfinite(value) && push!(points, (value, collect(index), γ))
+    end
+    sort!(points; by = first, rev = true)
+    chosen = Tuple{Vector{Int},Vector{Float64}}[]
+    for (_, index, γ) in points
+        all(c -> maximum(abs.(first(c) .- index)) >= 2, chosen) && push!(chosen, (index, γ))
+        length(chosen) == count && break
+    end
+    return last.(chosen)
 end
 
 # Hessian by central differences, each coordinate with a step proportional to `steps`.
@@ -350,7 +404,7 @@ mode, as returned by [`fit_bvar`](@ref).
 - `names`: the estimated hyperparameters, in the order of `mode`, of `curvature` and of the
   chain of [`bvar_draws`](@ref);
 - `curvature`: Hessian of minus `logposterior` at the mode;
-- `converged`, `iterations`: of the search for the mode.
+- `converged`, `iterations`: of the search that found the mode.
 """
 struct BVARFit
     model::_BVARModel
@@ -418,8 +472,17 @@ function fit_bvar(data::AbstractMatrix{<:Real}; lags::Integer, sum_of_coefficien
     # The search is over θ = log((γ - lower) / (upper - γ)), which is unconstrained: bvar §7.2.
     natural(θ) = lower .+ (upper .- lower) ./ (1 .+ exp.(-θ))
     objective(θ) = -first(_log_posterior(m, natural(θ), lower, upper))
-    start = _start(m)
-    θ, _, converged, iterations = _bfgs(objective, log.((start .- lower) ./ (upper .- start)))
+    logit(γ) = log.((γ .- lower) ./ (upper .- γ))
+    # From the usual starting values and from the highest points of a coarse grid: the posterior
+    # can have more than one mode (bvar §7.2). The first search is kept unless another ends
+    # higher, or as high and converged where the first did not.
+    θ, lowest, converged, iterations = _bfgs(objective, logit(_start(m)))
+    for start in _scan_starts(m, lower, upper)
+        candidate = _bfgs(objective, logit(start))
+        if candidate[2] < lowest - 1.0e-6 || (candidate[2] <= lowest + 1.0e-6 && candidate[3] && !converged)
+            θ, lowest, converged, iterations = candidate
+        end
+    end
     γ = natural(θ)
     value, posterior = _log_posterior(m, γ, lower, upper)
     # Curvature in γ, with steps that stay inside the bounds.

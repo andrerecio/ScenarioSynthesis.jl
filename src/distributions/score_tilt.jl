@@ -317,8 +317,58 @@ function ccdf(d::ScoreTilt, y::Real)
     return _low_side(d, x) ? 1 - _lower(d, x) : _upper(d, x)
 end
 
-logcdf(d::ScoreTilt, y::Real) = log(cdf(d, y))
-logccdf(d::ScoreTilt, y::Real) = log(ccdf(d, y))
+function logcdf(d::ScoreTilt, y::Real)
+    isnan(y) && return oftype(float(y), NaN)
+    y <= minimum(d) && return -Inf
+    y >= maximum(d) && return 0.0
+    x = Float64(y)
+    _low_side(d, x) || return log1p(-_upper(d, x))
+    p = _lower(d, x)
+    return p > _TINY_TAIL ? log(p) : _log_tail(d, x, true, p)
+end
+
+function logccdf(d::ScoreTilt, y::Real)
+    isnan(y) && return oftype(float(y), NaN)
+    y <= minimum(d) && return 0.0
+    y >= maximum(d) && return -Inf
+    x = Float64(y)
+    _low_side(d, x) && return log1p(-_lower(d, x))
+    p = _upper(d, x)
+    return p > _TINY_TAIL ? log(p) : _log_tail(d, x, false, p)
+end
+
+# Below this a tail probability is integrated again relative to the density at its end: the
+# integrand is near the smallest normal numbers, and further out the probability underflows.
+const _TINY_TAIL = 1.0e-250
+
+# Logarithm of the probability below `y` (`lower`) or above it, as log p(y) + log ∫ p / p(y):
+# finite where the probability underflows (methodology §12.4). `p` is the probability computed
+# directly, the answer when the density at `y` is zero or the integral fails.
+#
+# The integral runs over the distance from `y` in units of h, the length over which the density
+# falls by a factor e just beyond `y`. On an infinite interval QuadGK's nodes are spaced on a
+# scale of one unit of the outcome. A tail that falls away faster than that (a narrow baseline,
+# or a normal tail 2e5 scales out) lies between all the nodes, and the integral came out 0. The
+# knots beyond `y` stay breakpoints. The tolerance allows for the rounding of l − c, which is
+# of the order of eps·|c|. With a fixed 1e-10, a value of c in the tens of billions used up
+# QuadGK's ten million evaluations on every call.
+function _log_tail(d::ScoreTilt, y::Float64, lower::Bool, p::Float64)
+    c = logpdf(d, y)
+    isfinite(c) || return log(p)
+    outward = lower ? -1.0 : 1.0
+    finish = lower ? Float64(minimum(d)) : Float64(maximum(d))
+    δ = 1.0e-6 * max(1.0, abs(y))
+    slope = (logpdf(d, y + outward * δ) - c) / δ
+    h = isfinite(slope) && slope < 0 ? -1 / slope : max(1.0, abs(y))
+    cuts = sort!([abs(k - y) / h for k in d.knots if outward * (k - y) > 0])
+    push!(cuts, abs(finish - y) / h)
+    rtol = max(1.0e-10, 64 * eps() * abs(c))
+    value, _ = quadgk(0.0, cuts...; rtol, maxevals = 10^5) do u
+        l = logpdf(d, y + outward * h * u)
+        l == -Inf ? 0.0 : exp(l - c)
+    end
+    return isfinite(value) && value > 0 ? c + log(h * value) : log(p)
+end
 
 # The point at which the mass of the tilt between `anchor` and it equals `need`, looked for from
 # `anchor` towards `limit`, which may be infinite. Newton steps inside a bracket, halving otherwise.
