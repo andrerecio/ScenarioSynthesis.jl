@@ -583,6 +583,12 @@ separate polish.
      is positive but of order $10^{-18}$; the search chased it for a thousand iterations. A release
      from zero now requires a measurable gain, so such a weight stays at zero even though the
      first-order condition at zero says otherwise.
+- **A node where the reference underflows**, found in review. Where $\beta_i+F_i$ is subnormal,
+  $2\beta_i^2/(\beta_i+F_i)^3$ overflowed: the Hessian had $-\infty$ and NaN, and the search
+  stopped with the wrong weights and `converged = false` (a normal reference with a component 38
+  standard deviations out: $(0.5, 0.5, 0)$ for the optimum $(0.641, 0.359, 0)$). Below
+  $1.5\times10^{-154}$ the term is now formed from factors that cannot overflow (methodology
+  §8.3); above it the arithmetic is the same as before.
 - **Verification.** On 150 random designs in the test suite (and 9,000 more, including duplicated
   and nearly duplicated components, during development) the result satisfies the first-order
   conditions computed independently of the solver, the identity $\lambda_0=\sum_j\alpha_jg_j+

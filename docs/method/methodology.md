@@ -803,7 +803,13 @@ $$
 $$
 
 Storing masses rather than ratios keeps everything finite where the reference density underflows at a
-node; column sums of $M$ are the captured masses $m_j$. The denominator of (8.4) is a quadratic form
+node; column sums of $M$ are the captured masses $m_j$. *(Own note.)* One factor of the Hessian
+in (8.3) is not: where $\beta_i+F_i$ is itself subnormal (a component about 38 standard
+deviations out in a normal reference), $2\beta_i^2/(\beta_i+F_i)^3$ is beyond the largest double,
+although the terms $2\beta_i^2M_{ij}M_{ik}/(\beta_i+F_i)^3$ are small for the components in the
+mixture. Where $\beta_i+F_i$ is below the square root of the smallest normal double
+($1.5\times10^{-154}$), the term is formed as $2v_{ij}v_{ik}$ with
+$v_{ij}=\beta_iM_{ij}/(\beta_i+F_i)^{3/2}$, whose factors cannot overflow. The denominator of (8.4) is a quadratic form
 in the weights, so the ESS of every mixture follows from a $K\times K$ matrix computed once:
 
 $$

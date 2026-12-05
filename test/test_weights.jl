@@ -194,6 +194,53 @@ end
     @test all(isfinite, g2) && all(isfinite, H2)
 end
 
+@testitem "Weights: a reference that underflows in a tail" tags = [:weights] setup = [WeightsSetup] begin
+    using Logging
+    S = ScenarioSynthesis
+
+    # A component 38 standard deviations out: there the reference's masses are subnormal, and so
+    # is β_i + F_i, where 2 β_i² / (β_i + F_i)³ alone overflows.
+    design = discretize(Normal(0, 1), [Normal(0.3, 1), Normal(-0.5, 1), Normal(38, 1)])
+    @test count(b -> 0 < b < floatmin(Float64), design.β) >= 5
+    α = [0.6, 0.4, 0.0]
+    g, H = zeros(3), zeros(3, 3)
+    S._emr_derivatives!(g, H, design.β, design.M, α)
+    @test all(isfinite, g)
+    # The rows of the two components in the mixture are finite, and agree with the same sums
+    # (8.3) in BigFloat, where nothing overflows. (The curvature of the third at zero is itself
+    # beyond 1e305.)
+    @test all(isfinite, H[1:2, :])
+    exact = let keep = design.β .> 0, β = big.(design.β[keep]), M = big.(design.M[keep, :])
+        s = β .+ M * big.(α)
+        [-2 * sum(β .^ 2 .* M[:, j] .* M[:, k] ./ s .^ 3) for j in 1:2, k in 1:3]
+    end
+    @test all(abs.(H[1:2, :] .- exact) .<= 1e-5 .* abs.(exact))
+    # The weights: the third component gets none, and the other two the optimum found by a
+    # golden-section search on the line between them.
+    mle = with_logger(NullLogger()) do
+        synthesis_weights(design; epsilon = 0)
+    end
+    @test mle.converged
+    @test within(mle.weights, [0.641061, 0.358939, 0.0], 1e-6)
+    @test mle.zero == [false, false, true]
+    mode = synthesis_weights(design)
+    @test mode.converged
+    @test all(>(0), mode.weights)
+
+    # One node where the reference and every component have subnormal mass changes nothing.
+    rng = StableRNG(41)
+    plain = random_design(rng, 200, 3)
+    tail = EvaluationDesign(1:201, [plain.β; 1e-310], [plain.M; [0.0 1e-310 3e-310]])
+    for ε in (0.0, default_epsilon(3)), modal in (true, false)
+        a = synthesis_weights(plain; epsilon = ε, modal_baseline = modal)
+        b = with_logger(NullLogger()) do
+            synthesis_weights(tail; epsilon = ε, modal_baseline = modal)
+        end
+        @test b.converged
+        @test within(b.weights, a.weights, 1e-12)
+    end
+end
+
 @testitem "Weights: duplicated and useless components" tags = [:weights] setup = [WeightsSetup] begin
     using Logging
 

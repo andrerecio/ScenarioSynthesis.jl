@@ -21,6 +21,7 @@ function _emr_derivatives!(g::Vector{T}, H::Matrix{T}, β::Vector{T}, M::Matrix{
     fill!(g, zero(T))
     fill!(H, zero(T))
     π = zero(T)
+    tiny = sqrt(floatmin(T))
     @inbounds for i in eachindex(β)
         b = β[i]
         b > 0 || continue          # no reference mass: nothing to misclassify
@@ -31,14 +32,30 @@ function _emr_derivatives!(g::Vector{T}, H::Matrix{T}, β::Vector{T}, M::Matrix{
         s = b + F
         π += b * (F / s)
         w1 = (b / s)^2
-        w2 = 2 * w1 / s
-        for k in 1:K
-            mk = M[i, k]
-            mk == 0 && continue
-            g[k] += w1 * mk
-            wk = w2 * mk
-            for j in 1:k
-                H[j, k] -= wk * M[i, j]
+        if s >= tiny
+            w2 = 2 * w1 / s
+            for k in 1:K
+                mk = M[i, k]
+                mk == 0 && continue
+                g[k] += w1 * mk
+                wk = w2 * mk
+                for j in 1:k
+                    H[j, k] -= wk * M[i, j]
+                end
+            end
+        else
+            # A node far in a tail where the reference and the mixture underflow: 2 w1 / s would
+            # overflow, and Inf times a zero mass is NaN. The term 2 b² m_j m_k / s³ is formed as
+            # 2 v_j v_k with v = (b / s) m / √s, whose factors cannot overflow.
+            q = (b / s) / sqrt(s)
+            for k in 1:K
+                mk = M[i, k]
+                mk == 0 && continue
+                g[k] += w1 * mk
+                vk = 2 * q * mk
+                for j in 1:k
+                    H[j, k] -= vk * (q * M[i, j])
+                end
             end
         end
     end
