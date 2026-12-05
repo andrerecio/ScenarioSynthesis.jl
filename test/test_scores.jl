@@ -195,6 +195,47 @@ end
     end
 end
 
+@testitem "Tilting on scores: far tails, and tilts far from their baseline" tags = [:tilting, :scores] setup = [ScoresSetup] begin
+    # A mean twenty standard deviations from that of a standard normal: the normal with that
+    # mean. With the baseline's knots alone, all below 6.7, the lower tail was 1 − ccdf, wrong
+    # by 1e-15 and not monotone, and the far upper quantiles were arbitrary (52.1 for 26.7).
+    far = tilt(Normal(), identity => 20.0)
+    known = Normal(20, 1)
+    for y in (-10.0, 8.0, 10.0, 12.0, 14.0, 26.0, 30.0)
+        @test cdf(far, y) ≈ cdf(known, y) rtol = 1e-8
+        @test ccdf(far, y) ≈ ccdf(known, y) rtol = 1e-8
+        @test logcdf(far, y) ≈ logcdf(known, y) rtol = 1e-8
+    end
+    @test issorted([cdf(far, y) for y in 6.5:0.01:14])
+    for u in (1e-3, 1e-11, 1e-20, 1e-100, 1e-300)
+        @test quantile(far, u) ≈ quantile(known, u) atol = 1e-8
+        @test cquantile(far, u) ≈ cquantile(known, u) atol = 1e-8
+    end
+
+    # Close to its baseline. Quantiles beyond the outermost knot were counted from it, to an error
+    # relative to the probability beyond it, 1e-11: arbitrary further out (−21.35 for −9.69).
+    shifted = tilt(Normal(1.3, 1.1), identity => 0.5)
+    for u in (1e-18, 1e-20, 1e-25, 1e-300)
+        @test quantile(shifted, u) ≈ quantile(Normal(0.5, 1.1), u) atol = 1e-8
+        @test cquantile(shifted, u) ≈ cquantile(Normal(0.5, 1.1), u) atol = 1e-8
+    end
+
+    # A hundred times narrower than its baseline, between two of its knots: the upper tail was
+    # 1 − cdf.
+    narrow = tilt(Normal(), [identity, abs2] => [0.3, 0.09 + 1e-4])
+    for y in (0.23, 0.26, 0.34, 0.37)
+        @test cdf(narrow, y) ≈ cdf(Normal(0.3, 0.01), y) rtol = 1e-8
+        @test ccdf(narrow, y) ≈ ccdf(Normal(0.3, 0.01), y) rtol = 1e-8
+    end
+
+    # Quantiles and distribution function agree however far out, on Student-t tails too.
+    d = tilt(BASELINE, tanh => -0.2)
+    for u in (1e-15, 1e-100, 1e-300)
+        @test exp(logcdf(d, quantile(d, u)) - log(u)) ≈ 1 atol = 1e-9
+        @test exp(logccdf(d, cquantile(d, u)) - log(u)) ≈ 1 atol = 1e-9
+    end
+end
+
 @testitem "Tilting on scores: when there is no tilt" tags = [:tilting, :scores] setup = [ScoresSetup] begin
     message(f) = try f(); "" catch e; e isa ArgumentError ? e.msg : rethrow() end
 

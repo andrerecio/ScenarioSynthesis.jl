@@ -33,7 +33,8 @@ struct ScoreTilt{D<:ContinuousUnivariateDistribution} <: ContinuousUnivariateDis
     tilting::Vector{Float64}
     lognorm::Float64
     ess::Float64
-    knots::Vector{Float64}      # points cutting the support, increasing
+    knots::Vector{Float64}      # points cutting the support, increasing: quantiles of the
+                                # baseline and of the tilt, breakpoints, jumps of the scores
     below::Vector{Float64}      # probability at or below each knot
     above::Vector{Float64}      # probability above each knot
 end
@@ -317,6 +318,28 @@ function _score_tilt(baseline::ContinuousUnivariateDistribution, @nospecialize(f
 
     τ, K = _solve_tilt(baseline, scores, targets, cuts)
     lognorm = K + dot(τ, targets)
+    # The knots so far are quantiles of the baseline. A tilt far from it, or much narrower, has
+    # its mass and its tails elsewhere, and a probability counted from a knot far from it loses
+    # its relative accuracy: the lower tail of a normal tilted twenty standard deviations came
+    # out as 1 − ccdf, wrong by 1e-15 and not monotone. Quantiles of the tilt itself, from a
+    # first tabulation, are added where the knots do not resolve it yet.
+    d = _tabulate(baseline, scores, targets, τ, lognorm, knots)
+    extra = _unresolved_quantiles(d)
+    if !isempty(extra)
+        append!(knots, extra)
+        filter!(x -> lo < x < hi, knots)
+        unique!(sort!(knots))
+        d = _tabulate(baseline, scores, targets, τ, lognorm, knots)
+    end
+    ess = _tilt_ess(baseline, scores, τ, d.lognorm, [lo; knots; hi])
+    return ScoreTilt(baseline, scores, targets, τ, d.lognorm, ess, knots, d.below, d.above)
+end
+
+# The tilt with the mass of each piece between `knots` tabulated from both ends; its effective
+# sample size is left out.
+function _tabulate(baseline, scores::Vector{Any}, targets::Vector{Float64}, τ::Vector{Float64},
+                   lognorm::Float64, knots::Vector{Float64})
+    cuts = [Float64(minimum(baseline)); knots; Float64(maximum(baseline))]
     mass = [_tilt_mass(baseline, scores, τ, lognorm, cuts[i], cuts[i + 1]) for i in 1:(length(cuts) - 1)]
     total = sum(mass)
     abs(total - 1) <= 1.0e-6 ||
@@ -326,8 +349,23 @@ function _score_tilt(baseline::ContinuousUnivariateDistribution, @nospecialize(f
     lognorm += log(total)
     below = cumsum(mass)[1:(end - 1)]
     above = reverse(cumsum(reverse(mass)))[2:end]
-    ess = _tilt_ess(baseline, scores, τ, lognorm, cuts)
-    return ScoreTilt(baseline, scores, targets, τ, lognorm, ess, knots, below, above)
+    return ScoreTilt(baseline, scores, targets, τ, lognorm, NaN, copy(knots), below, above)
+end
+
+# Quantiles of a tilt at the levels of the knots of its baseline (`_mesh_levels`) that its knots
+# do not resolve: a level is resolved in a tail when a knot has a probability within a factor of
+# ten of it beyond it, and the median when the knot that splits the tilt (`_low_side`) leaves at
+# least a twentieth of it on its far side. A tilt close to its baseline needs none.
+function _unresolved_quantiles(d::ScoreTilt)
+    extra = Float64[]
+    split = searchsortedfirst(d.below, 0.5)
+    (split <= length(d.knots) && d.above[split] >= 0.05) || push!(extra, quantile(d, 0.5))
+    for u in _mesh_levels(1.0e-10)
+        u < 0.5 || continue
+        any(p -> u / 10 <= p <= 10u, d.below) || push!(extra, quantile(d, u))
+        any(p -> u / 10 <= p <= 10u, d.above) || push!(extra, cquantile(d, u))
+    end
+    return extra
 end
 
 tilting_ess(d::ScoreTilt) = d.ess
@@ -438,10 +476,13 @@ end
 
 # The point at which the mass of the tilt between `anchor` and it equals `need`, looked for from
 # `anchor` towards `limit`, which may be infinite. Newton steps inside a bracket, halving otherwise.
+# Each mass is integrated from the near end of the bracket, short of `need`: an overshoot
+# subtracted back would leave the mass with the absolute accuracy of the overshoot, not its own.
 function _mass_point(d::ScoreTilt, anchor::Float64, limit::Float64, need::Float64)
     need > 0 || return anchor
     direction = limit > anchor ? 1.0 : -1.0
     near, far = anchor, limit            # the mass up to `near` is short of `need`, up to `far` not
+    at_near = 0.0                        # the mass between the anchor and `near`
     y, found = anchor, 0.0               # `found` is the mass between the anchor and y
     width = d.knots[end] > d.knots[1] ? d.knots[end] - d.knots[1] : 1.0
     for iteration in 1:400
@@ -452,11 +493,47 @@ function _mass_point(d::ScoreTilt, anchor::Float64, limit::Float64, need::Float6
         if !inside || iteration % 4 == 0
             candidate = isfinite(far) ? (near + far) / 2 : reach
         end
-        found += direction * (candidate > y ? _piece(d, y, candidate) : -_piece(d, candidate, y))
+        found = at_near + (direction > 0 ? _piece(d, near, candidate) : _piece(d, candidate, near))
         y = candidate
-        found > need ? (far = y) : (near = y)
+        if found > need
+            far = y
+        else
+            near, at_near = y, found
+        end
         abs(found - need) <= 1.0e-10 * need && return y
         isfinite(far) && abs(far - near) <= 4 * eps(max(abs(near), abs(far))) && return y
+    end
+    return y
+end
+
+# The point beyond the outermost knot on one side (`lower` or upper) with probability `u` beyond
+# it, for `u` well below the probability beyond that knot. Counted from the end of the support,
+# as the distribution function is there, and searched on the logarithm of that probability: an
+# error relative to `u`, however small `u` is. Counted from the knot instead, the error allowed
+# was relative to the probability beyond the knot, and the far quantiles came out arbitrary:
+# −21.35 for the 1e-20 quantile of a normal whose answer is −9.69.
+function _tail_point(d::ScoreTilt, u::Float64, lower::Bool)
+    outward = lower ? -1.0 : 1.0
+    knot = lower ? d.knots[1] : d.knots[end]
+    target = log(u)
+    inner, outer = knot, lower ? Float64(minimum(d)) : Float64(maximum(d))   # more than u beyond `inner`, not beyond `outer`
+    y = knot
+    l = log(lower ? d.below[1] : d.above[end])       # log of the probability beyond y
+    width = d.knots[end] > d.knots[1] ? d.knots[end] - d.knots[1] : 1.0
+    for iteration in 1:400
+        reach = isfinite(outer) ? outer : inner + outward * max(width, 2 * abs(inner - knot))
+        # The logarithm of the tail probability falls outwards at the rate p(y) / tail(y).
+        candidate = y + outward * (l - target) / exp(logpdf(d, y) - l)
+        inside = isfinite(candidate) && outward * (candidate - inner) > 0 && outward * (reach - candidate) > 0
+        if !inside || iteration % 4 == 0
+            candidate = isfinite(outer) ? (inner + outer) / 2 : reach
+        end
+        candidate == y && return y
+        y = candidate
+        l = lower ? logcdf(d, y) : logccdf(d, y)
+        l > target ? (inner = y) : (outer = y)
+        abs(l - target) <= 1.0e-10 && return y
+        isfinite(outer) && abs(outer - inner) <= 4 * eps(max(abs(inner), abs(outer))) && return y
     end
     return y
 end
@@ -468,6 +545,7 @@ function quantile(d::ScoreTilt, u::Real)
     u > 0.5 && return cquantile(d, 1 - u)
     n = length(d.knots)
     k = searchsortedfirst(d.below, u)      # first knot with at least u below it
+    k == 1 && 2u < d.below[1] && return _tail_point(d, Float64(u), true)
     k == 1 && return _mass_point(d, d.knots[1], Float64(minimum(d)), d.below[1] - u)
     k > n && return _mass_point(d, d.knots[n], Float64(maximum(d)), u - d.below[n])
     return _mass_point(d, d.knots[k - 1], d.knots[k], u - d.below[k - 1])
@@ -481,6 +559,7 @@ function cquantile(d::ScoreTilt, v::Real)
     n = length(d.knots)
     k = searchsortedfirst(d.above, v; rev = true)      # first knot with at most v above it
     k == 1 && return _mass_point(d, d.knots[1], Float64(minimum(d)), v - d.above[1])
+    k > n && 2v < d.above[n] && return _tail_point(d, Float64(v), false)
     k > n && return _mass_point(d, d.knots[n], Float64(maximum(d)), d.above[n] - v)
     return _mass_point(d, d.knots[k], d.knots[k - 1], v - d.above[k])
 end

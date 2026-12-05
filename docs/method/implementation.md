@@ -362,9 +362,19 @@ constraint on/off cost nothing once the masses exist.
   largest value met, so a tilt far from its baseline gives a number that underflows, not an
   overflow. A result short of its tolerance comes with a warning.
 - Distribution function and quantiles: the mass of each piece between knots is tabulated from
-  both ends, so $F$ and $1-F$ keep their relative accuracy ($10^{-9}$ quantiles agree with the
-  normal ones to $10^{-8}$); a value needs one short integral, a quantile a bracketed Newton
-  search on them. Sampling inverts the distribution function.
+  both ends, and a probability is counted from the end nearer to it, so $F$ and $1-F$ keep their
+  relative accuracy ($10^{-9}$ quantiles agree with the normal ones to $10^{-8}$). The knots are
+  quantiles of the baseline, and of the tilt itself at the levels where those do not resolve it:
+  no knot with a probability within a factor of ten of the level beyond it, or none near its
+  median. With the baseline's alone, the lower tail of a normal tilted twenty standard
+  deviations away was $1-(1-F)$, wrong by $10^{-15}$ and not monotone. A tilt close to its
+  baseline needs no more knots and costs nothing more.
+- A value needs one short integral. A quantile is a bracketed Newton search: on the mass from the
+  nearest knot, each integrated from the near end of the bracket; beyond the outermost knot, on
+  the logarithm of the tail probability counted from the end of the support, as the distribution
+  function is there. Counted from the knot, the error was relative to the probability beyond the
+  knot, and quantiles below $10^{-18}$ were arbitrary. Now $F(F^{-1}(u))=u$ to $10^{-9}$ down to
+  $u=10^{-300}$. Sampling inverts the distribution function.
 - Scores are stored untyped: nothing is compiled anew for each new function (40 ms was).
 - Cost with a skew-$t$ baseline: 3 ms for a tilt, 0.15 ms for a distribution-function value,
   0.02–0.2 ms for a quantile. The Dec-2007 synthesis with one such scenario added takes 0.05 s,
