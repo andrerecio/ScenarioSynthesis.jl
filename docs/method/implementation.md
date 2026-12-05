@@ -502,15 +502,17 @@ constraint on/off cost nothing once the masses exist.
 - Scores are stored untyped: nothing is compiled anew for each new function (40 ms was).
 - Cost of a tilt, the fastest of five runs, with the cost before the review of December 2026
   (before the check in eighths, the tilt's own quantiles as knots and the effective sample size
-  in the logarithm of the distance) in brackets: 1.3–2.1 ms on the Dec-2007 baseline (1.1–1.6;
-  4.2 for a narrow interval that the search for jumps did not find then); 0.3–1 ms for a mean
-  on a normal baseline (0.2–0.4), 2.6–3.5 ms for one a hundred times narrower (1.8–2.5); 0.6–1.2
-  ms on a Student-$t$ baseline with three degrees of freedom (0.5–0.8); 3.3–6.2 ms on a skew-$t$
-  baseline with 2.05 or three degrees of freedom and for a log score on a Student-$t$ with five
-  (1.1–2.9), most of the difference in the quantiles of the tilt added as knots and the rest in
-  the check in eighths; 7–13 ms on a Cauchy baseline (6.4–8.3). A distribution-function value
-  takes 0.15 ms and a quantile 0.02–0.2 ms on a skew-$t$ baseline. The Dec-2007 synthesis with
-  one such scenario added takes 0.05 s, against 0.04 s without it.
+  in the logarithm of the distance) in brackets: 1.1–2.1 ms on the Dec-2007 baseline (1.1–1.5;
+  3.9 for a narrow interval that the search for jumps did not find then); 0.3–0.8 ms for a mean
+  on a normal baseline (0.2–0.4), 2.5–3.4 ms for one a hundred times narrower (1.8–2.5); 0.6–1
+  ms on a Student-$t$ baseline with three degrees of freedom (0.6–0.9); 1.6–4.3 ms on a
+  skew-$t$ baseline with 2.05 or three degrees of freedom and for a log score on a Student-$t$
+  with five (1.3–2.8), most of the difference in the quantiles of the tilt added as knots and
+  the rest in the check in eighths; 7–8 ms on a Cauchy baseline (6.5–8.8). On a skew-$t$
+  baseline a distribution-function value beyond the outermost knot takes about 0.013 ms, and a
+  quantile 0.02–0.1 ms, down to $10^{-300}$ (up to 0.7 s there before). The Dec-2007 synthesis
+  with one such scenario added takes 0.015 s, against 0.012 s without it (the densities fitted
+  beforehand).
 - In the evaluators: the quadrature mesh takes the tilt's knots and quantiles; the Monte Carlo
   evaluator computes the shared baseline once, as for tilts on percentiles.
 - Accuracy against closed forms: indicators against (6.6)–(6.7) ($10^{-9}$ in quantiles and ESS),

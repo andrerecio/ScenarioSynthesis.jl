@@ -28,6 +28,133 @@ code written for the one before.
 
   On the authors' data the mode does not move, but finding it takes under a second instead of
   a fraction of one (`docs/method/bvar.md`, §7.2).
+- **Quadrature no longer loses part of a shifted, scaled or truncated density.** `location_shift`
+  returns Distributions' `AffineDistribution` for any baseline other than a skew-t, and
+  `truncated` returns a `Truncated`. Quadrature cut such a distribution only at its own
+  quantiles, so a narrow part of a shifted mixture could fall inside a wide piece and leave the
+  design, with `converged = true`. A part with weight 1e-5 and standard deviation 1e-4 moved the
+  EMR by 2e-6; a far part with weight 1e-4 was lost whole. Both wrappers are now cut at the
+  points of the distribution inside them. The plots draw the jumps of a shifted tilt as steps at
+  the jump, not as slopes.
+- **Quadrature at an end of a support where a density is unbounded.** Beta(2, 0.6) and
+  Beta(0.5, 0.5) at 1, a gamma with shape below one moved off 0, and a density moved onto 0
+  (`Beta(2, 0.8) - 1`) made `discretize` throw. The density at such an end is now taken at the
+  nearest number inside the support where it is finite, and 0 outside the support. What lies
+  within one unit in the last place of the end cannot be resolved: the design has
+  `converged = false` when that changes a finite result by more than the tolerance. The
+  two-variable grid now accepts a reference marginal with a finite density at an end of its
+  support (`Uniform(0, 1)` against `Beta(2, 0.6)`), which it refused with an error.
+- **Quadrature with a far breakpoint or a much wider component.** A piece of the mesh far beyond
+  a density could have all its nodes where `∫ p_j²/p` had died out. N(0, 1.414²) against N(0, 1)
+  with a breakpoint at 1e6 had an ESS of 0.264 instead of 0.00449, with `converged = true`, and
+  one component's ESS depended on the others in the design. Pieces are now graded away from each
+  density. The mesh also stops where the log density of the reference can be computed, about
+  1e154 standard deviations out for a normal or a Student-t: a node beyond that flags the design
+  instead of giving an ESS of 0. In two variables each axis takes only the `breakpoints` within
+  its own range; a breakpoint meant for growth made an ESS up to 1.9% too large.
+- **The two-variable grid at strong correlation.** At correlations of 0.95 to 0.99 the EMR of a
+  shifted component was 1–4% too high, with `converged = true`. Each cell is now compared with
+  its four quarters and cut until they agree. Nodes are kept or dropped cell by cell, counting
+  the misclassification rates a cell holds as well as its masses, so rates of 1e-12 and below,
+  between densities far apart, are right too. The joint panel of the second paper does not
+  change (to 1e-13), but its design takes 0.31 s instead of 0.13 s, and its synthesis 0.5 s
+  instead of 0.27 s.
+- **Score tilts find the jumps of their scores, or say that they cannot.** A narrow interval in
+  an indicator score could fall between the points where jumps were looked for. The tilt then
+  matched its targets but its distribution function did not:
+  `tilt(baseline, (y -> 1.62 < y <= 1.72) => 0.15)` gave a `cdf` of 0.72 where it is 0.84, and
+  not monotone. Jumps are now looked for at a finer step, and again next to each jump found (two
+  jumps within one step were seen as one). **Each piece is integrated whole and in eighths, and
+  a disagreement is an error that asks for `breakpoints`.** Of 574 test intervals, 61 came out
+  wrong without a word before; one does now (narrower than a step and starting at a knot).
+  Smooth scores that level off (tanh, a logistic) no longer get spurious knots. Tilts on
+  `Beta(0.5, 0.5)` or `Arcsine` no longer stop with a `DomainError`; some bounded scores on
+  `Beta(0.3, 0.3)` and `Beta(2, 0.5)` are still refused, and the docstring of `tilt` says so.
+- **The far tails of score tilts keep their relative accuracy.** For a normal tilted twenty
+  standard deviations, `cdf` at 8 was 5e-15 for 2e-33, and `cquantile` at 1e-11 was 52 for 26.7.
+  On a Student-t baseline with three degrees of freedom, `logcdf` was short by a factor e^-7.5
+  1e20 scales out and by e^-100 1e60 out, and `quantile` at 1e-200 was 1.2e54 for 3.3e66. Towards
+  an end of the support at 0 (an exponential or gamma baseline) every quantile from 1e-150 down
+  came out 3.9e-132. Against exact answers they all now agree to 1e-9 down to probabilities of
+  1e-300, and `cdf` no longer underflows where `logcdf` is finite. A far quantile takes under
+  0.3 ms, where it took up to 0.7 s.
+- **`tilting_ess` of a score tilt.** It was 0 whenever its quadrature missed its tolerance near
+  the edge of where it exists (an ESS of 0.06 came out as 0). Where `∫ p_j²/p_0` diverges at a
+  finite end of the support (a gamma tilted on log y to half its shape or less) it was 1 or a
+  small positive number. It is now 0 exactly when that integral diverges, in a tail or at a
+  finite end, and it warns when the quadrature misses its tolerance. **An integral below 1, which
+  it cannot be, is an error.**
+- Building a score tilt costs more, mostly for the far quantiles of the tilt that are now among
+  its knots: 1.6–4.3 ms on a skew-t baseline with two or three degrees of freedom (1.3–2.8 ms
+  before), 0.3–0.8 ms for a mean on a normal baseline (0.2–0.4 ms), about the same on Student-t
+  and Cauchy baselines.
+- **Maximum-likelihood weights (`epsilon = 0`) are now found in cases where the search missed
+  them while reporting convergence.**
+  - With two nearly identical scenarios the search could leave one at zero and give its weight
+    to the other, with `converged = true` and `unique = true`.
+  - With a near copy of the baseline, the copy could keep weight while the baseline was tied
+    with another scenario: up to 2e-11 below the optimum in log EMR, with weights up to 0.065
+    apart. Some such problems instead ran to the limit of iterations.
+  - With a scenario 35 to 45 standard deviations from a normal reference, the Hessian of the EMR
+    was infinite and the search stopped with wrong weights, (0.5, 0.5, 0) instead of
+    (0.641, 0.359, 0) in one case, and a warning.
+
+  The posterior-mode weights (the default) do not change, and no number of either paper changes.
+  Between scenarios about 1e-5 apart or closer, how the weight is split is still not determined;
+  `redundant` lists such pairs (implementation §4.5).
+- **`plot_contours` no longer draws a region of highest density wrong.** A range that cut a
+  region was drawn with a level too low: on the default range, from the 1st to the 99th
+  percentile of each variable, the region of 95 percent of a normal distribution held 95.65
+  percent. The default range is now widened where a region goes beyond it, with as many more
+  points as it is wider, up to four times its width; a region that goes further is refused (the
+  region of 99 percent with tails as heavy as a Cauchy distribution's). **A range given in
+  `limits` that cuts a region is now an error, and so is a grid too coarse for a density**: one
+  whose cells add up to more than the whole distribution, or to less than its range holds. The
+  same holds for the two-variable panels of `plot_synthesis` and `plot_scenarios`. With the
+  default probabilities (0.5, 0.9) the figures of the documentation do not change.
+- **`fit_skewt` reaches the optimum when the shape ends on its bound.** With the shape at −30 or
+  30 the search stopped short of the best degrees of freedom, once with `converged = true` and a
+  residual 17 percent too high. A slow search at one point of the profile over the degrees of
+  freedom, far from the optimum, marked the whole fit as not converged; `converged` is now that
+  of the search that gives the result. On noisy percentiles fits are about four times faster.
+  The fits of the case studies move by less than 1e-7 of their values (implementation §4.2).
+- **`fit_bvar` says when the mode of a hyperparameter is on a bound of its range, and
+  `bvar_draws` samples such a posterior.** This happens when the posterior rises up to an end of
+  the range: `alpha` at 5 with `estimate_alpha = true`, `mu` at 50 on white noise with flat
+  hyperpriors, `psi` with data in units far from those its prior assumes. The mode used to be
+  reported just inside the bound, with `converged = true` and no message, and its curvature was
+  rounding noise: chains of `alpha` hardly moved, and with `psi` on its bound 4 proposals in
+  10,000 were accepted. `fit_bvar` now puts such a hyperparameter on the bound and names it in a
+  warning. Its curvature is by one-sided differences, and no less than the square of the slope
+  with which the posterior falls from the bound; no standard deviation of the proposal is above a
+  quarter of the range of its hyperparameter. Fits with every mode inside its range, among them
+  the run of the second paper, get the same curvature as before; with `estimate_alpha = true`
+  the limit on the proposal usually binds for `alpha` (`docs/method/bvar.md`, §7.2, §7.3).
+- **A skew-t with `Float32` parameters now works throughout.** Its `quantile`, `cquantile` and
+  `median` threw a `MethodError`, and so did everything that needs them: `location_shift` of a
+  skewed one, draws from a copula with such a marginal, and `synthesize` with such a reference.
+  `tilt` and `synthesize` with such a baseline failed too. A function of the outcome is now
+  computed in the type of the parameters widened to that of its argument when that is `Float32`
+  or `Float64`; at `Float64` points a `SkewT{Float32}` gives exactly what the same parameters give
+  as `Float64`. `SkewT(ξ, ω, α)` with `Float32` arguments is a `SkewT{Float32}`. `Float64`
+  parameters at a `BigFloat` point still give a `Float64`, as before.
+- `quantile` and `cquantile` of `SkewT` are finite wherever the quantile is. They were `-Inf` at
+  the smallest positive probability, `nextfloat(0.0)`, and for quantiles beyond about 9e307. For
+  `ν < 1` far quantiles were wrong: `p = 1e-100` with `ν = 0.5` gave −9.5e153 for every `α`,
+  where the quantile is −1.0e199 for `α = 0`. No other `Float64` result changes, to the last bit.
+- `redundant`: the documentation now says what `atol` means for two tilted scenarios. It said
+  that `1e-6` flags medians about 0.004 baseline standard deviations apart and that `1e-3` is
+  about the authors' rule, which holds for a scenario against its baseline and for shifts. Two
+  tilts on the median jump at their medians, and the EMR between them falls linearly with the
+  distance: on the December 2007 baseline, medians at −0.35 and −0.345 give 7.6e-4.
+  Methodology §6.4 gives it in closed form, (6.9).
+- The README and the home page no longer say that the quick start gives Table 4 to the last
+  digit it prints. It gives 67 of its 74 numbers to the printed digit, 6 within one unit of the
+  last digit, and one, the backstop's IS%, 1.3 units away. Methodology §10.5 gives these counts
+  for each panel and lists the twelve numbers of the paper that are further away.
+- For contributors: test discovery is limited to `test/` by a root `JuliaTestItems.toml`, so
+  that a worktree of the repository under `.claude/` does not put its tests in place of ours.
+  The test environment needs TestItemRunner 1.3.
 - `scripts/risks_figures.jl` now draws the synthesis with the maximum-likelihood weights, as
   the second paper's Figures 4, 6 and 9 do. It drew the posterior mode, which the paper's
   tables report. Against the Tealbook reference of 2018 the synthesis is now the baseline, as

@@ -256,7 +256,21 @@ Facts that are easy to get wrong:
   50). Near zero the shape is weakly identified too; `fit_skewt` returns exactly 0 when that fits
   as well.
 - `fit_skewt` names its parameters in ASCII (`location`, `scale`, `shape`, `dof`) and returns a
-  `SkewTFit`; the distribution is `.distribution`.
+  `SkewTFit`; the distribution is `.distribution`. Its search (`_levenberg_marquardt`) holds a
+  variable on a bound whose gradient points outward and solves the step for the other, and
+  corrects the length of an accepted step by a parabola; `converged` is that of the final search
+  only. Do not go back to clamping the full step (with the shape at ±30 it stopped short, once
+  with a residual 17% too high) or drop the correction (Gauss–Newton's step in the shape is
+  twice too long where residuals are large).
+- `SkewT` computes in its parameter type widened to its argument's only when the result is
+  `Float32` or `Float64` (`_evaltype`, `_standardised`); otherwise in the parameter type, with
+  `(x − ξ)/ω` or the probability rounded to it. StatsFuns has its Student-t functions for those
+  two types only. At `Float64` points a `SkewT{Float32}` is the `Float64` distribution bit for
+  bit, which is what makes its tilts and syntheses work. In the quantile solver keep literals in
+  the parameter type (`one(T) / 2`): a `Float64` `1 / 2` turned `Float32` quantiles into
+  `Float64` ones. StatsFuns' `Float32` `tdistinvcdf` is −Inf from p = 1e-20 at ν = 1, so the
+  bracket is widened from its finite end (`_widen_and_solve`) with the ends stopped at
+  `floatmax`; bisection from `-floatmax(Float64)` would need more than its 200 iterations.
 - Entropic tilting of an unbounded score (a mean) does not exist for a Student-t-type baseline.
   `tilt` refuses it with an explanation; there is deliberately no option to force it. The check
   is on the tail of the integrand (`_integrable_end` in `score_tilt.jl`), not on whether a
@@ -272,17 +286,46 @@ Facts that are easy to get wrong:
   `Vector{Any}` so that a new anonymous function compiles nothing anew; keep it that way.
 - Adaptive quadrature does not see a jump that falls between its nodes. `ScoreTilt` locates the
   jumps of its scores itself (`_jumps`) and makes them knots; a tilt on an indicator had its
-  median wrong by 2e-4 before that. Kinks, and two jumps very close together, still need
-  `breakpoints`.
+  median wrong by 2e-4 before that. Each gap between knots is searched in 64 steps, and the
+  search is repeated next to the jumps it found (`_find_jumps!`, at most eight passes): one pass
+  finds only one step of a staircase of two jumps in one step, and nothing else shows the miss
+  (the masses agree, the distribution function is wrong by 4e-4). A change of up to eight units
+  in the last place is rounding, not a jump (`_JUMP_ROUNDING`): tanh, logistics and Φ level off
+  in single ulps. `_tabulate` integrates each piece whole and in eighths and refuses the tilt
+  when they disagree; do not drop that check to save time, it turns a missed interval into an
+  error. It skips pieces narrower than 512 ulps and pieces that end where the baseline density
+  is infinite (Beta(1/2, 1/2) at 1). Kinks are not looked for, and an interval narrower than a
+  step that starts at a knot can still be missed: both need `breakpoints`.
 - A `ScoreTilt` can have a tilting ESS of exactly 0 and still be a proper density (a gamma or
   Laplace baseline tilted far enough): the square of the density ratio is not integrable.
+  `tilting_ess` is 0 exactly when `_integrable_end` (in a tail) or `_integrable_bound` (at a
+  finite end: a gamma tilted on log y to half its shape or less) says the integral diverges. The
+  integral is taken in a log-stretched variable beyond the outer knots and in the logarithm of
+  the distance from a finite end, relative to the largest value met (`_log_stretched_integral`).
+  A missed tolerance warns; an integral of 0, NaN or below 1 is an error, never an ESS of 0 or
+  1. The quadrature evaluator's `ess` gives a huge finite cross moment in the finite-end case
+  instead (below): the two differ on purpose.
+- The knots of a `ScoreTilt` include quantiles of the tilt itself (`_unresolved_quantiles`), not
+  only of the baseline. Beyond the outermost knot towards an infinite end, `cdf`, `ccdf` and
+  their logarithms come from `_log_tail`, relative to the density at the point, whatever the
+  size of the probability; far quantiles are searched on the logarithm of a distance (to a
+  finite end, or from inside the outer knot), not on y (`_tail_point`). A quadrature from −∞ in
+  the outcome lost e^-100 at 1e60 on a Student-t with three degrees of freedom, and quantiles of
+  an exponential stopped at 4e-132. Test far tails against exact answers, not against the
+  tilt's own inverse: a tanh tilt is the baseline times a constant beyond |y| = 20, and a tilt
+  of an exponential or a gamma on y is an exponential or a gamma. Those far quantiles make a
+  score tilt on a skew-t baseline with few degrees of freedom 1.5–2 times as costly to build as
+  in 0.3.0 (implementation §4.3).
 - The shell guard also blocks long heredocs that append Julia code to a file; write test files
   with the file tool.
 - Plots: Makie is a weak dependency. Everything that can be tested without it (where a curve is
   evaluated, the range) is in `src/plots.jl`; the extension only draws. A new distribution type
   with jumps needs a `_jump_points` method there, or its jumps are drawn as slopes. The ends of
   a bounded support are deliberately not jump points: `pdf(Gamma(0.5), nextfloat(0.0))` is
-  about 1e161 and would set the scale of the plot.
+  about 1e161 and would set the scale of the plot. The wrappers of Distributions look inside
+  (below); a jump of the inner distribution mapped by `μ + σv` can miss the wrapper's jump by an
+  ulp, because the wrapper evaluates at a rounded `(x − μ)/σ`, so `_mapped_jump` moves it onto
+  the jump.
 - `mean`, `var`, `skewness`, `kurtosis` of `PercentileTilt` and `ScoreTilt` are computed by
   quadrature (`src/distributions/moments.jl`; `test/test_moments.jl`), with the conventions of
   Distributions.jl when a moment does not exist (`NaN`; `Inf` for a variance with a finite mean
@@ -312,7 +355,11 @@ Facts that are easy to get wrong:
   away (ten of them effective sample sizes relative to the reference, six of those in Table 5).
   All twelve are within the sampling error of the authors' procedure (methodology §10.5). A
   change that moves these counts has changed a result; the test of
-  `scripts/replicate_paper.jl` pins them.
+  `scripts/replicate_paper.jl` pins them. The README and `docs/src/index.md` give the counts of
+  the Dec-2007 panel of Table 4 (67/6/1), and that test checks the two pages against them:
+  change the three together.
+- The tables of the replication scripts hold NaN by design (blank cells), and `A != B` is true
+  for two identical such tables. Compare them with `!isequal`, or only on cells never NaN.
 - One rule counts closeness for both papers (`agreement`, the same function in the two
   replication scripts; the author's decision of 3 December 2026): the distance between the
   published number and the *unrounded* exact value, in units of the last printed digit — at most
@@ -331,7 +378,22 @@ Facts that are easy to get wrong:
   of its rules exist because of failures found by testing (implementation §4.5): the relative step
   tolerance, taking unmeasurably short steps on trust, and requiring a measurable gain before
   releasing a weight from zero. Do not simplify them away; the adversarial cases are in
-  `test/test_weights.jl`.
+  `test/test_weights.jl`. Near copies make the objective so flat that a wrong configuration can
+  have every multiplier within 1e-9. The solver then tries two more moves, each only where both
+  the quadratic model and the objective find a measurable gain: releasing a tie
+  (`_flat_untie`, `_flat_release`) and moving weight from one component alone to another
+  (`_flat_move!`). A release must be predicted for the step `_nudge!` actually tries, and a
+  refused release must not reset the count of blind steps (it did, and the search cycled to
+  maxiter). In `_newton_direction` the step of the block with the largest terms comes from the
+  sum constraint: for a component of curvature 1e-211 the direct difference had the wrong sign.
+  Between two components about 1e-5 apart (L1) or closer, how the weight is split is not
+  identified: a copy can hold 0.06 of it at a cost below what is measurable (implementation
+  §4.5).
+- In `_emr_derivatives!`, where `β_i + F_i` is below `sqrt(floatmin)`, the Hessian term is formed
+  as `2 v_j v_k` with `v = (b / s) m / sqrt(s)`. Do not fold it back into `w2 = 2 w1 / s`: for a
+  component about 38 sd out in a normal reference `s` is subnormal and `w2` overflows (the
+  Hessian had −Inf and NaN, and the weights came out wrong). Above the threshold the arithmetic
+  is the old one, kept for speed.
 - The keyword is ASCII `epsilon`, on purpose: `\epsilon` in the Julia REPL gives `ϵ`, not `ε`.
 - `≈` on vectors compares the Euclidean norm of the difference, and on Julia 1.13 ignores the
   `norm` keyword. Tests that mean "each element within tol" use an explicit helper (`within`).
@@ -361,10 +423,29 @@ Facts that are easy to get wrong:
   `test/test_montecarlo.jl` ("what a sample cannot see") pin these cases; they are documented
   pitfalls, not bugs to fix in the evaluator.
 - Quadrature returns a huge finite cross moment (ESS about 1e-283), not `Inf`, when `∫ p_j²/p`
-  diverges at a finite end of the support; only divergence in an infinite tail gives exactly 0.
+  diverges as a power at a finite end of the support; only divergence in an infinite tail gives
+  exactly 0. A logarithmic divergence there (Beta(0.5, 2) against a normal, near 0) gives a
+  plausible-looking ESS, 0.004, with `converged = false`.
 - A new distribution type with jumps or a nested baseline needs a `_mesh_points!` method in
   `src/evaluation/quadrature.jl` (see the one for `PercentileTilt`), or quadrature will find the
-  jumps the slow way.
+  jumps the slow way. `location_shift` of anything but a skew-t returns Distributions'
+  `AffineDistribution`, and `truncated` a `Truncated`: both have `_mesh_points!` and
+  `_jump_points` methods that look through to the distribution inside (without them a narrow
+  part of a shifted mixture lost its mass with `converged = true`). A new wrapper type needs the
+  same two methods.
+- `AffineDistribution` evaluates its base at a rounded `(x − μ)/σ` and does not check its own
+  support. Next to a moved end where the base is unbounded, `logpdf` is `+Inf` on a whole run of
+  numbers, outside the support too (Beta(2, 0.5) − 1: from −5.6e-17 to 1.1e-16). `_finite_near`
+  gives a node outside `[minimum(d), maximum(d)]` density 0 and searches only towards the
+  inside, doubling and then bisecting, for the first number where the density is finite. Do not
+  go back to doubling on both sides (it steps over the support), and do not clamp nodes into
+  their piece and drop pieces with no number inside (that lost 1.7e-8 of the mass of
+  Beta(2, 0.6)). What lies within one unit in the last place of such an end cannot be resolved.
+- When halving gives up (depth 40, a piece with no number inside, the piece limit) the quadrature
+  records which integrals disagree, and `_settle!` decides `converged` at the end: a `∫ p_j²/p`
+  that came out infinite does not count. A density taken further than the next number from its
+  node (`_Panel.near`) clears `converged` at once; it is the only signal for a moved end where
+  numbers are dense.
 - Exported names avoid `density` (Makie and StatsPlots export it): `scenario_density`. Inside
   `synthesize` the keyword `backstop` hides the function `backstop`; the body calls
   `_build_backstop`.
@@ -372,6 +453,17 @@ Facts that are easy to get wrong:
 - In the quadrature evaluator the rounding-noise floor applies to the `C` integrals only. Any
   change to the refinement test must keep the captured masses at 1 to the tolerance for densities
   of very different widths (`test/test_evaluation.jl`).
+- Quadrature grades its mesh (`_grade!`, `_tail_width`): beyond the 1e-11 quantiles of each
+  density no piece is more than `_GRADE = 16` times as wide as its distance from them plus an
+  eighth of their range. A far breakpoint or a much wider component used to leave a piece whose
+  nodes all lay beyond where `∫ p_j²/p` had died out (ESS 0.264 instead of 0.00449, converged).
+  Do not remove it; a factor of 8 was as accurate but changed a design of [P]. Score tilts grade
+  their knots the same way. The log density of a normal, Student-t or skew-t is −Inf beyond about
+  1.3e154 standard deviations (the outcome is squared) while a slightly wider component's is
+  still finite: `_grade!` places no point there. At a node inside the reference's support where
+  its log density is −Inf and a component's is not, `_overflowed!` leaves out the components
+  whose density is 0 in floating point and flags the design. The flag is expected for
+  breakpoints between 1e154 and 1e156; the values are right.
 
 And for the second paper:
 
@@ -419,25 +511,43 @@ And for the second paper:
   pieces of the one-variable quadrature on the marginals, tail extension included*. A first
   version cut at quantiles and had `∫ p_j²/p` wrong in the fifth digit for a distant component:
   that integral lives beyond where either density has mass. `C[j, j]` is set to `Inf` when a
-  marginal's is (χ² cannot decrease when a variable is added). It is not adaptive in two
-  dimensions; it reports `converged = false` when masses or the outermost pieces fail 1e-6.
+  marginal's is (χ² cannot decrease when a variable is added). Each axis takes only the
+  `breakpoints` within its own range. Each cell is compared with its four quarters
+  (`_quarters_tracked!`, `_grid_agree`) and cut up to `_GRID_MAX_DEPTH = 8` times: at
+  |ρ| ≥ 0.95 the densities differ along a band about 1/|Σ⁻¹δ| wide, and without the cuts the EMR
+  of a shifted component was 1–4% off with `converged = true`. Nodes are kept or dropped cell by
+  cell, counting the cell's masses and misclassification rates (`_GRID_DROP_SHARE` times rtol of
+  a total); do not go back to a floor on the mass at each node, which dropped the cut cells and
+  made rates of 1e-12 and below up to 99.9% low. `converged = false` when a cell cannot be
+  resolved in eight cuts, when the dropped cells hold more than rtol of a total, when a mass is
+  not 1 to 1e-6, or when the outermost pieces hold a share of a mass or a rate. On the joint
+  panel of [P2] no cell is cut but most are compared: the design takes 0.31 s instead of 0.13 s.
 - Quadrature for joint distributions is for two variables and for distributions built on a
   copula (and mixtures of them); anything else, and three or more variables, goes to
   `MonteCarlo`, and the error message says so. Sample ESS on few draws is noisy (70.2 exact,
   65.8 on 2×10⁴ draws for one component) while the weights are within 0.002.
 - A closure that captures a variable assigned in two branches is boxed, and every call
   allocates: `SkewT`'s `_loglower` was eight times slower for that reason until its two
-  integrals were moved to functions of their own. The same care applies in `grid.jl`
-  (`_grid_integrals`, `_grid_keep` are function barriers; `logmass` is a `Vector{Matrix}` and
-  not a tuple, on purpose).
+  integrals were moved to functions of their own. The same care applies in `grid.jl`, where
+  `_node_logdensity`, `_node_logmass!` and `_track!` are function barriers.
+- A node of the grid at or beyond an end of a marginal's support, where the tail log probability
+  is −Inf, has density 0 (`_at_end`): the axis pieces go down to one ulp next to an end where a
+  density is unbounded, and half their nodes round onto it.
 - `SynthesisResult.variables` is `[""]` for one variable; percentile columns of the table are
   then `P15`, `P50`, …, and `P15_<variable>` for several (a `Symbol` with spaces if the name has
   them: `table[Symbol("P50_GDP growth")]`).
 - A joint density cannot be tilted (M9): a scenario of several variables is a shift or a full
   distribution, and the backstop of a joint baseline is built variable by variable with the
   baseline's copula — the package's own construction, [P2] defines none.
-- `plot_contours` draws regions of highest density and refuses a range that does not hold the
-  probability asked for, rather than drawing a wrong outline; widen `limits` or lower `probs`.
+- `plot_contours` draws regions of highest density. Rather than draw a wrong outline it refuses a
+  range given in `limits` that cuts a region or holds less than its probability, and a grid too
+  coarse for a density: cells that add up to more than 1, or to less than the range holds by the
+  marginals. The tolerance is half a percent plus half a cell times each jump of a marginal
+  (without that allowance a strong tilt is refused). The default range (1st–99th percentile of
+  the marginals) is widened instead, with as many more points as it is wider, up to four times
+  its width (`_WIDEN_MAX`): at a fixed number of points the levels of heavy-tailed densities came
+  out wrong. `_widen_to_regions` and `_contour_limits` return the range and the number of
+  points: draw with both.
 
 And for the vector autoregression:
 
@@ -478,7 +588,17 @@ And for the vector autoregression:
 - The mode is that of the posterior in the hyperparameters themselves; the logit transform is
   only the optimiser's parametrisation and its Jacobian is not part of the objective. The
   curvature for the sampler is a finite-difference Hessian in the hyperparameters at the mode,
-  and the step is `2.38 / √q` of it times `scale`.
+  and the step is `2.38 / √q` of it times `scale`, with no standard deviation above a quarter of
+  the range of its hyperparameter.
+- A hyperparameter whose posterior rises up to a bound of its range has its mode on the bound,
+  which the search in logits cannot reach (it stops 1e-5 to 1e-10 of the range inside).
+  `fit_bvar` moves it onto the bound only if the posterior still rises up to it, warns and names
+  it, and keeps `converged = true` (`_onto_bounds!`). Its row of the Hessian is by one-sided
+  differences, and its diagonal entry is no less than the square of the slope with which the
+  posterior falls from the bound (bvar §7.2): central differences next to a bound gave rounding
+  noise, and without the slope a fit with data in tiny units froze. Tests of fits expected to
+  have an interior mode wrap `fit_bvar` in `@test_logs`, so that a mode drifting onto a bound
+  fails the test.
 - `bvar_draws` keeps every coefficient (a gigabyte for 34 variables, 5 lags, 20,000 draws);
   `bvar_forecast(fit, horizon)` samples and simulates without keeping them. For the run of
   [P2]: `fit_bvar(Y; lags = 5, single_unit_root = false, estimate_psi = false)`.
