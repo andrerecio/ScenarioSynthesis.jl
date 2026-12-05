@@ -18,6 +18,22 @@
     @test isempty(_jump_points(Gamma(2, 1)))
     # A tilt on scores finds the jump of its score, to the neighbouring number.
     @test any(x -> abs(x + 0.35) < 1e-14, _jump_points(tilt(baseline, (y -> y < -0.35) => 0.5)))
+    # Through Distributions' wrappers: a tilt moved (as `location_shift` moves it), scaled by −1,
+    # truncated. A bound inside the support of the untruncated density is a jump too; an end of
+    # that support is not.
+    @test only(_jump_points(location_shift(crunch, 1.0))) ≈ 1.0 atol = 1e-15
+    @test _jump_points(-1.0 * crunch) == [0.35]
+    @test sort(_jump_points(truncated(wide; lower = -3.0, upper = 2.0))) == [-3.0, -1.0, 1.3, 2.0]
+    @test _jump_points(truncated(Gamma(0.5, 1.0); lower = 0.0, upper = 2.0)) == [2.0]
+    @test isempty(_jump_points(location_shift(Gamma(0.5, 1.0), 2.0)))
+    # The step is drawn at the moved jump, with the two sides of the density next to it.
+    moved = location_shift(crunch, 1.0)
+    jump = only(_jump_points(moved))
+    xs, ys = _curve(pdf, moved, -5.0, 7.0, 15)
+    left, right = findfirst(==(prevfloat(jump)), xs), findfirst(==(nextfloat(jump)), xs)
+    F = cdf(baseline, -0.35)
+    @test ys[left] ≈ pdf(baseline, -0.35) * 0.5 / F rtol = 1e-10
+    @test ys[right] ≈ pdf(baseline, -0.35) * 0.5 / (1 - F) rtol = 1e-10
 
     # The grid, plus the two neighbours of each jump inside the range — and only those.
     xs = _curve_points(crunch, -6.0, 8.0, 15)

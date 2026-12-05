@@ -159,6 +159,19 @@ _jump_points(d::Distributions.AbstractMixtureModel) =
     mapreduce(_jump_points, vcat, Distributions.components(d); init = Float64[])
 _jump_points(d::PercentileTilt) = vcat(d.values, _jump_points(d.baseline))
 _jump_points(d::ScoreTilt) = vcat(filter(isfinite, d.knots), _jump_points(d.baseline))
+# Moved and scaled, as `location_shift` leaves anything but a skew-t: the jumps of the base, mapped.
+_jump_points(d::Distributions.AffineDistribution) = Float64[d.μ + d.σ * x for x in _jump_points(d.ρ)]
+# Truncated: the jumps of the untruncated density between the bounds, and the bounds that lie
+# inside its support, where the density is finite on both sides.
+function _jump_points(d::Distributions.Truncated)
+    lo, hi = Float64(minimum(d)), Float64(maximum(d))
+    inner = filter(x -> lo < x < hi, _jump_points(d.untruncated))
+    base = d.untruncated
+    for bound in (d.lower, d.upper)
+        bound !== nothing && minimum(base) < bound < maximum(base) && push!(inner, Float64(bound))
+    end
+    return inner
+end
 
 # Abscissas for drawing a function of `d` between `lo` and `hi`: an even grid, and the two
 # neighbouring numbers of every jump, so that a jump is drawn as a vertical step.

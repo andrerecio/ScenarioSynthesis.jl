@@ -1405,7 +1405,9 @@ scenario inside the uncertainty of the baseline; the first best is a full predic
 for each scenario.
 
 In the package: `location_shift(baseline, m)`, and `Scenario(name; median = m, method = :shift)`.
-The shift is defined for any baseline, not only a skew-t.
+The shift is defined for any baseline, not only a skew-t. Any other baseline comes back wrapped
+by Distributions (`AffineDistribution`); quadrature and the plots look through the wrapper to the
+parts of a mixture and the jumps of a tilt.
 
 ### 12.3 Residual divergence
 

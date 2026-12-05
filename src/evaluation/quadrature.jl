@@ -89,6 +89,32 @@ function _mesh_points!(points::Vector{Float64}, d::Distributions.AbstractMixture
     return points
 end
 
+# A distribution moved and scaled, μ + σX: what `location_shift` makes of anything but a skew-t,
+# and what Distributions makes of `d + c` and `c * d`. The points of X, mapped, so that the
+# methods for mixtures and tilts apply through the wrapper. A negative σ reverses their order,
+# which does not matter: the quantile levels are taken in both tails.
+function _mesh_points!(points::Vector{Float64}, d::Distributions.AffineDistribution,
+                       levels::Vector{Float64})
+    for x in _mesh_points!(Float64[], d.ρ, levels)
+        push!(points, d.μ + d.σ * x)
+    end
+    return points
+end
+
+# A truncated distribution: the points of the untruncated one between the bounds, the bounds,
+# and its own quantiles, which are where its mass is when the bounds keep only a tail.
+function _mesh_points!(points::Vector{Float64}, d::Distributions.Truncated, levels::Vector{Float64})
+    lo, hi = Float64(minimum(d)), Float64(maximum(d))
+    for x in _mesh_points!(Float64[], d.untruncated, levels)
+        lo < x < hi && push!(points, x)
+    end
+    for u in levels
+        push!(points, quantile(d, u), cquantile(d, u))
+    end
+    push!(points, lo, hi)
+    return points
+end
+
 # A tilted density has jumps at its targets, and follows its baseline in between.
 function _mesh_points!(points::Vector{Float64}, d::PercentileTilt, levels::Vector{Float64})
     _mesh_points!(points, d.baseline, levels)

@@ -192,6 +192,45 @@ end
     @test 0 < emr(heavy, [0.99, 0.01]) < 0.5
 end
 
+@testitem "Evaluation: moved, scaled and truncated densities" tags = [:evaluation, :shift] setup = [EvaluationSetup] begin
+    # Distributions wraps a mixture that is moved, scaled or truncated, and `location_shift` moves
+    # anything but a skew-t that way. A part 10⁴ times narrower than the rest, with weight 1e-5,
+    # falls between the quantiles of the whole: it is resolved through the wrapper, as in the
+    # mixture itself. Before, its mass left the design with `converged = true`.
+    spiky = MixtureModel([Normal(0, 1), Normal(0.3, 1e-4)], [1 - 1e-5, 1e-5])
+    reference = Normal(0.5, 1.2)
+    exact = emr_direct(reference, spiky, 0.3 - 1e-3, 0.3, 0.3 + 1e-3)
+    moved = location_shift(spiky, median(spiky) + 0.5)
+    @test moved isa Distributions.AffineDistribution
+    for (p, f) in ((reference, spiky), (reference + 0.5, moved), (Normal(-0.5, 1.2), -1.0 * spiky))
+        design = discretize(p, [f])
+        @test design.converged
+        @test captured_mass(design)[1] ≈ 1 atol = 1e-10
+        @test emr(design, 1) ≈ exact atol = 1e-10
+    end
+    for (f, cuts) in ((truncated(spiky; lower = -5), (-5.0, 0.3 - 1e-3, 0.3, 0.3 + 1e-3)),
+                      (truncated(spiky; upper = 0.30005), (0.3 - 1e-3, 0.3, 0.30005)))
+        design = discretize(reference, [f])
+        @test design.converged
+        @test captured_mass(design)[1] ≈ 1 atol = 1e-10
+        @test emr(design, 1) ≈ emr_direct(reference, f, cuts...) atol = 1e-10
+    end
+    # A scenario moved from a mixture baseline, as `Scenario(...; method = :shift)` makes it.
+    baseline = MixtureModel([Normal(0, 1), Normal(5, 1e-4)], [1 - 1e-4, 1e-4])
+    @test captured_mass(discretize(Normal(0.5, 2), [location_shift(baseline, 1.0)]))[1] ≈ 1 atol = 1e-10
+
+    # A tilt moved is a tilt of the moved baseline, with its jump moved: the same density, cut at
+    # the same points, so the same design. Before, only the wrapper's quantiles cut it.
+    skewt = SkewT(1.3, 1.146, 0.0, 50.0)
+    moved = location_shift(tilt(skewt, 0.5 => -0.35), 1.0)
+    direct = tilt(location_shift(skewt, 1.3 + 1.35), 0.5 => 1.0)
+    p = SkewT(1.0, 1.5, 0.3, 5.0)
+    a, b = discretize(p, [moved]), discretize(p, [direct])
+    @test emr(a, 1) ≈ emr(b, 1) atol = 1e-12
+    @test ess(a, 1) ≈ ess(b, 1) rtol = 1e-10
+    @test length(a.β) == length(b.β)
+end
+
 @testitem "Evaluation: the design" tags = [:evaluation] setup = [EvaluationSetup] begin
     reference = SkewT(2.7, 2.2, -0.5, 3.4)
     components = [SkewT(m, 1.1, 0.0, 50.0) for m in (1.3, -0.35, 1.9)]

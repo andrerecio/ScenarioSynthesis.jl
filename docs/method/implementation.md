@@ -491,7 +491,12 @@ $\beta_i$, mass matrix $M$; $\pi_{pf}(\alpha)=\sum_i\beta_iF_i/(\beta_i+F_i)$ wi
   0.15, 0.02, $10^{-3},10^{-5},\dots$ down to a tenth of the tolerance in both tails, plus finite
   support ends, plus user breakpoints; the parts of a `MixtureModel` are cut one by one. Cutting at
   each density's own quantiles is what keeps a narrow density from falling between the nodes of a
-  wide piece.
+  wide piece. Distributions' wrappers are looked through: a moved or scaled distribution
+  (`AffineDistribution`, which `location_shift` makes of anything but a skew-$t$) is cut at the
+  points of its base, mapped; a `Truncated` one at the points of the untruncated distribution
+  between its bounds, its bounds and its own quantiles. Without this a part of a shifted mixture
+  $10^4$ times narrower than the rest lost its mass, up to its whole weight, with
+  `converged = true`.
 - **Refinement.** Gauss–Legendre of fixed order on each piece (12 nodes by default), compared with
   the same rule on the two halves; a piece is halved until the masses, the per-component EMR, the
   EMR of the equal-weight mixture and the diagonal of $C$ agree to `rtol` relative to their totals.
@@ -679,7 +684,9 @@ separate polish.
 - **Jumps.** A tilted density has jumps, and an even grid draws a jump as a slope. The curve is
   evaluated on the grid and at the two neighbouring floating-point numbers of every jump
   (`_jump_points`: the targets of a `PercentileTilt`, the knots of a `ScoreTilt`, those of the
-  parts of a mixture), so that jumps are vertical. This part needs no plotting package and is
+  parts of a mixture, those of the base of a moved or scaled distribution, mapped, and those of a
+  truncated one between its bounds, with the bounds that lie inside the untruncated support), so
+  that jumps are vertical. This part needs no plotting package and is
   tested without one. The ends of a bounded support are not treated as jumps: next to one a
   density can be unbounded (a gamma with shape below one), and a point that close would set the
   scale of the plot.
@@ -717,7 +724,8 @@ joint distributions in `montecarlo.jl`, `scenario.jl`, `synthesis.jl`, `plots.jl
 `test/test_shift.jl`, `test_copula.jl`, `test_risks.jl`, `test_plots.jl`).
 
 - **Shift.** `location_shift(d, m)` returns `d` moved by `m − median(d)`: a `SkewT` with another
-  location for a `SkewT`, Distributions' affine wrapper otherwise. The median of a symmetric
+  location for a `SkewT`, Distributions' affine wrapper otherwise, which the quadrature mesh and
+  the plots look through to the parts of a mixture and the jumps of a tilt. The median of a symmetric
   skew-$t$ is taken to be its location, so that a forecast is hit exactly and a scenario with
   the forecast of the baseline is the baseline object itself. A scenario keeps the forecast, not
   the density (`_LocationShift`), and becomes a density when it meets a baseline, like a tilt.
