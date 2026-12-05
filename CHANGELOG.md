@@ -18,6 +18,16 @@ code written for the one before.
   shifted marginals to them. A marginal whose log tails still round is refused with an error.
   `logcdf` and `logccdf` of `PercentileTilt` and `ScoreTilt` are now finite in the far tails.
   No number of either paper changes (methodology §12.4).
+- **`fit_bvar` now finds the mode in cases where it used to miss it.** On many random walks it
+  stopped on the lower bound of `lambda` and still reported convergence. Where the posterior
+  has two modes, it found the one nearer the starting values even when the other was far
+  higher. The search now:
+  - scales its first step and limits the size of every step;
+  - takes a step only if it lowers the objective;
+  - also starts from the highest points of a coarse grid.
+
+  On the authors' data the mode does not move, but finding it takes under a second instead of
+  a fraction of one (`docs/method/bvar.md`, §7.2).
 
 ## 0.3.0 — 2026-12-03
 
