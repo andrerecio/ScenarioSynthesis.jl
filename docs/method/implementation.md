@@ -508,16 +508,18 @@ $\beta_i$, mass matrix $M$; $\pi_{pf}(\alpha)=\sum_i\beta_iF_i/(\beta_i+F_i)$ wi
   below one and set to infinity otherwise. This is what returns ESS $=0$ for a divergent $\int
   p_j^2/p$ and the right value just short of divergence.
 - **Grading.** Beyond the outermost cuts of each density, and of each part of a mixture, no
-  piece is more than 8 times as wide as its distance from them plus an eighth of the range
+  piece is more than 16 times as wide as its distance from them plus an eighth of the range
   between them. A wider piece is cut where the tail extension would cut: one, three, seven, …
   eighths of that range beyond the outermost cut. The first piece of each tail is bounded in the
   same way. Without this, a far breakpoint or a much wider component left one piece whose 12
   nodes all lay beyond where $\int p_j^2/p$ had died out, and the piece and its halves agreed on
   nothing: the ESS of $N(0,1.41421^2)$ against $N(0,1)$ came out 0.264 instead of 0.00449, with
   `converged = true`, and one component's ESS depended on the others in the design. Of the
-  designs of the two papers one changes: in December 2018 against the Outlook-at-Risk reference,
-  a piece of the reference's tail just beyond the components is cut in three. Its results move
-  by $10^{-14}$. The cost is two quantiles of each density, about 2% of a design.
+  designs of the two papers' tables, those of [P2] against the Outlook-at-Risk reference of
+  December 2018 change: in one variable from 1,128 nodes to 1,176, results moving by
+  $2\times10^{-12}$; in two from 434,680 to 443,332, by $10^{-13}$. The cost is two quantiles
+  of each density, 2–4% of a design of one variable. The factor was 8 at first: as accurate in
+  the tests, but it changed a design of [P] too and gave the joint grid 530,960 nodes.
 - **Logs.** $C$ is accumulated as $\Delta\exp(\log p_j+\log p_k-\log p)$, on pieces whose nodes are
   not kept when they carry no mass: its integrand can peak where the densities underflow. The
   rounding error of that expression ($\epsilon_{\text{mach}}$ times the size of the logs) is used as
@@ -790,10 +792,28 @@ joint distributions in `montecarlo.jl`, `scenario.jl`, `synthesis.jl`, `plots.jl
   breakpoint at 50 meant for growth in percent cut the axis of an interest rate in decimals 5000
   standard deviations out, and widened the first piece of both its tails: the effective sample
   size came out 0.5% too large (1.9% with breakpoints at $\pm10^4$), and the design was flagged.
-- **What the grid does not guarantee.** The pieces are chosen for the marginals. `converged` is
-  false, with a warning, when a density does not integrate to one within $10^{-6}$ or the
-  outermost pieces hold more than that share of an integral. It is not an adaptive rule in two
-  dimensions: a reference and a component with very different dependence could need more.
+- **Cells.** The pieces are chosen for the marginals; the grid then compares each cell with its
+  four quarters on the integrals of one variable (`_tracked`: masses, misclassification rates,
+  $\int p_j^2/p$, the rate of the equal-weight mixture) and cuts it in four where they disagree
+  by more than `rtol` of the total of an integral, eight times at most, within the limit of
+  $6\times10^7$ entries. Without this, at $\rho=0.99$ a shifted normal distribution had its
+  misclassification rate 1.7–4% too low and the design `converged = true`: the two densities
+  differ along a band about $1/|\Sigma^{-1}\delta|$ wide, 0.024 there, much narrower than the
+  pieces. Now it is within $10^{-9}$. Halves of a piece are computed once and shared by the
+  cells along it, the quarters are summed without being stored and built only when a cell is
+  cut, and marginals that several densities share have their terms computed once. Above the
+  median the normal score is taken from the upper tail directly (`_normal_score` computes the
+  lower one first). On the joint panel of [P2] no cell is cut, and 6,244 of 7,800 are
+  compared: the design takes 0.32 s instead of 0.14 s, the synthesis 1.5 s instead of 1.3 s;
+  results move by $10^{-13}$.
+- **What the grid does not guarantee.** The axes reach as far as the integrals of the marginals
+  need. `converged` is false, with a warning, when a cell still disagrees with its quarters
+  after eight cuts or the limit is reached, when a density does not integrate to one within
+  $10^{-6}$, or when the outermost pieces hold more than that share of a mass, a
+  misclassification rate or a finite $\int p_j^2/p$. The grid is not extended beyond the axes:
+  a component at correlation 0.99 against independent variables has $\int p_j^2/p$ along the
+  diagonal far beyond them, and is flagged (its effective sample size comes out 2.5 times the
+  exact one).
 - **Synthesis.** `synthesize` is one method for both cases; the components are univariate or
   multivariate according to the baseline. The distance of each component from the baseline is
   by quadrature wherever a grid exists, otherwise by the method of the synthesis. Percentile

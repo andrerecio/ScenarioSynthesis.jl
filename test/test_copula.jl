@@ -170,6 +170,44 @@ end
     @test_throws ArgumentError discretize(NORMALS, GaussianCopulaDistribution[])
 end
 
+@testitem "Joint: strong correlation" tags = [:copula, :joint, :evaluation] setup = [JointSetup] begin
+    using Logging
+
+    # At correlation 0.99 two normal distributions a shift apart differ along a band about
+    # 1/|Σ⁻¹δ| wide, 0.024 for the first shift here, and the cells of the grid, cut for each
+    # variable alone, are many times wider. The grid had the misclassification rate 1.7 percent
+    # too low for the first shift, 4 percent for the second and 1.1 percent at 0.95, all with
+    # `converged = true`. Each cell is now compared with its four quarters and cut until they agree.
+    for (ρ, δ) in ((0.99, [0.3, -0.3]), (0.99, [0.5, -0.5]), (0.99, [0.3, 0.0]), (0.95, [1.0, -1.0]),
+                   (-0.99, [0.3, 0.3]))
+        reference = GaussianCopulaDistribution([Normal(0, 1), Normal(0, 2)], ρ)
+        Δ = mahalanobis(δ, [1.0 2ρ; 2ρ 4.0])
+        design = discretize(reference, [location_shift(reference, δ)])
+        @test design.converged
+        @test emr(design, 1) ≈ emr(Normal(), Normal(Δ, 1)) rtol = 1e-8
+        @test ess(design, 1) ≈ exp(-Δ^2) rtol = 1e-8
+    end
+    # Two shifts in opposite directions, mixed: along the line through them it is a problem of
+    # one variable.
+    reference = GaussianCopulaDistribution([Normal(0, 1), Normal(0, 2)], 0.99)
+    δ = [0.3, -0.3]
+    Δ = mahalanobis(δ, [1.0 1.98; 1.98 4.0])
+    design = discretize(reference, [location_shift(reference, δ), location_shift(reference, -δ)])
+    @test design.converged
+    for w in (0.5, 0.2)
+        @test emr(design, [w, 1 - w]) ≈ emr(Normal(), MixtureModel([Normal(Δ, 1), Normal(-Δ, 1)], [w, 1 - w])) rtol = 1e-8
+    end
+    # A component at correlation 0.99 against independent variables: ∫ p_j² / p runs out along
+    # the diagonal, far beyond where the axes are cut for each variable alone. The grid does not
+    # follow it there, and says so (the effective sample size is 2.5 times the exact 0.0113).
+    independent = GaussianCopulaDistribution([Normal(), Normal()], 0.0)
+    ridge = GaussianCopulaDistribution([Normal(0.3, 1), Normal(-0.2, 1)], 0.99)
+    design = with_logger(NullLogger()) do
+        discretize(independent, [ridge])
+    end
+    @test !design.converged
+end
+
 @testitem "Joint: a breakpoint for one axis" tags = [:copula, :joint, :evaluation] setup = [JointSetup] begin
     # Growth in percent and an interest rate in decimals, independent, so that each quantity is
     # the product of those of the two variables. A breakpoint meant for growth applied to the

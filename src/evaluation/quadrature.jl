@@ -39,9 +39,18 @@ axis, so the marginal distribution functions are evaluated a few hundred times i
 the grid small there are at most 8 nodes on a piece. Each axis takes the `breakpoints` that fall
 within the range of its own cuts: a breakpoint meant for one variable does not cut the other far
 out, where it would only add pieces. The
-accuracy is that of the pieces, which are chosen for the marginals: about `1e-8` on the
-misclassification rate in the cases tested, not a tolerance that is enforced. An effective sample
-size is exactly 0 when it is for one of the two marginals. The marginals' `logcdf` and
+pieces are chosen for the marginals, and the joint densities can change much faster than those:
+at a strong correlation two densities differ along a band narrower than the pieces. Each cell of
+the grid is therefore compared with its four quarters, on the masses, the misclassification
+rates, the integrals ``∫ p_j² / p`` and the misclassification rate of the equal-weight mixture,
+and cut in four until the two agree within `rtol` of the total of each (eight times at most).
+At correlation 0.99 this takes the misclassification rate of a shifted normal distribution
+from 1–4% off to `1e-9`. `converged` is false, with a warning, when a cell still disagrees
+after eight cuts, when a density does not integrate to one within `1e-6`, or when the
+outermost pieces hold more than that share of a mass, a misclassification rate or a finite
+``∫ p_j² / p``: such an integral can reach much further out in two variables than in either
+alone (a component at correlation 0.99 against independent variables), and the grid does not
+follow it there. An effective sample size is exactly 0 when it is for one of the two marginals. The marginals' `logcdf` and
 `logccdf` must stay finite where their densities are not zero, because the copula needs the
 normal scores far into the tails. This holds for `SkewT`, normal, tilted, mixed and shifted
 marginals. A marginal whose log tail is the logarithm of a probability that rounds to 0 is
@@ -441,7 +450,7 @@ end
 
 # Beyond the core of a density, no piece is more than this many times as wide as its distance from
 # the core plus a first step, an eighth of the core.
-const _GRADE = 8
+const _GRADE = 16
 
 # A piece far wider than its distance from a core, a far breakpoint say, has its 12 nodes so far
 # out that an integral ∫ p_j² / p that dies out near the core falls before the first of them,
