@@ -76,7 +76,10 @@ plot_contours("Baseline" => joint, "Recession" => recession; probs = (0.5, 0.9),
 
 The range holds the regions whole. By default it runs from the 1st to the 99th percentile of
 each variable and is widened where a region goes beyond it, as the region of 95 percent of a
-normal distribution does; a range given in `limits` that cuts a region is refused.
+normal distribution does, with as many more points as it is wider. It grows to four times its
+width at most: the region of 99 percent of a distribution with tails as heavy as Cauchy's goes
+further, and is refused. A range given in `limits` that cuts a region is refused, and so is a
+grid too coarse for a density: then raise `npoints`.
 
 [`plot_synthesis`](@ref) and [`plot_scenarios`](@ref) take the result of a synthesis of two
 variables as they take one of a single variable, and draw these regions; `limits` is then a

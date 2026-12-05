@@ -126,10 +126,14 @@ Needs a Makie backend: `using CairoMakie` (or GLMakie, WGLMakie) first.
 - `probs`: the probabilities of the regions to outline.
 - `limits`: the range of each variable, `((low, high), (low, high))`. By default each runs from
   the 1st to the 99th percentile of the marginal distributions, the widest over all of them, and
-  is widened where a region asked for goes beyond it; it must be given for distributions whose
-  marginals the package does not know. A range given that cuts a region, or that holds less than
-  its probability, is refused rather than drawn wrong.
-- `npoints`: number of points in each direction at which the densities are evaluated.
+  is widened where a region asked for goes beyond it, up to four times as wide; a region that
+  goes on beyond that is refused. `limits` must be given for distributions whose marginals the
+  package does not know. A range given that cuts a region, or that holds less than its
+  probability, is refused rather than drawn wrong.
+- `npoints`: number of points in each direction at which the densities are evaluated; a
+  default range that is widened gets as many more as it is wider. A grid too coarse for a
+  density is refused: one whose cells add up to more than the whole distribution, or to less
+  than its range holds.
 - `axis`, `figure`: keywords for Makie's `Axis` and `Figure`.
 - Any other keyword goes to Makie's `contour!` and applies to every distribution.
 
@@ -260,9 +264,54 @@ function _grid_levels(density::AbstractMatrix{<:Real}, cell::Real, probs)
     return levels, held[end], cut
 end
 
-# The same levels, for a range that holds every region whole; any other range is refused.
-function _region_levels(density::AbstractMatrix{<:Real}, cell::Real, probs)
+# How far the sum of a grid may stray from the probability of its range where the density is
+# smooth: half a percent.
+const _GRID_MASS_TOL = 0.005
+
+# What the cells of a grid of `npoints` points in each direction on `span` must hold of `d` if
+# they resolve its density: at most all of it, and at least P₁ + P₂ − 1 when the range of
+# variable k holds Pₖ of its marginal. Returned: that least, and how far from the bounds the sum
+# may be: half a percent, and half a cell times each jump of a marginal in the range (an even
+# grid puts a jump anywhere in a cell). With the marginals not known: 0, and half a percent.
+function _grid_mass_bounds(d, span, npoints::Integer)
+    least, tol = 1.0, _GRID_MASS_TOL
+    for k in 1:2
+        m = _marginal(d, k)
+        m === nothing && return 0.0, _GRID_MASS_TOL
+        lo, hi = span[k]
+        least -= Float64(cdf(m, lo)) + Float64(ccdf(m, hi))
+        h = (hi - lo) / (npoints - 1)
+        # The ends of a bounded support are jumps to zero.
+        for x in vcat(_jump_points(m), Float64(minimum(m)), Float64(maximum(m)))
+            lo < x < hi || continue
+            left, right = Float64(pdf(m, prevfloat(x))), Float64(pdf(m, nextfloat(x)))
+            # Not where the density is unbounded next to the point (a gamma with shape below 1
+            # at 0): no grid resolves that.
+            (left <= 2 * Float64(pdf(m, x - h / 2)) && right <= 2 * Float64(pdf(m, x + h / 2))) || continue
+            tol += abs(left - right) * h / 2
+        end
+    end
+    return max(least, 0.0), tol
+end
+
+# Refuses a grid that does not resolve a density: its cells add up to more than the whole
+# distribution, as they do over a peak narrower than a cell, or to less than its range holds for
+# certain, as they do when the nodes miss such a peak. The levels from either would be wrong.
+function _check_resolution(held::Real, least::Real, tol::Real)
+    percent(x) = round(100 * x; digits = 1)
+    held > 1 + tol &&
+        throw(ArgumentError("the grid of the plot is too coarse for a distribution: its cells add up to $(percent(held)) percent of it, more than all of it. Raise `npoints`, or give a narrower range in `limits`"))
+    held < least - tol &&
+        throw(ArgumentError("the grid of the plot is too coarse for a distribution: its cells add up to $(percent(held)) percent of it, and its range holds at least $(percent(least)) percent. Raise `npoints`, or give a narrower range in `limits`"))
+    return nothing
+end
+
+# The same levels, for a grid that resolves the density, on a range that holds every region
+# whole; any other is refused. `least` and `tol` are those of `_grid_mass_bounds`.
+function _region_levels(density::AbstractMatrix{<:Real}, cell::Real, probs, least::Real = 0.0,
+                        tol::Real = _GRID_MASS_TOL)
     levels, held, cut = _grid_levels(density, cell, probs)
+    _check_resolution(held, least, tol)
     for (p, level) in zip(probs, levels)
         isnan(level) &&
             throw(ArgumentError("the range of the plot holds $(round(100 * held; digits = 1)) percent of a distribution, less than the $(round(100 * p; digits = 1)) percent of a region asked for: widen `limits` or lower `probs`"))
@@ -283,36 +332,53 @@ end
 # The grid, the density on it and the levels to draw, lowest first.
 function _contour_data(d, span, probs, npoints::Integer)
     xs, ys, density, cell = _contour_grid(d, span, npoints)
-    levels = _region_levels(density, cell, probs)
+    levels = _region_levels(density, cell, probs, _grid_mass_bounds(d, span, npoints)...)
     return xs, ys, density, sort!(unique(levels))
 end
 
+# How many times its default width the range of a variable may grow to hold the regions.
+const _WIDEN_MAX = 4
+
 # The default range of a contour plot, widened until it holds every region asked for of each
-# of `distributions` on the grid of `npoints` points: each side that cuts a region moves out by
-# a quarter of the range of its variable, at most twelve times. Every side moves when the range
-# holds less than a region's probability. What still cuts a region is refused when drawn.
+# of `distributions`, and the number of points in each direction that keeps the cells of the
+# default range with `npoints` points: the levels of a heavy-tailed density on larger cells were
+# wrong. Each side that cuts a region moves out by a quarter of the range of its variable, and
+# every side moves when the range holds less than a region's probability. The range of a
+# variable grows to four times its default width at most; a region that goes on beyond is
+# refused, and so is a grid that does not resolve a density.
 function _widen_to_regions(distributions, span, probs, npoints::Integer)
-    for _ in 1:12
+    default = map(s -> s[2] - s[1], span)
+    n = npoints
+    for _ in 1:64
         cut = (false, false, false, false)
         for d in distributions
-            _, _, density, cell = _contour_grid(d, span, npoints)
-            levels, _, sides = _grid_levels(density, cell, probs)
+            _, _, density, cell = _contour_grid(d, span, n)
+            levels, held, sides = _grid_levels(density, cell, probs)
+            _check_resolution(held, _grid_mass_bounds(d, span, n)...)
             cut = cut .| (any(isnan, levels) ? (true, true, true, true) : sides)
         end
-        any(cut) || return span
+        any(cut) || return span, n
+        room = ntuple(k -> _WIDEN_MAX * default[k] - (span[k][2] - span[k][1]), 2)
+        any(k -> (cut[2k - 1] || cut[2k]) && room[k] > 1e-9 * default[k], 1:2) || break
         span = ntuple(2) do k
             lo, hi = span[k]
             step = (hi - lo) / 4
-            (cut[2k - 1] ? lo - step : lo, cut[2k] ? hi + step : hi)
+            down, up = cut[2k - 1] ? step : 0.0, cut[2k] ? step : 0.0
+            # The last step stops at four times the default width.
+            s = down + up > 0 ? clamp(room[k] / (down + up), 0.0, 1.0) : 0.0
+            (lo - s * down, hi + s * up)
         end
+        widest = maximum(k -> (span[k][2] - span[k][1]) / default[k], 1:2)
+        n = 1 + ceil(Int, (npoints - 1) * widest - 1e-9)
     end
-    return span
+    throw(ArgumentError("the region that holds $(round(100 * maximum(probs); digits = 1)) percent of a distribution reaches beyond a range $(_WIDEN_MAX) times as wide as the default one, from the 1st to the 99th percentile of each variable: give a range in `limits`, with `npoints` raised as much as the range is wider, or lower `probs`"))
 end
 
-# Ranges of a contour plot: those given, or the default ones widened to hold the regions.
+# Ranges of a contour plot and the number of points in each direction: those given, or the
+# default ranges widened to hold the regions, with the points that keep their cells.
 function _contour_limits(distributions, limits, probs, npoints::Integer)
     span = _joint_limits(distributions, limits)
-    return limits === nothing ? _widen_to_regions(distributions, span, probs, npoints) : span
+    return limits === nothing ? _widen_to_regions(distributions, span, probs, npoints) : (span, npoints)
 end
 
 # Name of a variable on an axis: the one given, or its number.

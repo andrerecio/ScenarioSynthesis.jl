@@ -106,10 +106,17 @@ end
     @test_throws ArgumentError _region_levels(table, 0.1, (1.0,))
     # A region that reaches the edge of the table goes on beyond it: refused, though the table
     # holds the probability.
-    edge = copy(table)
+    edge = pad([4.0 0.0; 3.0 2.0])
     edge[1, 2] = 1.0
     @test _region_levels(edge, 0.1, (0.7,)) == [3.0]
     @test_throws ArgumentError _region_levels(edge, 0.1, (0.95,))
+    # Cells that add up to more than the whole distribution, or to less than the range holds for
+    # certain (the fourth argument), do not resolve the density: refused, whatever the levels.
+    err = try _region_levels(table, 0.11, (0.4,)) catch e; e end
+    @test err isa ArgumentError && occursin("too coarse", err.msg)
+    @test _region_levels(table, 0.1, (0.4,), 0.99) == [4.0]
+    err = try _region_levels(table, 0.05, (0.9,), 0.9) catch e; e end
+    @test err isa ArgumentError && occursin("too coarse", err.msg) && !occursin("range of the plot holds", err.msg)
     # A range too narrow for the region asked for says so.
     err = try _contour_data(normal, ((-1.0, 1.0), (-1.0, 1.0)), (0.9,), 100) catch e; e end
     @test err isa ArgumentError && occursin("widen `limits`", err.msg)
@@ -121,19 +128,21 @@ end
     @test err isa ArgumentError && occursin("widen `limits`", err.msg)
     # The default range runs from the 1st to the 99th percentile, ±2.33 standard deviations, and
     # the region of 95 percent of a normal reaches 2.45: that range is widened until it fits,
-    # and the level is then right.
+    # with as many more points as it is wider, and the level is then right.
     @test_throws ArgumentError _contour_data(normal, _joint_limits([normal], nothing), (0.95,), 200)
-    span = _contour_limits([normal], nothing, (0.95,), 200)
+    span, n = _contour_limits([normal], nothing, (0.95,), 200)
     @test span[1][1] < -2.45 && span[1][2] > 2.45 && span[2][1] < -2.45 && span[2][2] > 2.45
-    @test only(_contour_data(normal, span, (0.95,), 200)[4]) ≈ 0.05 / (2π) rtol = 0.01
-    @test _contour_limits([normal], nothing, (0.5, 0.9), 200) == _joint_limits([normal], nothing)
+    @test n == 300                                                       # 1.5 times as wide
+    @test only(_contour_data(normal, span, (0.95,), n)[4]) ≈ 0.05 / (2π) rtol = 0.01
+    @test _contour_limits([normal], nothing, (0.5, 0.9), 200) == (_joint_limits([normal], nothing), 200)
     # Only the sides that cut a region move: here the upper end of the second variable.
     skewed = GaussianCopulaDistribution([SkewT(0.0, 1.0, 0.0, 3.0), SkewT(0.0, 1.0, -2.0, 3.0)], 0.4)
-    default, widened = _joint_limits([skewed], nothing), _contour_limits([skewed], nothing, (0.9,), 200)
+    default = _joint_limits([skewed], nothing)
+    widened, n = _contour_limits([skewed], nothing, (0.9,), 200)
     @test widened[1] == default[1] && widened[2][1] == default[2][1] && widened[2][2] > default[2][2]
-    @test length(_contour_data(skewed, widened, (0.9,), 200)[4]) == 1
+    @test length(_contour_data(skewed, widened, (0.9,), n)[4]) == 1
     # Given ranges are kept as they are, and refused when drawn if they cut a region.
-    @test _contour_limits([normal], ((-1, 2), (0, 3)), (0.9,), 200) === ((-1.0, 2.0), (0.0, 3.0))
+    @test _contour_limits([normal], ((-1, 2), (0, 3)), (0.9,), 200) === (((-1.0, 2.0), (0.0, 3.0)), 200)
 
     # Ranges: given, or from the marginals.
     wide = GaussianCopulaDistribution([Normal(0, 1), Normal(10, 2)], 0.3)
@@ -154,6 +163,80 @@ end
     @test_throws ArgumentError _labelled_joint(Normal())
     @test _variable_label("2") == "Variable 2"
     @test _variable_label("GDP growth") == "GDP growth"
+end
+
+@testitem "Plots: regions of highest density, heavy tails and coarse grids" tags = [:plots, :copula] begin
+    using Distributions, StableRNGs
+    using ScenarioSynthesis: _contour_data, _contour_grid, _contour_limits, _grid_mass_bounds,
+                             _joint_limits
+
+    # The probability of the region above `level`, on draws.
+    function held(d, level)
+        draws = rand(StableRNG(1), d, 100_000)
+        return count(i -> pdf(d, draws[:, i]) >= level, axes(draws, 2)) / size(draws, 2)
+    end
+    width(span, k) = span[k][2] - span[k][1]
+    heavy(ν, ρ) = GaussianCopulaDistribution([SkewT(0.0, 1.0, 0.0, ν), SkewT(0.0, 1.0, 3.0, ν)], ρ)
+
+    # Cauchy marginals: the region of 99 percent reaches hundreds of scales out. The default
+    # range was widened to ±161 on 200 points, cells of 1.6 over a peak of width 1, and the level
+    # drawn was 900 times too high: an outline that held 82 percent. The range is now widened
+    # with as many more points as it is wider, to four times the default width, and refused
+    # beyond.
+    cauchy = heavy(1.0, 0.0)
+    err = try _contour_limits([cauchy], nothing, (0.99,), 200) catch e; e end
+    @test err isa ArgumentError && occursin("4 times as wide", err.msg)
+    # That range given, its grid is refused: the cells add up to 117 percent of the
+    # distribution. On 400 points they miss the peak and find 97 percent where the range holds
+    # more than 99; the error says so, not that the range holds 97 percent.
+    wide = ((-161.1, 161.1), (-130.9, 191.3))
+    err = try _contour_data(cauchy, wide, (0.99,), 200) catch e; e end
+    @test err isa ArgumentError && occursin("too coarse", err.msg)
+    err = try _contour_data(cauchy, wide, (0.99,), 400) catch e; e end
+    @test err isa ArgumentError && occursin("too coarse", err.msg)
+    @test !occursin("range of the plot holds", err.msg)
+    # The same for a grid of 200 points on ±1200 that finds 3 percent of a distribution.
+    err = try _contour_data(heavy(1.5, 0.3), ((-1200.0, 1200.0), (-1200.0, 1200.0)), (0.995,), 200) catch e; e end
+    @test err isa ArgumentError && occursin("too coarse", err.msg)
+    # 1.5 degrees of freedom: drawn at 98.7 percent for 99, now refused.
+    @test_throws ArgumentError _contour_limits([heavy(1.5, 0.0)], nothing, (0.99,), 200)
+
+    # Where the regions fit in four times the default range, they are drawn right, on cells no
+    # larger than those of the default range. With 2 degrees of freedom the first variable
+    # stops at four times its default width.
+    for (ν, p) in ((1.0, 0.95), (2.0, 0.99))
+        joint = heavy(ν, 0.3)
+        default = _joint_limits([joint], nothing)
+        widened, points = _contour_limits([joint], nothing, (p,), 200)
+        @test points > 200
+        @test all(k -> width(widened, k) / (points - 1) <= width(default, k) / 199, 1:2)
+        @test all(k -> width(widened, k) <= 4 * width(default, k) * (1 + 1e-12), 1:2)
+        @test held(joint, only(_contour_data(joint, widened, (p,), points)[4])) ≈ p atol = 0.002
+    end
+    d = heavy(2.0, 0.3)
+    span, _ = _contour_limits([d], nothing, (0.99,), 200)
+    @test width(span, 1) ≈ 4 * width(_joint_limits([d], nothing), 1) rtol = 1e-12
+
+    # A jump puts up to half a cell times its size into the sum of a grid, more than half a
+    # percent for a tilt as strong as the credit crunch: not taken for a coarse grid. Nor is the
+    # jump of an exponential density at 0.
+    crunch = tilt(SkewT(1.3, 1.146, 0.0, 50.0), 0.5 => -0.35)
+    h = 7 / 199
+    for (joint, limits, points) in ((GaussianCopulaDistribution([crunch, Normal()], 0.0), ((-4.0, 5.5), (-3.5, 3.5)), 300),
+                                    (GaussianCopulaDistribution([Exponential(1.0), Normal()], 0.3),
+                                     ((-1.0 + h / 2, 6.0 + h / 2), (-3.5, 3.5)), 200))
+        _, _, density, cell = _contour_grid(joint, limits, points)
+        least, _ = _grid_mass_bounds(joint, limits, points)
+        sum_of_cells = sum(density) * cell
+        @test sum_of_cells > 1.005 || sum_of_cells < least - 0.005
+        @test length(_contour_data(joint, limits, (0.5, 0.9), points)[4]) == 2
+    end
+    # The allowance: half a cell times the jump, 1 for the exponential at 0. None next to a
+    # density unbounded at a point, as a gamma with shape 1/2 is at 0.
+    box = ((-1.0, 4.0), (-3.0, 3.0))
+    exponential = GaussianCopulaDistribution([Exponential(1.0), Normal()], 0.0)
+    @test _grid_mass_bounds(exponential, box, 200)[2] ≈ 0.005 + 5 / 199 / 2 rtol = 1e-12
+    @test _grid_mass_bounds(GaussianCopulaDistribution([Gamma(0.5), Normal()], 0.0), box, 200)[2] == 0.005
 end
 
 @testitem "Plots: the Makie extension" tags = [:plots] begin

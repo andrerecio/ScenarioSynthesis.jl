@@ -925,9 +925,23 @@ joint distributions in `montecarlo.jl`, `scenario.jl`, `synthesis.jl`, `plots.jl
   it was drawn. The default range, from the 1st to the 99th percentile of the marginals, reaches
   2.33 standard deviations of a normal and the region of 95% reaches 2.45: the level was 13% low
   and the outline held 95.65%. That range is now widened instead: each side on which a region
-  reaches the border moves out by a quarter of its range until none does (`_widen_to_regions`).
-  A range given in `limits` is refused. Tested without Makie against the disc of a bivariate
-  normal.
+  reaches the border moves out by a quarter of its range until none does (`_widen_to_regions`),
+  with as many more points as the range is wider, so that the cells stay those of the default
+  range. A first version kept the points: for Cauchy marginals the range for 99% grew to ±161,
+  with cells of 1.6 over a peak of width 1, and the level drawn was 900 times too high, an
+  outline that held 82%. The range of a variable now grows to four times its default width at
+  most (`_WIDEN_MAX`), and a region that goes on beyond is refused: that of 99% for Cauchy
+  marginals or 1.5 degrees of freedom, not for 2. A range given in `limits` that cuts a region
+  is refused, not widened. A grid that does not resolve a density is refused too, given or
+  widened: one whose cells add up to more than 1, or to less than its range holds for certain
+  by the marginals ($P_1 + P_2 - 1$). The tolerance is half a percent, and half a cell times
+  each jump of a marginal in the range, where an even grid can put a jump anywhere in a cell: on
+  the cells of the default range the credit crunch as a marginal puts up to 1.1% into the sum,
+  and the end of an exponential's support as much. Next to a point where a density is
+  unbounded (a gamma with shape below 1, at 0) there is no allowance: no grid resolves it. A
+  grid refused has the peak in too few cells, or in none; its sum was reported as what the
+  range holds. Tested without Makie against the disc of a bivariate normal, and for heavy tails
+  against draws.
 - Not done: tilting a joint density (C12); the t copula that [M2] has as an unused option; the
   exponents $\gamma_k$ of the "ignoring dependence" variant, which are not density ratios;
   Monte Carlo standard errors.
@@ -1046,7 +1060,7 @@ TestItems with tags; `StableRNG` wherever random numbers are drawn.
 | Shift | a skew-$t$ moved is a skew-$t$ with the same scale, shape and tails; every percentile moves alike; skewed baselines (the median moves, not the location); other families; shift against tilt to the same median; ESS from a normal baseline $e^{-\delta^2/\sigma^2}$; the residual divergence |
 | Copula | normal marginals give the multivariate normal, tails included; zero correlation gives the product; bounded supports; draws have the marginals and the score correlation; arguments |
 | Several variables | two normals with common covariance: ESS $e^{-\Delta^2}$ and the EMR of one variable at distance $\Delta$, on the grid to $10^{-8}$ and on draws in two and three variables; a component far out in the tail of the reference; a heavier-tailed marginal gives ESS 0; a reference that is a mixture of the components returns its weights; table, mixture, backstop, redundancy and error messages of the synthesis |
-| Contours | levels of a bivariate normal against $(1-p)/2\pi$; ranges; a range too narrow is refused |
+| Contours | levels of a bivariate normal against $(1-p)/2\pi$; ranges; a range too narrow, or that cuts a region, is refused; the default range widened on cells of its own size, and refused beyond four times its width; heavy tails against draws; a grid too coarse is refused, a jump is not taken for one |
 
 **Replication of [P]**
 
