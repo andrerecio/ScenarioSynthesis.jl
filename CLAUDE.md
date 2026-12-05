@@ -557,12 +557,18 @@ And for the second paper:
 - `plot_contours` draws regions of highest density. Rather than draw a wrong outline it refuses a
   range given in `limits` that cuts a region or holds less than its probability, and a grid too
   coarse for a density: cells that add up to more than 1, or to less than the range holds by the
-  marginals. The tolerance is half a percent plus half a cell times each jump of a marginal
-  (without that allowance a strong tilt is refused). The default range (1st–99th percentile of
-  the marginals) is widened instead, with as many more points as it is wider, up to four times
-  its width (`_WIDEN_MAX`): at a fixed number of points the levels of heavy-tailed densities came
-  out wrong. `_widen_to_regions` and `_contour_limits` return the range and the number of
-  points: draw with both.
+  marginals, within half a percent. The grid has a point a thousandth of a step on each side of
+  every jump of a marginal (`_grid_axis`), each node standing for the outcome nearer to it
+  (`_axis_lengths`): do not go back to allowing for jumps in the tolerance, which let regions
+  through that were a percentage point off (the backstop panel of a joint synthesis). A region
+  needs `_REGION_CELLS = 1000` cells; with fewer the grid gets more points (`_region_grid`), up
+  to `_MAX_POINTS = 2000` in each direction, and is refused beyond: the sums of the cells are
+  right on coarse cells over a smooth density, so they cannot show this. The default range
+  (1st–99th percentile of the marginals) is widened instead, with as many more points as it is
+  wider, up to ten times its width (`_WIDEN_MAX`) and 2000 points: at a fixed number of points
+  the levels of heavy-tailed densities came out wrong, and a cap at four times refused regions
+  of 99.9% for 2.5 and 3 degrees of freedom. `_widen_to_regions` and `_contour_limits` return
+  the range and the number of points: draw with both.
 
 And for the vector autoregression:
 

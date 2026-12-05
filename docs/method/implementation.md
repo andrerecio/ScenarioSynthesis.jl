@@ -1220,7 +1220,7 @@ joint distributions in `montecarlo.jl`, `scenario.jl`, `synthesis.jl`, `plots.jl
 - **Backstop of several variables.** Built for each variable from that variable's scenario
   percentiles as in one dimension, with the copula of the baseline. [P2] defines none; [M2]
   fits a symmetric skew-$t$ instead of tilting (methodology §14, item 9).
-- **Contours.** `_contour_data` evaluates a density on an even grid and returns the levels whose
+- **Contours.** `_contour_data` evaluates a density on a grid and returns the levels whose
   upper sets hold given probabilities (cells sorted by density, masses accumulated): the regions
   of highest density. A range that does not hold a region whole is an error, not a wrong
   contour: one that holds less than the probability asked for, and one on whose border the
@@ -1233,19 +1233,49 @@ joint distributions in `montecarlo.jl`, `scenario.jl`, `synthesis.jl`, `plots.jl
   with as many more points as the range is wider, so that the cells stay those of the default
   range. A first version kept the points: for Cauchy marginals the range for 99% grew to ±161,
   with cells of 1.6 over a peak of width 1, and the level drawn was 900 times too high, an
-  outline that held 82%. The range of a variable now grows to four times its default width at
-  most (`_WIDEN_MAX`), and a region that goes on beyond is refused: that of 99% for Cauchy
-  marginals or 1.5 degrees of freedom, not for 2. A range given in `limits` that cuts a region
-  is refused, not widened. A grid that does not resolve a density is refused too, given or
-  widened: one whose cells add up to more than 1, or to less than its range holds for certain
-  by the marginals ($P_1 + P_2 - 1$). The tolerance is half a percent, and half a cell times
-  each jump of a marginal in the range, where an even grid can put a jump anywhere in a cell: on
-  the cells of the default range the credit crunch as a marginal puts up to 1.1% into the sum,
-  and the end of an exponential's support as much. Next to a point where a density is
-  unbounded (a gamma with shape below 1, at 0) there is no allowance: no grid resolves it. A
-  grid refused has the peak in too few cells, or in none; its sum was reported as what the
-  range holds. Tested without Makie against the disc of a bivariate normal, and for heavy tails
-  against draws.
+  outline that held 82%. The range of a variable now grows to ten times its default width at
+  most (`_WIDEN_MAX`), where the default 200 points become 1991, and never takes more than 2000
+  points in each direction (`_MAX_POINTS`; asked for 1000, it still grows to ten times the
+  width, on 2000 points). A region that goes on beyond is refused: that of 99% for Cauchy
+  marginals. A cap at four times the width refused regions that the first version had drawn
+  right, those of 99.9% for 3 and 2.5 degrees of freedom; they take 5 to 9.5 times the width.
+  A copula of two skew-$t$ marginals on 2000 × 2000 points takes about 0.1 s with its levels, a
+  mixture of six of them 0.6 s; widening to the region of 99.9% for 2.5 degrees of freedom and
+  drawing it take about 0.5 s for a copula and 3 s for a mixture of six. A range given in
+  `limits` that cuts a region is refused, not widened. The grid must also resolve the density,
+  and three things see to it. (1) Jumps
+  (`_grid_axis`): a point a thousandth of a step on each side of every jump of a marginal in the
+  range, the points that cut a tilt into pieces and the ends of a bounded support, each once
+  (at an end of the range only the point inside), and each node stands for the outcome nearer
+  to it than to its neighbours (`_axis_lengths`), so that no cell lies across a jump. On an even
+  grid the density at the node was taken for the whole cell, half a cell times the jump in each
+  such cell: with the credit crunch as a marginal the region of 95% held 94.1% and that of 99.9%
+  held 99.0%; the backstop panel of `plot_scenarios` for the joint synthesis of December 2018
+  held 96.1% for 95%. Against exact integrals the regions of the credit crunch are now right to
+  1.2e-4, and on draws the backstop panel holds 95.0%. Until the review of December 2026 the
+  jumps were allowed for instead in the tolerance of the sums below, which let those grids
+  through, and counted the bound of a truncated marginal twice. A range given from the end of a
+  support, an exponential from 0, had the density 0 at its first node for half a cell inside:
+  the cells added up to 98.0% and the grid was refused (0.3.0 drew regions of 50 and 90% that
+  held 51.6 and 92.0%). The points next to a jump also show what lies there: with an
+  exponential marginal and correlation 0.3 the region of 90% runs along the end of the support,
+  down towards $-\infty$, in a spike of no mass, and a range given in `limits` that the spike
+  reaches is refused (an even grid missed it and drew a region that held 88.6%; half a unit
+  lower the range is drawn right). Next to a point where a
+  density is unbounded (a gamma with shape below 1, at 0) there are no such points: no grid
+  resolves it. (2) At least 1000 cells in every region (`_REGION_CELLS`): a region with fewer
+  gets as many more points as give it that many, up to 2000 in each direction, and is refused
+  beyond (`_region_grid`). On about 600 bivariate normals, regions of 1000 cells or more held
+  their probability to 0.22 percentage points, those of 100 to 300 cells to 1, and those of
+  fewer than 30 were off by up to 58. A normal fifty times narrower than another drawn with it
+  had 3 cells in its region of half and held 57.8% there, twenty times narrower 88.4% for 90%;
+  the sums of the cells were right. Such regions are now drawn on up to 2000 points (that of
+  fifty times narrower is refused), and so are the regions of 5% of `scripts/risks_figures.jl`,
+  116 to 163 cells on 300 points. (3) The cells must add up to at most 1, and to at least what
+  the range holds for certain by the marginals ($P_1 + P_2 - 1$), within half a percent: a peak
+  narrower than a cell gives more, one that the nodes miss gives less. Such a sum used to be
+  reported as what the range holds. Tested without Makie against the disc of a bivariate normal,
+  for marginals with jumps against exact integrals, and for heavy tails against draws.
 - Not done: tilting a joint density (C12); the t copula that [M2] has as an unused option; the
   exponents $\gamma_k$ of the "ignoring dependence" variant, which are not density ratios;
   Monte Carlo standard errors.
@@ -1364,7 +1394,7 @@ TestItems with tags; `StableRNG` wherever random numbers are drawn.
 | Shift | a skew-$t$ moved is a skew-$t$ with the same scale, shape and tails; every percentile moves alike; skewed baselines (the median moves, not the location); other families; shift against tilt to the same median; ESS from a normal baseline $e^{-\delta^2/\sigma^2}$; the residual divergence |
 | Copula | normal marginals give the multivariate normal, tails included; zero correlation gives the product; bounded supports; draws have the marginals and the score correlation; arguments |
 | Several variables | two normals with common covariance: ESS $e^{-\Delta^2}$ and the EMR of one variable at distance $\Delta$, on the grid to $10^{-8}$ and on draws in two and three variables; a component far out in the tail of the reference; a heavier-tailed marginal gives ESS 0; a reference that is a mixture of the components returns its weights; table, mixture, backstop, redundancy and error messages of the synthesis |
-| Contours | levels of a bivariate normal against $(1-p)/2\pi$; ranges; a range too narrow, or that cuts a region, is refused; the default range widened on cells of its own size, and refused beyond four times its width; heavy tails against draws; a grid too coarse is refused, a jump is not taken for one |
+| Contours | levels of a bivariate normal against $(1-p)/2\pi$; ranges; a range too narrow, or that cuts a region, is refused; the default range widened on cells of its own size, and refused beyond ten times its width, on at most 2000 points; heavy tails against draws; a grid too coarse is refused; marginals with jumps against exact integrals, a point on each side of a jump, a range from the end of a support, a spike along it that reaches the edge refused; a narrow density next to a wide one against the exact disc, on more points, or refused |
 
 **Replication of [P]**
 
