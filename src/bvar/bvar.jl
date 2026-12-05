@@ -372,16 +372,22 @@ end
 # bound. The search, in logits, stops short of it: where the gradient in the logit, about the
 # distance to the bound times the slope of `f`, is below its tolerance, 1e-5 to 1e-10 of the
 # range inside. One within `near` of its range of a bound is moved onto it if `f` is as high
-# there. bvar §7.2.
-function _onto_bounds!(f, γ::Vector{Float64}, lower, upper; near = 1.0e-3)
+# there as where the search stopped, and still rising up to it: no lower on the bound than
+# `rise` of the range inside. Without the second condition a peak inside was moved too: the
+# search can stop more than twice as far from the bound as such a peak. bvar §7.2.
+function _onto_bounds!(f, γ::Vector{Float64}, lower, upper; near = 1.0e-3, rise = 1.0e-6)
     value = f(γ)
     for i in eachindex(γ)
-        bound = γ[i] - lower[i] <= upper[i] - γ[i] ? lower[i] : upper[i]
-        abs(γ[i] - bound) < near * (upper[i] - lower[i]) || continue
+        width = upper[i] - lower[i]
+        onlower = γ[i] - lower[i] <= upper[i] - γ[i]
+        bound = onlower ? lower[i] : upper[i]
+        abs(γ[i] - bound) < near * width || continue
         held = γ[i]
+        γ[i] = onlower ? bound + rise * width : bound - rise * width
+        inside = f(γ)
         γ[i] = bound
         moved = f(γ)
-        if moved >= value
+        if moved >= value && moved >= inside
             value = moved
         else
             γ[i] = held
@@ -396,14 +402,31 @@ _bound_side(γ, lower, upper; tolerance = 1.0e-6) =
     [γ[i] - lower[i] < tolerance * (upper[i] - lower[i]) ? -1 :
      upper[i] - γ[i] < tolerance * (upper[i] - lower[i]) ? 1 : 0 for i in eachindex(γ)]
 
-# Hessian of minus `f` at `γ` by central differences, with steps that stay inside the bounds. In
-# a coordinate on a bound (`side` not 0) the differences are one-sided: centred one step inside,
-# they reach the bound and no further. bvar §7.2.
+# Hessian of minus `f` at `γ` by central differences, with steps of 1e-3 of each hyperparameter
+# that stay inside the bounds. No step is below 1e-6, or 1e-6 of the range where the range is
+# shorter than 1: a floor of 1e-6 alone was a quarter of the range of ψ for data in units of
+# 1e-5. In a coordinate on a bound (`side` not 0) the differences are one-sided: centred one
+# step inside, they reach the bound and no further. The posterior also falls from the bound with
+# a slope g, and the diagonal entry is no less than g²: its width there is the smaller of 1/g
+# and 1/√h, and the proposal of the sampler follows the narrower. bvar §7.2.
 function _curvature(f, γ::Vector{Float64}, lower, upper, side)
-    steps = [side[i] == 0 ?
-             min(1.0e-3 * max(abs(γ[i]), 1.0e-3), (γ[i] - lower[i]) / 2, (upper[i] - γ[i]) / 2) :
-             min(1.0e-3 * max(abs(γ[i]), 1.0e-3), (upper[i] - lower[i]) / 4) for i in eachindex(γ)]
-    return -_central_hessian(f, γ .- side .* steps, steps)
+    least = 1.0e-6 .* min.(1.0, upper .- lower)
+    steps = [side[i] == 0 ? min(max(1.0e-3 * abs(γ[i]), least[i]), (γ[i] - lower[i]) / 2, (upper[i] - γ[i]) / 2) :
+             min(max(1.0e-3 * abs(γ[i]), least[i]), (upper[i] - lower[i]) / 4) for i in eachindex(γ)]
+    H = -_central_hessian(f, γ .- side .* steps, steps)
+    any(!=(0), side) || return H
+    top = f(γ)
+    for i in eachindex(γ)
+        side[i] == 0 && continue
+        z = copy(γ)
+        z[i] = γ[i] - side[i] * steps[i]
+        near = f(z)
+        z[i] = γ[i] - 2 * side[i] * steps[i]
+        far = f(z)
+        slope = (3top - 4near + far) / (2steps[i])  # the fall inward, a one-sided difference of order 2
+        slope > 0 && (H[i, i] = max(H[i, i], slope^2))
+    end
+    return H
 end
 
 # The warning of `fit_bvar` when hyperparameters are on a bound: which ones, ψ with the position
@@ -457,16 +480,20 @@ mode, as returned by [`fit_bvar`](@ref).
   a constant, and `logml` the logarithm of the marginal likelihood there;
 - `names`: the estimated hyperparameters, in the order of `mode`, of `curvature` and of the
   chain of [`bvar_draws`](@ref);
-- `curvature`: Hessian of minus `logposterior` at the mode, by finite differences;
+- `curvature`: Hessian of minus `logposterior` at the mode, by finite differences (on a bound,
+  see below);
 - `converged`, `iterations`: of the search that found the mode.
 
 A hyperparameter whose posterior rises up to a bound of its range has its mode on the bound:
 its entry of `mode` is the bound itself. The range, not the data, then sets it, and
 [`fit_bvar`](@ref) says so with a warning that names it. The search does converge there, so
 `converged` stays `true`. The curvature in such a hyperparameter is by one-sided differences,
-taken inward from the bound. The posterior is not flat at the bound, so this curvature
-describes its shape less well than at an interior mode; [`bvar_draws`](@ref) uses it all the
-same, and the chain is valid either way.
+taken inward from the bound, and its diagonal entry is no less than the square of the slope
+with which the posterior falls from the bound. Where that square is the larger, the posterior
+near the bound is about an exponential, of width one over the slope. Either way the curvature
+describes the posterior less well than at an interior mode, where the posterior is nearly
+normal. [`bvar_draws`](@ref) takes the shape of its proposal from it: the chain is valid, but
+it can mix slowly or hardly move. [`bvar_draws`](@ref) says how to see that and what to do.
 """
 struct BVARFit
     model::_BVARModel
@@ -566,17 +593,22 @@ end
 
 # Covariance of the random-walk proposal: the inverse of the curvature at the mode, made
 # positive definite through its eigenvalues, with no standard deviation above a quarter of the
-# range of its hyperparameter (bvar §7.3).
+# range of its hyperparameter (bvar §7.3). The eigenvalues are those of the curvature divided by
+# the square roots of its diagonal, so that neither their rounding nor their floor depends on the
+# units of the hyperparameters. Taken as they come, a curvature of 1e25 in ψ, for data in units
+# of 1e-5, left those of λ, δ and μ, 1 to 1e3, below the rounding error of the decomposition.
 function _proposal_covariance(fit::BVARFit)
-    decomposition = eigen(Symmetric(fit.curvature))
+    lower, upper = _bounds(fit.model)
+    widest = (upper .- lower) ./ 4
+    H = fit.curvature
+    unit = sqrt.(max.(abs.(diag(H)), 1 ./ widest .^ 2))
+    decomposition = eigen(Symmetric(H ./ (unit .* unit')))
     values = abs.(decomposition.values)
     floor = maximum(values) * 1.0e-10
-    P = decomposition.vectors * Diagonal(1 ./ max.(values, floor)) * decomposition.vectors'
-    lower, upper = _bounds(fit.model)
+    P = (decomposition.vectors * Diagonal(1 ./ max.(values, floor)) * decomposition.vectors') ./ (unit .* unit')
     for i in axes(P, 1)
-        widest = (upper[i] - lower[i]) / 4
-        if P[i, i] > widest^2
-            shrink = widest / sqrt(P[i, i])
+        if P[i, i] > widest[i]^2
+            shrink = widest[i] / sqrt(P[i, i])
             P[i, :] .*= shrink
             P[:, i] .*= shrink
         end
@@ -668,9 +700,22 @@ The proposal has the shape of the posterior at the mode, from `fit.curvature`, a
 `2.38 / √q` of its standard deviations, `q` being the number of estimated hyperparameters;
 `scale` multiplies that step. No standard deviation is taken larger than a quarter of the range
 of its hyperparameter, a little less than that of a posterior flat on the whole range (0.29 of
-it). This matters only where the posterior is nearly flat, as it can be next to a bound of the
-range ([`BVARFit`](@ref)). Lower `scale` if the acceptance rate, `acceptance` in the result, is
-far below a quarter, and raise it if it is far above a half.
+it). This binds where the posterior is nearly flat, as it can be next to a bound of the range
+([`BVARFit`](@ref)), and for `alpha` at most interior modes when it is estimated: its prior is
+flat and its posterior wide.
+
+Lower `scale` if the acceptance rate, `acceptance` in the result, is far below a quarter, and
+raise it if it is far above a half. With a hyperparameter on a bound ([`fit_bvar`](@ref) warns
+of it), proposals beyond the bound are rejected, and a rate between a tenth and a quarter is to
+be expected: a lower `scale` raises it, but does not make every hyperparameter mix better.
+
+A chain that hardly moves shows in `hyperparameters`: the same values for hundreds of draws,
+or steps far smaller than the spread of the chain. If it accepts almost nothing, lower `scale`,
+by ten at a time, until it accepts about a quarter; if it accepts almost everything, raise it.
+If [`fit_bvar`](@ref) warned of `psi` or `alpha` on a bound, fixing it (`estimate_psi = false`,
+`estimate_alpha = false`) takes the bound out of the chain. `psi` reaches its bound when the
+data are in units far from those its prior assumes, and data in other units are the other
+remedy.
 
 The result, a [`BVARDraws`](@ref), holds every coefficient of every draw: for a large model
 that is much memory (a gigabyte for 34 variables, 5 lags and 20,000 draws). To simulate

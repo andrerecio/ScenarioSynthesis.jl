@@ -195,7 +195,7 @@ end
 end
 
 @testitem "BVAR: the search for the mode where it used to fail" tags = [:bvar] setup = [BVARSetup] begin
-    using ScenarioSynthesis: _bfgs, _bounds, _log_posterior
+    using ScenarioSynthesis: _bfgs, _bounds, _log_posterior, _proposal_covariance
 
     # The first step was minus the gradient: here 1.8e4, to where the objective is flat and lower
     # than at the start. The search stopped there and reported convergence.
@@ -222,6 +222,22 @@ end
     lower, upper = _bounds(tiny.model)
     psi = findall(==(:psi), tiny.names)
     @test length(psi) == 3 && tiny.mode[psi] == upper[psi]
+    # From the bound of each ψ the posterior falls with a slope of about 5e4 divided by the
+    # range: near the bound it is an exponential of mean 1/slope, far narrower than its second
+    # difference says. The proposal follows the slope. It was a hundred times wider, and in λ, δ
+    # and μ less than a ten-thousandth of the posterior's width: the eigenvalues of the
+    # curvature, taken in the units of ψ, had rounding errors larger than theirs. The chain
+    # accepted 4 proposals in 10,000.
+    objective(γ) = first(_log_posterior(tiny.model, γ, lower, upper))
+    inward(i) = (tiny.logposterior - objective(tiny.mode .- 1e-4 .* (upper .- lower) .* (axes(tiny.mode, 1) .== i))) /
+                (1e-4 * (upper[i] - lower[i]))
+    P = _proposal_covariance(tiny)
+    @test all(isapprox(sqrt(P[i, i]) * inward(i), 1; rtol = 0.01) for i in psi)
+    @test sqrt(P[1, 1] * tiny.curvature[1, 1]) ≈ 1 rtol = 0.01
+    chain = bvar_draws(tiny, 5_000; rng = StableRNG(3))
+    @test 0.05 < chain.acceptance < 0.5
+    @test all(0.6 < mean(upper[i] .- chain.hyperparameters[:, i]) * inward(i) < 1.6 for i in psi)
+    @test std(chain.hyperparameters[:, 1]) > 0.01
 
     # Twelve random walks with drift, the priors of [P2] with four lags: the search ended on the
     # lower bound of λ, four units of log posterior below the mode. Twelve series around a common
@@ -256,8 +272,19 @@ end
     peak(γ) = -(γ[1] - 0.5)^2 - 1e8 * (γ[2] - (1 - 1e-4))^2
     @test _onto_bounds!(peak, [0.5, 1 - 1e-4], [0.0, 0.0], [1.0, 1.0]) == [0.5, 1 - 1e-4]
     @test _bound_side([0.5, 1 - 1e-4], [0.0, 0.0], [1.0, 1.0]) == [0, 0]
+    # A peak 3e-4 inside, where the search in logits stopped 7.4e-4 inside: the bound is higher
+    # than that point, but the posterior falls toward it, so the mode is not on it. It was moved.
+    near(γ) = -(γ[1] - 0.5)^2 - 10 * (γ[2] - (1 - 3e-4))^2
+    @test near([0.5, 1.0]) > near([0.5, 1 - 7.4e-4])
+    @test _onto_bounds!(near, [0.5, 1 - 7.4e-4], [0.0, 0.0], [1.0, 1.0]) == [0.5, 1 - 7.4e-4]
     # A quadratic: the one-sided differences give its Hessian without a point beyond the bound.
     @test within(_curvature(rising, γ, [0.0, 0.0], [1.0, 1.0], [0, 1]), [2.0 1.0; 1.0 4.0], 1e-6)
+    # One that falls from the bound with a slope of 998 and a second derivative of 2: near the
+    # bound it is an exponential of width 1/998, not a normal of width 1/√2, and the curvature
+    # is the square of the slope. It was 2.
+    steep(γ) = -(γ[1] - 0.5)^2 + 1000 * γ[2] - γ[2]^2
+    @test _curvature(steep, [0.5, 1.0], [0.0, 0.0], [1.0, 1.0], [0, 1])[2, 2] ≈ 998^2 rtol = 1e-6
+    @test _curvature(steep, [0.5, 1.0], [0.0, 0.0], [1.0, 1.0], [0, 1])[1, 1] ≈ 2 rtol = 1e-6
 end
 
 @testitem "BVAR: a mode on a bound" tags = [:bvar] setup = [BVARSetup] begin
