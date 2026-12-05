@@ -239,13 +239,14 @@ constraint on/off cost nothing once the masses exist.
 - The quantile is Newton on $\log F(x)-\log p$ (not on $F$: far better conditioned in the tails),
   with bisection as safeguard, solved on the smaller tail. If the half-$t$ bracket turns out not to
   contain the root it is widened and the solve repeated. The library's $T_\nu^{-1}(p/2)$ can be
-  $-\infty$ where the root is finite: in `Float32` from about $p=10^{-20}$ for $\nu=1$ and
-  $p=10^{-30}$ for $\nu=1.5$ (for $\alpha=0$, $\nu=1$ the root is then $-3\times10^{19}$), in
-  `Float64` at the smallest $p$, where $p/2$ underflows. Neither Newton nor bisection can start
-  there, so the bracket is then widened from its upper end, doubling the step. The ends stop at
-  the largest finite number of the type, and a root beyond it gives $\mp\infty$. In `Float64`
-  these quantiles were $-\infty$ until December 2026, and so were those beyond about
-  $9\times10^{307}$, where the widened bracket or its midpoint overflowed.
+  $-\infty$ where the root is finite: in `Float64` at the smallest $p$, where $p/2$ underflows,
+  and in `Float32` from about $p=10^{-20}$ for $\nu=1$ and $p=10^{-30}$ for $\nu=1.5$ (for
+  $\alpha=0$, $\nu=1$ the root is then $-3\times10^{19}$); `Float32` quantiles are solved in
+  `Float64`, below. Neither Newton nor bisection can start there, so the bracket is then widened
+  from its upper end, doubling the step. The ends stop at the largest finite number of the type,
+  and a root beyond it gives $\mp\infty$. In `Float64` these quantiles were $-\infty$ until
+  December 2026, and so were those beyond about $9\times10^{307}$, where the widened bracket or
+  its midpoint overflowed.
 - Accuracy, as tested: the c.d.f. agrees to $10^{-14}$ with three closed forms (Student-$t$,
   $\Phi(z)^2$ for the skew-normal with $\alpha=1$, and the skew-Cauchy for $\nu=1$) and with
   quadrature of the density in both tails; quantile round trips hold to $10^{-11}$ relative to the
@@ -257,7 +258,8 @@ constraint on/off cost nothing once the masses exist.
   accurate to about $\epsilon_{\text{mach}}\alpha^2$ ($10^{-13}$ for $|\alpha|\le30$). Do not use it as
   a reference for tail tests; the tests use closed forms instead.
 - Timings (Apple silicon, one thread): density 0.3 µs, c.d.f. about 20 µs, quantile about 135 µs,
-  $10^6$ draws in 0.02 s. The c.d.f. costs 200–600 integrand evaluations at relative tolerance
+  $10^6$ draws in 0.02 s, when first written; in December 2026 the c.d.f. takes 2.3–3.7 µs and
+  a quantile 14–56 µs (four shapes, below). The c.d.f. costs 200–600 integrand evaluations at relative tolerance
   $10^{-13}$ and allocates; two reformulations were tried and did not help uniformly. It is not on
   the critical path — the evaluators need densities, and the tilt needs a handful of c.d.f. values —
   but the quantile fit (M5) will call it a few thousand times, which is where to revisit it.
@@ -276,22 +278,47 @@ constraint on/off cost nothing once the masses exist.
   density and the quantiles threw, and with them those of a tilt, a mixture or a truncation at
   such a point; the c.d.f. ran a `BigFloat` quadrature, 1.5 ms instead of 4 µs, to the same
   tolerance.
-- At `Float32` points the accuracy and the range are those of `Float32` (measured against the
-  `Float64` values of the same parameters, $|\alpha|\le30$, $\nu\in\{1,1.5,3.4,10,50,\infty\}$):
-  probabilities to $7\times10^{-6}$ in relative terms; the density to $1.5\times10^{-5}$ for
-  $|\alpha|\le10$ but $3.5\times10^{-4}$ at $|\alpha|=30$ (the library caveat above, with the
-  $\epsilon_{\text{mach}}$ of `Float32`); quantiles to $1.1\times10^{-5}\,\omega(1+|z|)$. Where the
-  density or a tail probability falls below the smallest normal `Float32` ($1.2\times10^{-38}$)
-  `logpdf`, `logcdf` and `logccdf` lose digits, and below the smallest subnormal
-  ($1.4\times10^{-45}$) they can be $-\infty$ though the logarithm is representable (e.g.
-  $\log F=-115.8$ for $\alpha=30$, $\nu=50$, $z=-2$). Quantiles beyond `floatmax(Float32)`,
-  $3.4\times10^{38}$, are $\mp\infty$; in `Float64` the limit is $1.8\times10^{308}$.
+- At `Float32` points $z=(x-\xi)/\omega$ is computed in `Float32`. The distribution function
+  and the quantiles are then computed in `Float64` and rounded once; the density is computed in
+  `Float32`. Measured against the `Float64` values of the same parameters at the same points
+  ($\alpha\in\{0,\pm0.1,\pm0.5,\pm1,\pm2,\pm3,\pm5,\pm10,\pm20,\pm30\}$,
+  $\nu\in\{1,1.5,3.4,10,50,\infty\}$; 2,611 points from $-10^{12}$ to $10^{12}$, every 0.02 on
+  $[-20,20]$; 2,166 probabilities from $1.4\times10^{-45}$ to 0.9995): with $\xi=0$ and
+  $\omega=1$, where $z$ is the point itself, probabilities, their logarithms and quantiles are
+  the `Float64` values rounded, within $6\times10^{-8}$ in relative terms (quantiles: relative
+  to $1+|z|$). With $\xi=0.4$ and $\omega=1.3$ the rounding of $z$ costs digits in the tails:
+  probabilities to $3.3\times10^{-6}$ where above $10^{-10}$ and $1.3\times10^{-5}$ down to
+  $10^{-38}$ (`Normal{Float32}` with the same parameters: $4.8\times10^{-6}$ and
+  $2\times10^{-5}$), quantiles to $1.4\times10^{-7}\,\omega(1+|z|)$. The density is accurate to
+  $5\times10^{-5}$ for $|\alpha|\le10$ and $4\times10^{-4}$ for $|\alpha|$ of 20 and 30 (the
+  library caveat above, with the $\epsilon_{\text{mach}}$ of `Float32`). Where the density
+  falls below the smallest normal `Float32` ($1.2\times10^{-38}$) `logpdf` loses digits (up to
+  0.02 in the logarithm), and below the smallest subnormal ($1.4\times10^{-45}$) it can be
+  $-\infty$ though the logarithm is representable (e.g. $\log f=-106.7$ for $\alpha=-30$,
+  $\nu=50$, $z=1.78$). `logcdf` and `logccdf` stayed finite at every point of the grid.
+  Quantiles beyond `floatmax(Float32)`, $3.4\times10^{38}$, are $\mp\infty$; in `Float64` the
+  limit is $1.8\times10^{308}$.
+  Until December 2026 the distribution function at `Float32` points was computed in `Float32`,
+  as in v0.3.0, with QuadGK at a relative tolerance of $100\,\epsilon_{\text{mach}}$,
+  $1.2\times10^{-5}$. QuadGK met it after its first 15 nodes with an error estimate a hundred
+  times too small: near the location of a skewed skew-$t$ the probability was off by up to
+  $7\times10^{-3}$ in relative terms ($\alpha=-20$, $\nu=10$, $z=-0.1$), and by $10^{-5}$ for
+  the normal itself. Far out the integrand underflowed, and `logccdf` was $-\infty$ at
+  $\log(1-F)=-105.4$ ($\alpha=-30$, $\nu=50$, $z=1.62$). A tighter tolerance in `Float32` kept
+  the underflow and risked stalling on rounding. `Float32` quantiles (they threw in v0.3.0)
+  had these errors, up to $5\times10^{-4}\,\omega(1+|z|)$ on the grid, and stopped
+  $1.2\times10^{-5}\,\omega(1+|z|)$ short of a root on the end of their bracket ($\alpha=-30$,
+  $\nu=3.4$, $p=0.0015$, where the tail is that of the half-$t$). The cost: a `Float32` c.d.f.
+  or quantile now takes what a `Float64` one does, 2.3–3.7 µs for the c.d.f. (0.45–0.75 µs
+  before) and 14–56 µs for a quantile (3–12 µs before), for four shapes with $\xi=0.4$,
+  $\omega=1.3$. `Float64` costs do not change.
 - `BigFloat` parameters get the distribution function, the moments and draws, and with
   $\nu=\infty$ every function of the distribution. For a finite $\nu$ the density and the
   quantile need `tdistlogcdf` and `tdistinvcdf` of StatsFuns, which have no `BigFloat` methods.
   `tilt` throws a `MethodError` for a `BigFloat` skew-t whatever $\nu$, and so does `synthesize`
-  with one as baseline; a `BigFloat` skew-normal can be shifted, and be the reference or a
-  scenario.
+  with one as baseline when a scenario is a tilt or the backstop (a tilt) is on. A `BigFloat`
+  skew-normal can be shifted, and be the baseline of a synthesis with shifted scenarios and no
+  backstop, the reference, or a scenario.
 - Quantiles so extreme that $z^2$ overflows are computed: $p=10^{-300}$ with $\alpha=0$, $\nu=1$
   gives $-3.1830988618377\times10^{299}$, the Cauchy value to $10^{-13}$. For $\nu<1$, $z^2/\nu$
   overflows before $z^2$ and gave $\log F=-\infty$ until December 2026, so that $p=10^{-100}$
@@ -721,12 +748,12 @@ $\beta_i$, mass matrix $M$; $\pi_{pf}(\alpha)=\sum_i\beta_iF_i/(\beta_i+F_i)$ wi
   eighths of that range beyond the outermost cut. The first piece of each tail is bounded in the
   same way. Without this, a far breakpoint or a much wider component left one piece whose 12
   nodes all lay beyond where $\int p_j^2/p$ had died out, and the piece and its halves agreed on
-  nothing: the ESS of $N(0,1.41421^2)$ against $N(0,1)$ came out 0.264 instead of 0.00449, with
-  `converged = true`, and one component's ESS depended on the others in the design. Of the
-  designs of the two papers' tables, grading changes those of [P2] against the Outlook-at-Risk
-  reference of December 2018: in one variable 1,164 nodes instead of 1,116, results moving by
-  $2\times10^{-12}$; in two 443,332 instead of 434,680, by $10^{-13}$ (445,632 and 436,992
-  with the nodes kept by cell, §4.7). The cost is two quantiles of each density, 2–4% of a
+  nothing: the ESS of $N(0,1.41421^2)$ against $N(0,1)$, with breakpoints at $\pm10^6$, came out
+  0.264 instead of 0.00449, with `converged = true`, and one component's ESS depended on the
+  others in the design. Of the designs of the two papers' tables, grading changes those of [P2]
+  against the Outlook-at-Risk reference of December 2018: in one variable 1,164 nodes instead
+  of 1,116, results moving by $2\times10^{-12}$; in two 443,332 instead of 434,680, by
+  $10^{-13}$ (445,632 and 436,992 with the nodes kept by cell, §4.7). The cost is two quantiles of each density, 2–4% of a
   design of one variable. The factor was 8 at first: as accurate in the tests, but it changed a
   design of [P] too and gave the joint grid 530,960 nodes. Node counts also moved with the
   references that `fit_skewt` refits since it finds an optimum on a bound (parameters moving by
@@ -1277,7 +1304,7 @@ TestItems with tags; `StableRNG` wherever random numbers are drawn.
 
 | Area | Tests |
 |---|---|
-| Skew-$t$ | c.d.f. (5.4) vs integral of the density for $\nu\in\{1,1.5,3,3.4,50,\infty\}$, $\vert\alpha\vert\le30$; $\alpha=0$ equals `TDist`; $\nu=\infty,\alpha=1$ gives $\Phi(z)^2$; reflection $F(z;\alpha)=1-F(-z;-\alpha)$; $F(\xi)=\tfrac12-\arctan(\alpha)/\pi$; quantile/c.d.f. round trip (the [M] docstring case: shape 3, df 5, levels 0.25/0.5/0.75); the four cumulant rows of §5.1; `rand` vs c.d.f.; `Float32` parameters at `Float64` points give the `Float64` values bit for bit, also through a tilt, a shift, a copula and a synthesis; `Float64` parameters at `BigFloat` and `Rational{BigInt}` points give the values at the point rounded to `Float64`, also through a tilt, a mixture and a truncation; quantiles where the library's bracket is $-\infty$ (`Float32` from $p=10^{-20}$, `Float64` at the smallest $p$) or $z^2/\nu$ overflows ($\nu<1$) against the Cauchy and Student-$t$ tails |
+| Skew-$t$ | c.d.f. (5.4) vs integral of the density for $\nu\in\{1,1.5,3,3.4,50,\infty\}$, $\vert\alpha\vert\le30$; $\alpha=0$ equals `TDist`; $\nu=\infty,\alpha=1$ gives $\Phi(z)^2$; reflection $F(z;\alpha)=1-F(-z;-\alpha)$; $F(\xi)=\tfrac12-\arctan(\alpha)/\pi$; quantile/c.d.f. round trip (the [M] docstring case: shape 3, df 5, levels 0.25/0.5/0.75); the four cumulant rows of §5.1; `rand` vs c.d.f.; `Float32` parameters at `Float64` points give the `Float64` values bit for bit, also through a tilt, a shift, a copula and a synthesis; at `Float32` points with $\xi=0$, $\omega=1$ the distribution function, its logarithms and the quantiles are the `Float64` values rounded, bit for bit, near the location of skewed skew-$t$s and where $\log(1-F)=-105.4$; `Float64` parameters at `BigFloat` and `Rational{BigInt}` points give the values at the point rounded to `Float64`, also through a tilt, a mixture and a truncation; quantiles where the library's bracket is $-\infty$ (`Float32` from $p=10^{-20}$, `Float64` at the smallest $p$) or $z^2/\nu$ overflows ($\nu<1$) against the Cauchy and Student-$t$ tails |
 | Fit | exact recovery of quantiles generated from a known skew-$t$; closed form (5.7): 1.146 for Dec 2007; objective no worse than at the published parameters |
 | Tilting | closed form vs Newton; tilted quantiles hit targets; ESS formula (6.7); mean score on a Gaussian baseline equals a location shift; mean score on a $t$ baseline is refused; gamma and Laplace baselines, where the search must stay inside the set on which the integral is finite; targets at or beyond the edge; dependent and constant scores |
 | Redundancy | the scenarios [P] excludes are the pairs found, and no others; (6.8); (6.9) for two tilts, linear in the distance; equal posterior-mode weights for redundant components |

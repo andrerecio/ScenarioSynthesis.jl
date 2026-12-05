@@ -379,7 +379,8 @@ $\delta$ and $\lambda$ have long right tails ($\lambda$: mode 0.026, mean 0.07 t
 a proposal shaped at the mode explores slowly. Where $H$ is well conditioned the change is
 rounding: on the models of the tests the proposal and the draws moved by less than
 $10^{-12}$, relative, and the acceptance rates did not change. In the cases of the table below
-the draws did not change at all.
+the proposal and the draws moved by rounding only, less than $10^{-13}$ relative, and the
+acceptance rates did not change.
 
 *(Own note.)* No standard deviation of the proposal, before the factor $c$, is taken larger than
 a quarter of the range of its hyperparameter: where $H^{-1}$ gives more, its row and column are

@@ -868,8 +868,9 @@ from $p$ (Monte Carlo: that mass is not seen at all). Two ways to build the desi
   For the same reason no piece beyond a density is much wider than its distance from where that
   density has its mass: the pieces there grow geometrically, as in the tails. *(Own check.)* For
   $p=N(0,1)$ and $p_j=N(0,1.41421^2)$ the integrand of $C_{jj}$ is a Gaussian kernel with standard
-  deviation 446. A single piece from the last cut, at 9.5, to a breakpoint at $10^6$ has its
-  first node 9,200 out: it missed 98% of $C_{jj}$, and the ESS came out 0.264 instead of 0.00449.
+  deviation 446. With breakpoints at $\pm10^6$, a single piece on each side, from the last cut,
+  at $\pm9.5$, to the breakpoint, has its first node 9,200 out: the two missed 98% of $C_{jj}$,
+  and the ESS came out 0.264 instead of 0.00449.
   *(Own note.)* The pieces are not graded where $\log p$ is $-\infty$. That of a normal, a
   Student-$t$ or a skew-$t$ squares the outcome and is $-\infty$ beyond about $1.3\times10^{154}$
   standard deviations, while that of a slightly wider component is still finite: a node there

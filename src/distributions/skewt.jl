@@ -22,22 +22,28 @@ Location and scale changes return a `SkewT`: `d + c`, `c * d` (a negative `c` fl
 `α`), `-d`, `d / c`.
 
 The parameters may be of any floating-point type; integers become `Float64`. Each function of
-the outcome (`pdf`, `cdf`, `quantile`, …) is computed in the type of the parameters widened to
-that of its argument, as for `Normal`, when that wider type is `Float32` or `Float64`. Otherwise
-(`BigFloat` parameters, or a `BigFloat` or `Rational{BigInt}` point) it is computed in the type
-of the parameters: `Float64` parameters give at a `BigFloat` point a `Float64`, computed from
-`(x − ξ)/ω` rounded to `Float64`, and at a `BigFloat` probability the quantile of the rounded
-probability.
+the outcome (`pdf`, `cdf`, `quantile`, …) gives a number of the type of the parameters widened
+to that of its argument, as for `Normal`, when that wider type is `Float32` or `Float64`.
+Otherwise (`BigFloat` parameters, or a `BigFloat` or `Rational{BigInt}` point) it gives one of
+the type of the parameters: `Float64` parameters give at a `BigFloat` point a `Float64`,
+computed from `(x − ξ)/ω` rounded to `Float64`, and at a `BigFloat` probability the quantile of
+the rounded probability.
 
 A `SkewT{Float32}` gives at a `Float64` point exactly what the same parameters give as
 `Float64`. A tilt of it, and a synthesis by quadrature that uses it, are therefore those of the
-`Float64` parameters; its draws are `Float32`. At a `Float32` point it gives a `Float32`, with
-the accuracy and the range of that type: probabilities to about `1e-5` in relative terms, the
-density to about `1.5e-5` for `|α| ≤ 10` but `3.5e-4` at `|α| = 30`, and quantiles to about
-`1e-5 ω (1 + |z|)`, with `z = (x − ξ)/ω`. Where the density or a tail probability falls below
-about `1e-38`, `logpdf`, `logcdf` and `logccdf` can lose digits, and below about `1e-45` they
-can be `-Inf` though the logarithm itself is representable. A quantile beyond
-`floatmax(Float32)`, about `3.4e38`, is `∓Inf`.
+`Float64` parameters; its draws are `Float32`. At a `Float32` point it gives a `Float32`.
+There `z = (x − ξ)/ω` is computed in `Float32`, and the distribution function and the
+quantiles are then computed in `Float64` and rounded once, so `logcdf` and `logccdf` stay
+finite where the probability is below the smallest `Float32`. With `ξ = 0` and `ω = 1`, where
+`z` is the point itself, the distribution function and the quantiles are the `Float64` values
+rounded. Otherwise the rounding of `z` costs digits in the tails, as for `Normal{Float32}`.
+Measured against the `Float64` values of the same parameters, for
+`|α| ≤ 30` and `ν` in {1, 1.5, 3.4, 10, 50, ∞}, with `ξ = 0.4` and `ω = 1.3`: probabilities
+within `3.3e-6` in relative terms where above `1e-10` and `1.3e-5` down to `1e-38`, quantiles
+within `1.4e-7 ω (1 + |z|)`. The density is computed in `Float32`, to `5e-5` in relative terms
+for `|α| ≤ 10` and `4e-4` for `|α|` of 20 and 30; `logpdf` loses digits where the density is
+below about `1e-38`, and below about `1e-45` it can be `-Inf` though its logarithm is
+representable. A quantile beyond `floatmax(Float32)`, about `3.4e38`, is `∓Inf`.
 
 `BigFloat` parameters work in part: `cdf`, `ccdf`, `logcdf`, `logccdf`, the moments and `rand`
 work, and with `ν = Inf` every function of the distribution (`pdf`, `quantile`, …). For a finite
@@ -45,8 +51,9 @@ work, and with `ν = Inf` every function of the distribution (`pdf`, `quantile`,
 exists only for `Float32` and `Float64`, and throw a `MethodError`. The distribution function is
 computed to a relative tolerance of `1e-13` in `BigFloat` as in `Float64`: `BigFloat` brings no
 extra accuracy. `tilt` throws a `MethodError` for a `BigFloat` skew-t, and so does `synthesize`
-with one as the baseline. A skew-normal in `BigFloat` can be shifted (`location_shift`), and be
-the reference or a scenario of a synthesis.
+with one as the baseline when a scenario is a tilt or the backstop is on (the backstop is a
+tilt). A skew-normal in `BigFloat` can be shifted (`location_shift`), and be the baseline of a
+synthesis with shifted scenarios and no backstop, the reference, or a scenario.
 
 # Examples
 ```julia
@@ -205,6 +212,18 @@ end
 _std_logcdf(z, α, ν) = z <= 0 ? _loglower(z, α, ν) : _log1mexp(_loglower(-z, -α, ν))
 _std_cdf(z, α, ν) = z <= 0 ? exp(_loglower(z, α, ν)) : -expm1(_loglower(-z, -α, ν))
 
+# In Float32 the tolerance above is 100 eps(Float32), 1.2e-5, and QuadGK can stop after its
+# first 15 nodes with an error estimate a hundred times too small: near the location of a
+# skew-normal with α = 3 the probability came out 7e-3 off in relative terms. In Float32 the
+# integrand also underflows in the far tails. Both functions are therefore computed in Float64,
+# as for Float64 parameters, and rounded once.
+function _std_logcdf(z::Float32, α::Float32, ν::Float32)
+    return Float32(_std_logcdf(Float64(z), Float64(α), Float64(ν)))
+end
+function _std_cdf(z::Float32, α::Float32, ν::Float32)
+    return Float32(_std_cdf(Float64(z), Float64(α), Float64(ν)))
+end
+
 """
     _std_quantile(p, α, ν)
 
@@ -216,13 +235,22 @@ inside the bracket given by the two limiting half-t distributions (`α → ∓�
 function _std_quantile(p::T, α::T, ν::T) where {T<:Real}
     lo = T(tdistinvcdf(ν, p / 2))
     hi = T(tdistinvcdf(ν, (1 + p) / 2))
-    # The library quantile can overflow where the root does not: in Float32 T₁⁻¹(5e-21) is -Inf
-    # and the skew-t root for p = 1e-20 is -1.6e18 (α = 3, ν = 1); in Float64 p/2 underflows to 0
-    # for the smallest p. Neither Newton's method nor bisection can start from -Inf, and
-    # bisection from the largest finite number needs more halvings than it is given: the
-    # bracket is widened from its finite end instead, geometrically.
+    # The library quantile can overflow where the root does not: in Float64 p/2 underflows to 0
+    # for the smallest p (and in Float32, solved in Float64 below, T₁⁻¹(5e-21) is -Inf where the
+    # root for α = 3, ν = 1 is -1.6e18). Neither Newton's method nor bisection can start from
+    # -Inf, and bisection from the largest finite number needs more halvings than it is given:
+    # the bracket is widened from its finite end instead, geometrically.
     isfinite(lo) || return _widen_and_solve(log(p), α, ν, hi - 1, hi)
     return _solve_quantile(log(p), α, ν, lo, hi)
+end
+
+# In Float32, as the distribution function: solved in Float64 and rounded. Solved in Float32,
+# the quantile had the errors of the Float32 distribution function, and a Newton step to a root
+# on the end of the bracket (α = -30, where the skew-t tail is that of the half-t) fell outside
+# it by rounding: bisection then stopped 1.2e-5 (1 + |z|) short of the root (ν = 3.4,
+# p = 0.0015).
+function _std_quantile(p::Float32, α::Float32, ν::Float32)
+    return Float32(_std_quantile(Float64(p), Float64(α), Float64(ν)))
 end
 
 # Solve log P(Z ≤ x) = logp given a finite bracket [lo, hi] that is expected, but not required,

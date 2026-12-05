@@ -274,9 +274,9 @@ end
     @test SkewT(0.0f0, 1.0f0, 1.0f0) isa SkewT{Float32}
     @test dof(SkewT(0.0f0, 1.0f0, 1.0f0)) === Inf32
 
-    # At Float32 points and probabilities everything is computed in Float32, to the accuracy of
-    # that type (tolerances of about 1e-5). Quantiles failed for every Float32 skew-t, and the
-    # mass below the location came out as a Float64 for α ≤ 0.
+    # At Float32 points and probabilities the results are Float32 (the distribution function and
+    # the quantiles are computed in Float64 and rounded: the next item). Quantiles failed for
+    # every Float32 skew-t, and the mass below the location came out as a Float64 for α ≤ 0.
     for (α, ν) in ((1.0f0, 5.0f0), (0.0f0, 5.0f0), (-2.0f0, Inf32), (-0.5f0, 3.4f0))
         d = SkewT(0.4f0, 1.3f0, α, ν)
         for p in (1.0f-6, 0.01f0, 0.3f0, 0.5f0, 0.85f0, 0.999f0)
@@ -334,9 +334,52 @@ end
     @test pdf(n, big(0.5)) ≈ pdf(SkewT(0.4, 1.3, 1.0), 0.5) rtol = 1e-12
     @test quantile(n, big(0.3)) ≈ quantile(SkewT(0.4, 1.3, 1.0), 0.3) rtol = 1e-10
     # The docstring says what a BigFloat skew-normal does beyond its own functions: it can be
-    # shifted, but not tilted, so a synthesis cannot have it as baseline. Change the two together.
+    # shifted, but not tilted, so a synthesis can have it as baseline only with shifted
+    # scenarios and no backstop (a tilt). Change the two together.
     @test location_shift(n, 1.0) isa SkewT{BigFloat}
     @test_throws MethodError tilt(n, 0.5 => 1.0)
+end
+
+@testitem "SkewT: Float32 points, the distribution function and quantiles in Float64" tags = [:skewt] setup = [SkewTSetup] begin
+    # In Float32 the integral of the distribution function had a tolerance of 1.2e-5, which
+    # QuadGK met after its first 15 nodes with an error estimate a hundred times too small: near
+    # the location of a skewed skew-t the probability was off by up to 7e-3 in relative terms
+    # (1e-5 for the normal itself), and far out the integrand underflowed, so that a log
+    # probability of -105 came out -Inf. The quantile, solved in Float32, had these errors, and
+    # stopped 1.2e-5 (1 + |z|) short of a root on the end of its bracket (α = -30, ν = 3.4,
+    # p = 0.0015). Both are now computed in Float64 and rounded once: with ξ = 0 and ω = 1,
+    # where the point is the standardised point, they are the Float64 values rounded, to the bit.
+    for (α, ν) in ((3.0f0, Inf32), (10.0f0, 10.0f0), (-20.0f0, 10.0f0), (3.0f0, 3.4f0),
+                   (0.0f0, Inf32), (-30.0f0, 3.4f0), (30.0f0, 50.0f0), (1.0f0, 1.0f0))
+        e32 = SkewT(0.0f0, 1.0f0, α, ν)
+        e64 = SkewT(0.0, 1.0, Float64(α), Float64(ν))
+        for x in Float32.(-1:0.125:1.5)
+            @test cdf(e32, x) === Float32(cdf(e64, Float64(x)))
+            @test ccdf(e32, x) === Float32(ccdf(e64, Float64(x)))
+            @test logcdf(e32, x) === Float32(logcdf(e64, Float64(x)))
+            @test logccdf(e32, x) === Float32(logccdf(e64, Float64(x)))
+        end
+        for p in (1.0f-30, 0.0015f0, 0.13f0, 0.5f0, 0.941f0)
+            @test quantile(e32, p) === Float32(quantile(e64, Float64(p)))
+            @test cquantile(e32, p) === Float32(cquantile(e64, Float64(p)))
+        end
+    end
+    # A log probability below the smallest Float32 (-105.4) was -Inf.
+    far32 = SkewT(0.0f0, 1.0f0, -30.0f0, 50.0f0)
+    far64 = SkewT(0.0, 1.0, -30.0, 50.0)
+    @test logccdf(far32, 1.62f0) === Float32(logccdf(far64, Float64(1.62f0)))
+    @test isfinite(logccdf(far32, 1.62f0))
+
+    # Other location and scale: z = (x − ξ)/ω is rounded to Float32 first. Near the location
+    # that moves the smaller tail by less than 5e-7 in relative terms; at x = 0.5 it was 7e-3
+    # off.
+    for x in Float32.(-1:0.1:2)
+        g32 = SkewT(0.4f0, 1.3f0, 3.0f0, Inf32)
+        g64 = SkewT(Float64(0.4f0), Float64(1.3f0), 3.0, Inf)
+        small = min(cdf(g64, Float64(x)), ccdf(g64, Float64(x)))
+        small32 = cdf(g64, Float64(x)) <= 0.5 ? cdf(g32, x) : ccdf(g32, x)
+        @test abs(small32 - small) <= 2.0e-6 * small
+    end
 end
 
 @testitem "SkewT: points of a type other than Float32 and Float64" tags = [:skewt] setup = [SkewTSetup] begin
