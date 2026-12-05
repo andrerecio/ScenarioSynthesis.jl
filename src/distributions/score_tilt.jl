@@ -154,30 +154,73 @@ end
 # matter, and an interval that starts at a knot is seen there. With eighths alone, an interval
 # 0.13 baseline scales wide could go unseen, and the distribution function came out wrong by 0.12.
 #
-# A change of a few units in the last place of the score is rounding, not a jump: a smooth score
-# that levels off (tanh far out, a normal distribution function) moves by single units there, and
-# each of them was taken for a jump and made a knot.
+# A step between two neighbouring numbers is not a jump when rounding or the slope of the score
+# explains it:
 #
-# Two jumps in one step are found one at a time: one in a first pass, and the other in a pass
-# over the gaps next to it, which is what `_find_jumps!` does. Those the passes still miss leave
-# a stretch that the tabulation of the tilt looks for (`_tabulate`); `breakpoints` are the way to
-# point them out.
+# - rounding: a change of at most `_JUMP_ROUNDING` units in the last place of the score, in the
+#   precision the score returns. A smooth score that levels off (tanh far out, a normal
+#   distribution function) moves by single units there, and a score that returns Float32 is a
+#   staircase of single-precision units, millions of them on a normal baseline;
+# - the slope: a step at most `_JUMP_SLOPE` times the change of the score over the
+#   `_JUMP_NEIGHBOURS` numbers on either side. A smooth score moves by a step at every number
+#   where its argument is quantised (log y next to 1, log(y − 1e5), y − 0.3 between two knots 1e-12
+#   apart), and by a large one where it is unbounded at a knot (log y next to 0); the neighbouring
+#   numbers show the same steps there, and nothing near a true jump.
+#
+# Each such step had been taken for a jump and made a knot: fifteen for tanh on a skew-t baseline
+# with three degrees of freedom; once the search was repeated, millions for log y on Beta(0.8, 0.8),
+# and the tilt was refused. A score computed in single precision and returned as a Float64
+# (Float32(tanh(y)) + 0.1) is a staircase whose flat stretches are longer than the neighbours
+# looked at: its steps are taken for jumps, and the passes below run into their limit.
+#
+# Two jumps in one step whose values at its ends differ (a staircase) are found one at a time: one
+# in a first pass, and the other in a pass over the gaps next to it, which is what `_find_jumps!`
+# does. A staircase whose steps crowd towards a point needs a pass for each step; when the passes
+# have run out, or added `_JUMP_KNOTS` knots, and still find jumps, the tilt is refused with a
+# request for `breakpoints`. Jumps that bring the score back to where it was within one step are
+# not seen: the two ends of an interval narrower than a step, which the tabulation of the tilt may
+# catch (`_tabulate`), and three jumps in one step that go up, down and up again. Of those one is
+# found, and the other two are an interval next to it that neither the passes nor the tabulation
+# see: the distribution function is then wrong near them without a sign, by 2e-3 for jumps 0.002
+# apart on a normal baseline. `breakpoints` are the way to point such jumps out.
+#
+# Only the gaps between knots are searched: at first those of the baseline's knots and
+# breakpoints, then those that the tilt's own quantiles add beyond them (`_score_tilt`). Beyond
+# the outermost knot on either side, a jump is not looked for.
 const _JUMP_STEPS = 64
-const _JUMP_PASSES = 8           # passes of the search for jumps, the first over every gap
+const _JUMP_PASSES = 8           # passes of the search for jumps that may add knots
+const _JUMP_KNOTS = 1000         # knots the passes may add in all
 const _JUMP_ROUNDING = 8         # a change of at most this many units in the last place is rounding
+const _JUMP_NEIGHBOURS = 8       # numbers on either side of a step over which the slope is measured
+const _JUMP_SLOPE = 16           # a step at most this many times the change over them is the slope's
 
 # Adds the jumps of the scores to `knots`, sorted: a first pass over every gap, then passes over
-# the gaps next to the jumps just found, until one finds nothing.
+# the gaps next to the jumps just found, until one finds nothing; an error when that does not
+# happen within `_JUMP_PASSES` passes and `_JUMP_KNOTS` knots.
 function _find_jumps!(knots::Vector{Float64}, scores::Vector{Any})
     near = nothing
-    for pass in 1:_JUMP_PASSES
+    added = 0
+    for pass in 1:(_JUMP_PASSES + 1)
         found = _jumps(scores, knots, near)
         isempty(found) && break
         near = unique!(sort!(found))
-        append!(knots, found)
+        added += length(near)
+        (pass <= _JUMP_PASSES && added <= _JUMP_KNOTS) ||
+            throw(ArgumentError("the search for jumps of the scores did not come to an end: it found more than $_JUMP_KNOTS of them, or new ones after $_JUMP_PASSES passes over the gaps next to those found. A score whose jumps crowd together, such as a staircase with steps closer and closer to a point, needs its jumps as `breakpoints`. A score computed in single precision is a staircase of rounding steps, taken for rounding when the score returns a Float32"))
+        append!(knots, near)
         unique!(sort!(knots))
     end
     return knots
+end
+
+# The jumps of the scores in the gaps of `knots` that lie beyond the stretch `searched`, added to
+# `knots`: the quantiles of a tilt added as knots reach further out than those of its baseline.
+function _find_jumps_beyond!(knots::Vector{Float64}, scores::Vector{Any}, searched::NTuple{2,Float64})
+    below = filter(<=(searched[1]), knots)
+    above = filter(>=(searched[2]), knots)
+    length(below) >= 2 && append!(knots, _find_jumps!(below, scores))
+    length(above) >= 2 && append!(knots, _find_jumps!(above, scores))
+    return unique!(sort!(knots))
 end
 
 # The jumps between `knots`, in every gap, or only in those with an end in `near` (sorted).
@@ -193,22 +236,31 @@ function _jumps(scores::Vector{Any}, knots::Vector{Float64}, near = nothing)
         for j in eachindex(values)
             values[j] = _score(s, points[j])
         end
+        from, to = points[1], points[end]
         eighth = _JUMP_STEPS ÷ 8
         for j in 1:eighth:(_JUMP_STEPS - eighth + 1)
-            _bisect_jump!(found, s, points[j], points[j + eighth], values[j], values[j + eighth])
+            _bisect_jump!(found, s, points[j], points[j + eighth], values[j], values[j + eighth], from, to)
         end
         change(j) = 1 <= j <= _JUMP_STEPS ? abs(values[j + 1] - values[j]) : 0.0
         for j in 1:_JUMP_STEPS
             change(j) > 4 * min(change(j - 1), change(j + 1)) &&
-                _bisect_jump!(found, s, points[j], points[j + 1], values[j], values[j + 1])
+                _bisect_jump!(found, s, points[j], points[j + 1], values[j], values[j + 1], from, to)
         end
     end
     return found
 end
 
-_rounding(flo::Float64, fhi::Float64) = _JUMP_ROUNDING * eps(max(abs(flo), abs(fhi)))
+# `_JUMP_ROUNDING` units in the last place of the larger of two values of a score, in the precision
+# of `raw`, a value the score returned before it was made a Float64.
+function _rounding(flo::Float64, fhi::Float64, raw = 0.0)
+    larger = max(abs(flo), abs(fhi))
+    unit = raw isa Union{Float16,Float32} ? Float64(eps(oftype(raw, larger))) : eps(larger)
+    return _JUMP_ROUNDING * unit
+end
 
-function _bisect_jump!(found::Vector{Float64}, s, lo::Float64, hi::Float64, flo::Float64, fhi::Float64)
+# The stretch (lo, hi) lies in the part (from, to) of a gap that is looked at.
+function _bisect_jump!(found::Vector{Float64}, s, lo::Float64, hi::Float64, flo::Float64, fhi::Float64,
+                       from::Float64, to::Float64)
     change = abs(fhi - flo)
     (isfinite(change) && change > _rounding(flo, fhi)) || return found
     while abs(fhi - flo) > 1.0e-6 * change
@@ -221,9 +273,17 @@ function _bisect_jump!(found::Vector{Float64}, s, lo::Float64, hi::Float64, flo:
             lo, flo = mid, fmid
         end
     end
-    abs(fhi - flo) > max(1.0e-6 * change, _rounding(flo, fhi)) && push!(found, lo)
+    step = abs(fhi - flo)
+    step > max(1.0e-6 * change, _rounding(flo, fhi, s(hi))) || return found
+    # lo and hi are neighbouring numbers here.
+    left, right = max(prevfloat(lo, _JUMP_NEIGHBOURS), from), min(nextfloat(hi, _JUMP_NEIGHBOURS), to)
+    slope = max(_change(flo, _score(s, left)), _change(_score(s, right), fhi))
+    step > _JUMP_SLOPE * slope && push!(found, lo)
     return found
 end
+
+# A change that is not a number, next to a step, says nothing about the slope there.
+_change(a::Float64, b::Float64) = (d = abs(a - b); isnan(d) ? 0.0 : d)
 
 _no_tilt(reason::String) = throw(ArgumentError("no entropic tilt of the baseline has these targets: " * reason))
 
@@ -232,7 +292,7 @@ function _solve_tilt(baseline, scores::Vector{Any}, m::Vector{Float64}, cuts::Ve
     τ = zeros(length(m))
     state = _tilt_integrals(baseline, scores, m, τ, cuts)
     state === nothing &&
-        _no_tilt("a score has no finite variance under the baseline. Tilting on an unbounded score, such as a mean, needs a baseline with light tails; bounded scores, such as percentiles, always work, unless the baseline density is infinite at an end of its support and quadrature cannot get close enough to it")
+        _no_tilt("a score has no finite variance under the baseline, or quadrature could not compute it. Tilting on an unbounded score, such as a mean, needs a baseline with light tails. A bounded score has a tilt, but where the baseline density is infinite at an end of its support quadrature may not get close enough to that end (Beta(0.3, 0.3), Beta(2, 0.5))")
     spread = sqrt.(max.(diag(state.hessian), 0.0))      # of each score under the baseline
     any(<=(1.0e-150), spread) && throw(ArgumentError("a score is constant under the baseline"))
     for iteration in 1:_TILT_MAXITER
@@ -277,7 +337,7 @@ function _solve_tilt(baseline, scores::Vector{Any}, m::Vector{Float64}, cuts::Ve
         end
         if next === nothing
             outside &&
-                _no_tilt("the integral of exp(τ's) against the baseline is infinite for every tilting vector on the way to them. The tails of the baseline are too heavy for an unbounded score (a mean, for a Student-t-type baseline); bounded scores, such as percentiles, always work")
+                _no_tilt("the integral of exp(τ's) against the baseline is infinite, or quadrature could not compute it, for every tilting vector tried on the way to them. The tails of the baseline may be too heavy for an unbounded score (a mean, for a Student-t-type baseline). A bounded score has a tilt, but quadrature can fail to reach it: for targets very far from what the baseline gives (a probability of 0.01 for a region to which it gives 4e-19), or for mass moved next to an end of the support where the baseline density is infinite")
             _no_tilt("the search for the tilting vector stalled")
         end
         state = next
@@ -443,6 +503,7 @@ function _score_tilt(baseline::ContinuousUnivariateDistribution, @nospecialize(f
     # where the tilt has died out: it integrates to zero, and its eighths do not. It is cut as
     # the quadrature evaluator cuts such a piece (`_grade!`).
     _grade!(knots, cores)
+    searched = (knots[1], knots[end])
     _find_jumps!(knots, scores)
     cuts = [lo; knots; hi]
 
@@ -455,11 +516,25 @@ function _score_tilt(baseline::ContinuousUnivariateDistribution, @nospecialize(f
     # first tabulation, are added where the knots do not resolve it yet. The second tabulation
     # takes the pieces the first one has integrated and checked already: on a Cauchy baseline the
     # two infinite ones are most of the cost.
+    #
+    # Those beyond the knots of the baseline make gaps that have not been searched for jumps. A
+    # jump out there, such as that of the indicator of a tail event, fell between two of them, and
+    # the distribution function next to it was wrong by up to 0.7% (1{y > 7} on a normal baseline).
+    # The jumps found there are knots, and the tilting vector is found again: the search had
+    # integrated the infinite piece that held them, adaptively, and the tail probability of
+    # 1{y > 30} on an exponential baseline came out 7e-6 wrong.
     pieces = Dict{NTuple{2,Float64},NTuple{2,Float64}}()
     d = _tabulate(baseline, scores, targets, τ, lognorm, knots, pieces)
     append!(knots, _unresolved_quantiles(d))
     filter!(x -> lo < x < hi, knots)
     unique!(sort!(knots))
+    before = length(knots)
+    _find_jumps_beyond!(knots, scores, searched)
+    if length(knots) > before
+        τ, K = _solve_tilt(baseline, scores, targets, [lo; knots; hi])
+        lognorm = K + dot(τ, targets)
+        empty!(pieces)
+    end
     d = _tabulate(baseline, scores, targets, τ, lognorm, knots, pieces)
     ess = _tilt_ess(baseline, scores, τ, d.lognorm, [lo; knots; hi])
     return ScoreTilt(baseline, scores, targets, τ, d.lognorm, ess, knots, d.below, d.above)

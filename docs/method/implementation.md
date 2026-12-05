@@ -408,15 +408,45 @@ constraint on/off cost nothing once the masses exist.
   distribution function was wrong by 0.12. Over 574 intervals of widths 0.001–0.1 on a normal and
   on the Dec-2007 baseline, 61 came out wrong without a word before this, 1 after (narrower than
   a step, 0.016 scales, and starting $2\times10^{-15}$ above a knot); the others are right or
-  refused. Two jumps in one step are found one at a time: the search is repeated over the gaps
-  next to the jumps it has just found, until it finds none (eight passes at most). With one
-  pass, the second step of a staircase $\mathbb 1\{y>0.5\}+\mathbb 1\{y>0.505\}$ on the Dec-2007
-  baseline was not found, and the distribution function between the two was wrong by
-  $4\times10^{-4}$ without a word. A change of up to eight units in the last place is rounding,
-  not a jump: a score that levels off (tanh far out, a logistic, a normal distribution function)
-  moves by single units there, and each such step had been made a knot (fifteen for tanh on a
-  skew-$t$ baseline with three degrees of freedom, eight of them at one point for one with 2.05).
-  The search costs 0.02–0.16 ms a tilt.
+  refused. Two jumps in one step whose values at its ends differ (a staircase) are found one at a
+  time: the search is repeated over the gaps next to the jumps it has just found, until it finds
+  none. With one pass, the second step of a staircase $\mathbb 1\{y>0.5\}+\mathbb 1\{y>0.505\}$
+  on the Dec-2007 baseline was not found, and the distribution function between the two was
+  wrong by $4\times10^{-4}$ without a word. The repeats stop at eight passes and a thousand knots
+  added, and a search that still finds jumps there is an error that asks for `breakpoints`: a
+  staircase whose steps crowd towards a point ($0.13+0.01\cdot2^{-i}$ for twelve values of $i$,
+  one step found in each pass), or one of more than a thousand steps (`round(y, digits = 2)` on a
+  normal baseline). Stopped at eight passes without a word, the steps left had the distribution
+  function wrong by up to $5\times10^{-5}$.
+- **A step between neighbouring numbers is not always a jump.** It is rounding when it is at most
+  eight units in the last place, in the precision the score returns: a score that levels off
+  (tanh far out, a logistic, a normal distribution function) moves by single units there, and
+  each such step had been made a knot (fifteen for tanh on a skew-$t$ baseline with three degrees
+  of freedom, eight of them at one point for one with 2.05); a score that returns `Float32` is a
+  staircase of single-precision units, tens of millions of them on a normal baseline. It is the
+  slope of the score when it is at most sixteen times the change over the eight numbers on
+  either side: a smooth score whose argument is quantised moves by a step at every number
+  ($\log y$ next to an end at 1, $\log(y-10^5)$, $y-0.3$ between two knots $10^{-12}$ apart),
+  and by a large one next to where it is unbounded. Taken for jumps and searched again next to
+  each, those steps made millions of knots (840,328 for $\log y$ on Beta(0.8, 0.8)), and the tilt
+  was refused, or took minutes and gigabytes. A score computed in single precision and returned
+  as a `Float64` (`Float32(tanh(y)) + 0.1`) is a staircase whose flat stretches are longer than
+  the numbers looked at; its steps are taken for jumps, and the tilt is refused at the limit of
+  the repeats (version 0.3.0 built it, in 13–20 s, with 113 knots where a normal baseline has
+  15). Returned as a `Float32`, it is a staircase of rounding steps.
+- **Where the search does not look.** Jumps that bring the score back to where it was within
+  one step are not seen: the two ends of an interval narrower than a step (see below), and three
+  jumps in one step that go up, down and up again. Of these one is found, and the other two are
+  an interval next to it that neither the repeats nor the check below see: the distribution
+  function is then wrong near them without a sign, by $2\times10^{-3}$ for jumps 0.002 apart on
+  a normal baseline. Only the gaps between knots are searched: those of the baseline's knots and
+  the breakpoints, and, once the tilt is solved, those that its own quantiles add beyond them, after
+  which the tilting vector is solved again if a jump was found there. A jump beyond the
+  baseline's outermost knot, as for the indicator of a tail event, had fallen between two
+  quantiles of the tilt: the probability next to it was wrong by up to 0.7% ($P(y>7)=10^{-6}$ on
+  a normal baseline), and the target $P(y>30)=0.01$ on an exponential one was missed by
+  $7\times10^{-6}$. Beyond the outermost knot on either side no jump is looked for. The search
+  costs 0.02–0.2 ms a tilt.
 - **What the search misses is looked for.** Each finite piece between knots is integrated in one
   and in eighths, and the two must agree to $10^{-8}$; the total must also be 1 to $10^{-6}$, as
   integrated in the search for $\tau$. Two jumps in one step that the search does not find, up
@@ -424,9 +454,10 @@ constraint on/off cost nothing once the masses exist.
   depending on where its nodes fall, and a disagreement refuses the tilt with an error that asks
   for `breakpoints`. A single jump that is missed leaves no such sign: the masses agree, and the
   distribution function is wrong between the jump and the next knot; that is what the repeated
-  search is for. Most intervals narrower than a step are refused anyway, as a score that is
-  constant under the baseline. The check is left out for a piece narrower than 512 units in the
-  last place, for one that ends where the baseline density is infinite, and where an eighth
+  search, and the search beyond the baseline's knots, are for. Most intervals narrower than a
+  step are refused anyway, as a score that is constant under the baseline. The check is left out
+  for a piece narrower than 512 units in the last place, for one that ends where the baseline
+  density is infinite, and where an eighth
   cannot be integrated: next to the end at 1 of Beta(1/2, 1/2) a piece is a hundred units wide,
   QuadGK met the infinite density in its eighths, and the tilt stopped with a `DomainError`, on
   bounded scores too. There the piece itself, in the outcome, comes out 3% short ($4\times10^{-9}$),
@@ -437,7 +468,15 @@ constraint on/off cost nothing once the masses exist.
   spreads (nearer if the scores cannot be evaluated there). Refusals carry the reason: tails too
   heavy for the score, no finite variance under the baseline, target at or beyond the edge of the
   score's range, target more than 500 nats from the baseline. There is no option to force a tilt
-  that does not exist; truncating the baseline is the way to ask for one that does.
+  that does not exist; truncating the baseline is the way to ask for one that does. A bounded
+  score always has a tilt, but quadrature does not always reach it, and the two messages that
+  name an infinite integral or no finite variance say that quadrature may have failed instead
+  (they had said that bounded scores always work). Next to an end where the baseline density is
+  infinite it cannot get close enough: Beta(0.3, 0.3) and Beta(2, 0.5) refuse a mean and
+  indicators, Beta(1/2, 1/2) refuses $P(y>1-10^{-9})=0.01$. A target far from what the baseline
+  gives makes the integrals overflow on the way: the same target on Beta(0.5, 2), which gives
+  that stretch $4\times10^{-19}$. The first Newton step there is over $10^{16}$, and halving it
+  stops at $10^{-12}$ of it, where the integrals still overflow.
 - **Effective sample size** relative to the baseline, $1/\int p_j^2/p_0$. It is 0 when the tail
   test refuses $2\tau$; when the same test refuses it at a finite end of the support, where the
   logarithm of the integrand plus that of the distance from the end must fall towards the end,

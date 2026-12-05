@@ -98,8 +98,10 @@ end
 
 A tilt on the mean needs a baseline with light tails. With Student-``t`` tails, like the
 baselines of the paper, the tilted density cannot be normalised, and a number computed from a
-sample would be an artefact of its largest draws. Bounded scores — percentiles, probabilities —
-always work.
+sample would be an artefact of its largest draws. Percentiles always work. Other bounded scores,
+such as probabilities, always have a tilt, though quadrature cannot always reach it (targets
+very far from what the baseline gives, some baselines whose density is infinite at an end of
+their support), and the tilt is then refused; the docstring of [`tilt`](@ref) gives examples.
 
 ## The backstop
 

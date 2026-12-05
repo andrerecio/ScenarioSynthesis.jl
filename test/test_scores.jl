@@ -184,6 +184,111 @@ end
     @test only(unique(jumps(y -> tanh(y) + 1e-12 * (y > 17.3), knots))) ≈ 17.3 atol = 1e-14
 end
 
+@testitem "Tilting on scores: a score quantised by floating point has no jumps" tags = [:tilting, :scores] setup = [ScoresSetup] begin
+    # Where its argument is quantised, a smooth score moves by a step at every number: log y next
+    # to an end at 1, where numbers are 1.1e-16 apart, log(y − 1e5), y − 0.3 between two knots
+    # 1e-12 apart. Each step was taken for a jump, the search was repeated next to each jump
+    # found, and millions of knots followed: the tilts were refused after seconds, or took minutes.
+    lbeta(a, b) = ScenarioSynthesis.loggamma(a) + ScenarioSynthesis.loggamma(b) - ScenarioSynthesis.loggamma(a + b)
+    ys = [0.01, 0.1, 0.5, 0.9, 0.99, 1 - 1e-6]
+    # A log tilt of a beta baseline moves its first shape: Beta(0.8, 0.8) to Beta(1.2, 0.8).
+    elapsed = @elapsed d = tilt(Beta(0.8, 0.8), log => meanlogx(Beta(1.2, 0.8)))
+    @test elapsed < 10
+    @test length(d.knots) <= 30
+    @test d.tilting ≈ [0.4] rtol = 1e-9
+    @test within([cdf(d, y) for y in ys], [cdf(Beta(1.2, 0.8), y) for y in ys], 1e-10)
+    @test tilting_ess(d) ≈ exp(2 * lbeta(1.2, 0.8) - lbeta(0.8, 0.8) - lbeta(1.6, 0.8)) rtol = 1e-8
+    arcsine = tilt(Beta(0.5, 0.5), log => meanlogx(Beta(0.75, 0.5)))
+    @test length(arcsine.knots) <= 30
+    @test arcsine.tilting ≈ [0.25] rtol = 1e-7
+    @test within([cdf(arcsine, y) for y in ys], [cdf(Beta(0.75, 0.5), y) for y in ys], 1e-8)
+    # y − 1 is the identity moved by a constant, and its tilt the same.
+    baseline = Beta(3.0, 0.9)
+    moved = tilt(baseline, (y -> y - 1) => mean(baseline) - 1 + 0.01)
+    same = tilt(baseline, identity => mean(baseline) + 0.01)
+    @test length(moved.knots) == length(same.knots)
+    @test moved.tilting ≈ same.tilting rtol = 1e-12
+    @test within([cdf(moved, y) for y in ys], [cdf(same, y) for y in ys], 1e-12)
+    # A gamma far from 0 tilted on the log of the distance from its end: the shape moves.
+    elapsed = @elapsed far = tilt(1e5 + Gamma(3.0, 0.4), (y -> log(y - 1e5)) => 8 / 3 - 2 * log(2) - Base.MathConstants.eulergamma + log(0.4))
+    @test elapsed < 10
+    @test length(far.knots) <= 30
+    @test within([cdf(far, 1e5 + x) for x in (0.01, 0.1, 1.0, 3.0)], [cdf(Gamma(2.5, 0.4), x) for x in (0.01, 0.1, 1.0, 3.0)], 1e-10)
+    # A smooth score between two breakpoints 1e-12 apart: 4.4 GB and two and a half minutes.
+    elapsed = @elapsed between = tilt(Normal(), (y -> y - 0.3) => 0.0; breakpoints = [0.3, 0.3 + 1e-12])
+    @test elapsed < 10
+    @test length(between.knots) <= 30
+    @test within([cdf(between, y) for y in -3:0.5:3], [cdf(Normal(0.3, 1.0), y) for y in -3:0.5:3], 1e-10)
+
+    # A score that returns Float32 is a staircase of single-precision units: no jumps either (tens
+    # of millions of knots, and two minutes). A jump of a score next to a large value is one.
+    knots = collect(range(-6.0, 6.0; length = 13))
+    with_jumps(s) = ScenarioSynthesis._find_jumps!(copy(knots), Any[s])
+    for s in (y -> Float32(tanh(y)), y -> Float32(y), y -> Float32(cdf(Normal(), y)))
+        @test with_jumps(s) == knots
+    end
+    @test only(setdiff(with_jumps(y -> 2e6 + (y > 0.3)), knots)) ≈ 0.3 atol = 1e-15
+    @test only(setdiff(with_jumps(y -> Float32(y > 0.3)), knots)) ≈ 0.3 atol = 1e-15
+end
+
+@testitem "Tilting on scores: jumps beyond the baseline's knots, and jumps that crowd" tags = [:tilting, :scores] setup = [ScoresSetup] begin
+    # The indicator of a tail event: a jump beyond the outermost knot of the baseline, which the
+    # tilt's own quantiles then fell on both sides of. The probability next to it was wrong by up
+    # to 0.7% (P(y > 7) on a normal), and the target was missed by 7e-6 (P(y > 30) on an
+    # exponential). The tilt is the baseline rescaled on each side of the jump.
+    for (baseline, c, p, upper) in ((Normal(), 7.0, 1e-6, true), (BASELINE, -9.0, 0.02, false), (Exponential(1.0), 30.0, 0.01, true))
+        tailed = tilt(baseline, (upper ? (y -> y > c) : (y -> y < c)) => p)
+        P = upper ? ccdf(baseline, c) : cdf(baseline, c)
+        @test any(k -> abs(k - c) <= 1e-12 * abs(c), tailed.knots)
+        @test (upper ? ccdf(tailed, c) : cdf(tailed, c)) ≈ p rtol = 1e-9
+        @test tilting_ess(tailed) ≈ 1 / (p^2 / P + (1 - p)^2 / (1 - P)) rtol = 1e-8
+        for δ in (1e-6, 1e-3, 0.1)
+            inside, beyond = upper ? (c - δ, c + δ) : (c + δ, c - δ)
+            before = log(p + (1 - p) * ((upper ? ccdf(baseline, inside) : cdf(baseline, inside)) - P) / (1 - P))
+            @test (upper ? logccdf(tailed, inside) : logcdf(tailed, inside)) ≈ before rtol = 1e-8
+            after = log(p) + (upper ? logccdf(baseline, beyond) : logcdf(baseline, beyond)) - log(P)
+            @test (upper ? logccdf(tailed, beyond) : logcdf(tailed, beyond)) ≈ after rtol = 1e-8
+        end
+    end
+
+    # Jumps that crowd towards a point, c + g 2^-i: each pass of the search finds one more. Past
+    # its limit the jumps left were not found, and the distribution function was wrong without a
+    # word; now the tilt is refused, and given the jumps as breakpoints it is right.
+    message(f) = try f(); "" catch e; e isa ArgumentError ? e.msg : rethrow() end
+    function exact_staircase(baseline, c, m)
+        P = diff([0.0; cdf.(baseline, c); 1.0])
+        weights(τ) = P .* exp.(τ .* (0:length(c)) .- max(0.0, τ * length(c)))
+        level(τ) = sum((0:length(c)) .* weights(τ)) / sum(weights(τ))
+        low, high = -50.0, 50.0
+        for _ in 1:200
+            middle = (low + high) / 2
+            level(middle) > m ? (high = middle) : (low = middle)
+        end
+        q = weights(low) ./ sum(weights(low))
+        return tilt(baseline, cumsum(q)[1:(end - 1)] => c)
+    end
+    staircase(c) = y -> Float64(count(<(y), c))
+    eight = sort([0.13 + 0.01 * 2.0^-i for i in 0:7])
+    found = tilt(Normal(), staircase(eight) => 2.4)
+    @test all(x -> any(k -> abs(k - x) < 1e-12, found.knots), eight)
+    points = [eight .- 1e-12; eight .+ 1e-12; collect(-1:0.25:1)]
+    @test within([cdf(found, y) for y in points], [cdf(exact_staircase(Normal(), eight, 2.4), y) for y in points], 1e-9)
+    twelve = sort([0.13 + 0.01 * 2.0^-i for i in 0:11])
+    @test occursin("breakpoints", message(() -> tilt(Normal(), staircase(twelve) => 3.6)))
+    given = tilt(Normal(), staircase(twelve) => 3.6; breakpoints = twelve)
+    points = [twelve .- 1e-12; twelve .+ 1e-12; collect(-1:0.25:1)]
+    @test within([cdf(given, y) for y in points], [cdf(exact_staircase(Normal(), twelve, 3.6), y) for y in points], 1e-9)
+    # More than a thousand jumps between the knots: refused at once (it was refused before too,
+    # with a wrong reason, and built later in a minute).
+    elapsed = @elapsed dense = message(() -> tilt(Normal(), (y -> round(y; digits = 2)) => 0.3))
+    @test occursin("breakpoints", dense)
+    @test elapsed < 10
+
+    # A target far out of the baseline: the integral exists, but quadrature does not reach it, and
+    # the refusal says so rather than that the integral is infinite.
+    @test occursin("quadrature could not compute it", message(() -> tilt(Beta(0.5, 2.0), (y -> y > 1 - 1e-9) => 0.01)))
+end
+
 @testitem "Tilting on scores: the tilted distribution" tags = [:tilting, :scores] setup = [ScoresSetup] begin
     using StableRNGs
 
