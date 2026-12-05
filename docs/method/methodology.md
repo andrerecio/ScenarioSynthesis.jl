@@ -1543,7 +1543,8 @@ designs of one variable.
   faster than those. Two normal distributions with correlation $\rho$ and a shift $\delta$
   between them differ along a band about $1/|\Sigma^{-1}\delta|$ wide: 0.040 for
   $\rho=0.99$, standard deviations 1 and 2 and $\delta=(0.3,-0.3)$ (0.024 with unit standard
-  deviations), many times narrower than the pieces. Each cell of the grid, a piece of each axis, is therefore compared with its four
+  deviations), many times narrower than the pieces. Each cell of the grid, a piece of each
+  axis, is therefore compared with its four
   quarters on the same integrals as a piece in one variable (masses, misclassification rates,
   $\int p_j^2/p$, the misclassification rate of the equal-weight mixture) and cut in four
   until the two agree within the tolerance relative to the total of each integral, eight times
@@ -1564,15 +1565,17 @@ $\Delta$ the effective sample size is $e^{-\Delta^2}$ and the misclassification 
 $N(0,1)$ against $N(\Delta,1)$. At $\rho=0.5$ the grid gives both to $10^{-14}$. Without the
 cells, at $\rho=0.99$ and with unit standard deviations, it had the misclassification rate
 1.7% too high for $\delta=(0.3,-0.3)$ and 4% for $\delta=(0.5,-0.5)$, 1.1% at $\rho=0.95$ for
-$\delta=(1,-1)$, all reported as converged (with standard deviations 1 and 2: 0.45%, 0.15% and
-$2\times10^{-6}$). With them, both quantities are within $10^{-8}$ for these shifts and others
-up to $\rho=0.999$, down to a misclassification rate of $3\times10^{-63}$ for
-$\delta=(1,-1)$. At $\rho=0.9999$ each density lies along a ridge 0.014 wide in the normal
-scores, which eight cuts do not resolve: the masses are $2\times10^{-10}$ off and the design is
-flagged. There $\delta=(0.3,-0.3)$ puts the densities 32 standard deviations apart, and their
-misclassification rate of $4\times10^{-57}$ still comes out within $2\times10^{-8}$. For the table of [§13.4](#134-published-results) 6,244 of the 7,800 cells are
-compared and none is cut: the grid has 443,000 nodes, takes a third of a second, and its
-results move by $10^{-13}$.
+$\delta=(1,-1)$, all reported as converged (with standard deviations 1 and 2: 0.45% and 0.15%
+too high, $2\times10^{-6}$ too low). With them, both quantities are within $10^{-8}$ of the
+exact ones, relative, for these shifts and others up to $\rho=0.999$, down to a
+misclassification rate of $3\times10^{-63}$ for $\delta=(1,-1)$, whose effective sample size,
+$e^{-1125}$, is 0 in floating point, on the grid too. At $\rho=0.9999$ each density lies along
+a ridge 0.014 wide in the normal scores, which eight cuts do not resolve: the masses are
+$2\times10^{-10}$ off and the design is flagged. There $\delta=(0.3,-0.3)$ puts the densities
+32 standard deviations apart, and their misclassification rate of $4\times10^{-57}$ still comes
+out within $2\times10^{-8}$. For the table of [§13.4](#134-published-results) 6,244 of the
+7,800 cells are compared and none is cut: the grid has 446,000 nodes, takes a third of a
+second, and its results move by $4\times10^{-13}$ at most.
 
 ### 12.7 Auxiliary constructions outside the package
 

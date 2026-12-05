@@ -929,13 +929,18 @@ joint distributions in `montecarlo.jl`, `scenario.jl`, `synthesis.jl`, `plots.jl
   $6\times10^7$ entries. Without this, at $\rho=0.99$ a shifted normal distribution with unit
   standard deviations had its misclassification rate 1.7–4% too high and the design
   `converged = true`: the two densities differ along a band about $1/|\Sigma^{-1}\delta|$ wide,
-  0.024 there, much narrower than the pieces. Now it is within $10^{-9}$. Halves of a piece are
-  computed once and shared by the cells along it, the quarters are summed without being stored
-  and built only when a cell is cut, and marginals that several densities share have their
-  terms computed once. Above the median the normal score is taken from the upper tail directly
-  (`_normal_score` computes the lower one first). On the joint panel of [P2] no cell is cut, and
-  6,244 of 7,800 are compared: the design takes 0.32 s instead of 0.14 s, the synthesis 1.5 s
-  instead of 1.3 s; results move by $10^{-13}$.
+  0.024 there, much narrower than the pieces. Now it is within $1.2\times10^{-9}$. Halves of a
+  piece are computed once and shared by the cells along it, the quarters are summed without
+  being stored and built only when a cell is cut, and marginals that several densities share
+  have their terms computed once. Above the median the normal score is taken from the upper
+  tail directly (`_normal_score` computes the lower one first). On the joint panel of [P2] no
+  cell is cut, and 6,244 of 7,800 are compared: the design takes 0.31 s instead of 0.13 s, the
+  synthesis 0.5 s instead of 0.27 s (and about 0.6 s more for a first call, which compiles);
+  results move by $4\times10^{-13}$ at most. A cell is compared unless it holds less than a
+  thousandth of `rtol` of every integral, and a higher threshold would save little: 4,865 cells
+  hold more than `rtol` of some integral, most of them of an $\int p_j^2/p$ or of the reference's
+  mass. The comparison itself cannot be much cheaper: a rule with fewer nodes would miss a band
+  as narrow as the one above more often, not less.
 - **Nodes kept.** The cross moments are summed over all nodes; the nodes themselves, which are
   what `emr` and the weights see, are kept with their cell if it holds more than $10^{-5}$
   times `rtol` of a mass or of a misclassification rate. The first version of the cells kept a
@@ -945,7 +950,10 @@ joint distributions in `montecarlo.jl`, `scenario.jl`, `synthesis.jl`, `plots.jl
   of 0.99, 0.995 and 0.999) came out 0.6%, 33% and 99.9% low with `converged = true`, and a
   smaller `rtol` made it worse. The effective sample sizes and the weights did not move.
   `converged` is now also false when the cells dropped hold more than `rtol` of a mass or a
-  rate.
+  rate. The joint panel of [P2] keeps 445,632 nodes instead of 443,332. Near a correlation of
+  $\pm1$ the cells are cut many times, and the nodes are stored one vector each: six shifted
+  components at $\rho=0.9999$ give 8.3 million nodes, 6 s and 2.6 GB, and the design is flagged
+  (8.2 million with the rule on nodes).
 - **What the grid does not guarantee.** The axes reach as far as the integrals of the marginals
   need. `converged` is false, with a warning, when a cell still disagrees with its quarters
   after eight cuts or the limit is reached, when the cells dropped hold more than `rtol` of a

@@ -176,8 +176,8 @@ end
     # At correlation 0.99 two normal distributions a shift apart differ along a band about
     # 1/|Σ⁻¹δ| wide, 0.040 for the first shift here, and the cells of the grid, cut for each
     # variable alone, are many times wider. The grid had the misclassification rate 0.45 percent
-    # too high for the first shift, 0.15 percent for the second and 2e-6 at 0.95, all with
-    # `converged = true` (with unit standard deviations: 1.7 percent, 4 percent and 1.1 percent).
+    # too high for the first shift and 0.15 percent for the second, 2e-6 too low at 0.95, all
+    # with `converged = true` (with unit standard deviations: 1.7, 4 and 1.1 percent too high).
     # Each cell is now compared with its four quarters and cut until they agree.
     for (ρ, δ) in ((0.99, [0.3, -0.3]), (0.99, [0.5, -0.5]), (0.99, [0.3, 0.0]), (0.95, [1.0, -1.0]),
                    (-0.99, [0.3, 0.3]))
