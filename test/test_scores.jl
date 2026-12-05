@@ -275,6 +275,55 @@ end
         @test exp(logcdf(d, quantile(d, u)) - log(u)) ≈ 1 atol = 1e-9
         @test exp(logccdf(d, cquantile(d, u)) - log(u)) ≈ 1 atol = 1e-9
     end
+    # Also with a breakpoint far out, which stretches the knots over 1e6: a far quantile searched
+    # over the logarithm of its distance from a point that far inside the knot resolves the
+    # outcome too coarsely for a normal tail (6e-8 in probability).
+    stretched = tilt(Normal(), identity => 1.0; breakpoints = [1e6])
+    for u in (1e-15, 1e-100, 1e-300)
+        @test exp(logcdf(stretched, quantile(stretched, u)) - log(u)) ≈ 1 atol = 1e-9
+    end
+end
+
+@testitem "Tilting on scores: far tails against exact answers" tags = [:tilting, :scores] setup = [ScoresSetup] begin
+    # Heavy tails. Beyond |y| = 20 tanh is ±1, so there a tanh tilt is its baseline times
+    # exp(∓τ − log normaliser). Integrated from −∞ in the outcome itself, the tail of a Student-t
+    # with three degrees of freedom came out short by e^-7.5 1e20 scales out and by e^-100 1e60
+    # out, and the quantiles below 1e-60 with it (1.2e54 for 3.3e66 at 1e-200); the distribution
+    # function underflowed where its logarithm was still finite.
+    for ν in (3.0, 5.0)
+        t = SkewT(0.0, 1.0, 0.0, ν)
+        d = tilt(t, tanh => 0.4)
+        low, high = -d.tilting[1] - d.lognorm, d.tilting[1] - d.lognorm
+        for y in (1e4, 1e15, 1e20, 1e30, 1e60, 1e100)
+            @test logcdf(d, -y) ≈ low + logcdf(t, -y) rtol = 1e-10
+            @test logccdf(d, y) ≈ high + logccdf(t, y) rtol = 1e-10
+            @test cdf(d, -y) ≈ exp(low) * cdf(t, -y) rtol = 1e-9
+            @test ccdf(d, y) ≈ exp(high) * ccdf(t, y) rtol = 1e-9
+        end
+        for u in (1e-20, 1e-60, 1e-100, 1e-200, 1e-300)
+            @test quantile(d, u) ≈ quantile(t, u * exp(-low)) rtol = 1e-9
+            @test cquantile(d, u) ≈ cquantile(t, u * exp(-high)) rtol = 1e-9
+        end
+    end
+
+    # Towards a finite end. A mean tilt of an exponential is an exponential, of a gamma a gamma
+    # of the same shape. Halving towards 0 stopped at 4e-132: the quantiles of the exponential
+    # came out 3.9e-132 from 1e-150 down. Those of the gamma of shape 1/2 round to 0 from 1e-200
+    # (1.3e-400), and must.
+    for (baseline, m, known) in ((Exponential(1.0), 2.0, Exponential(2.0)), (Gamma(0.5, 1.0), 0.8, Gamma(0.5, 1.6)),
+                                 (Gamma(2.0, 1.0), 3.9, Gamma(2.0, 1.95)))
+        d = tilt(baseline, identity => m)
+        for u in (1e-20, 1e-100, 1e-150, 1e-200, 1e-300)
+            @test quantile(d, u) ≈ quantile(known, u) rtol = 1e-9
+        end
+        for y in (1e-300, 1e-150, 1e-50)
+            @test logcdf(d, y) ≈ logcdf(known, y) rtol = 1e-10
+        end
+    end
+    exponential = tilt(Exponential(1.0), identity => 2.0)
+    for u in (1e-20, 1e-100, 1e-300)
+        @test cquantile(exponential, u) ≈ cquantile(Exponential(2.0), u) rtol = 1e-9
+    end
 end
 
 @testitem "Tilting on scores: when there is no tilt" tags = [:tilting, :scores] setup = [ScoresSetup] begin

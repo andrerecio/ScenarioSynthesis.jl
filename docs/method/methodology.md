@@ -1483,11 +1483,14 @@ presents it as a workaround, the reference ideally being a joint assessment in t
   These marginals therefore get their log tails in a form that cannot round:
   - a tilt on percentiles: the baseline's log tail plus the logarithm of the constant of its
     outer interval;
-  - a tilt on scores, beyond its outer knots: $\log p(y)+\log\int p/p(y)$. The integral runs
-    over the distance from $y$ in units of the length over which the density falls by a
-    factor $e$ there. QuadGK spaces its nodes on an infinite interval one unit of the outcome
-    apart, so a tail that falls faster (a narrow baseline, or a normal tail $2\cdot10^5$
-    scales out) lay between all of them;
+  - a tilt on scores, beyond its outer knots: $\log p(y)+\log\int p/p(y)$, whatever the size
+    of the probability. The integral runs over the distance from $y$ in units of the length
+    over which the density falls by a factor $e$ there, or over the logarithm of that distance
+    when the tail falls like a power of $y$. QuadGK spaces its nodes on an infinite interval
+    one unit of the outcome apart, so a tail that falls faster (a narrow baseline, or a normal
+    tail $2\cdot10^5$ scales out) lay between all of them; integrated from $-\infty$ in the
+    outcome itself, a Student-$t$ tail with three degrees of freedom came out short by
+    $e^{-7.5}$ $10^{20}$ scales out;
   - a mixture: $\log\sum_i w_i\exp(\log F_i)$;
   - an affine transformation: the log tail of its base.
 

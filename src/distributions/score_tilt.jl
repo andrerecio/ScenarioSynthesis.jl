@@ -447,17 +447,41 @@ _piece(d::ScoreTilt, a::Float64, b::Float64) =
     _tilt_mass(d.baseline, d.scores, d.tilting, d.lognorm, a, b)
 
 # Probability at or below y, counted from the lower end, and above y, counted from the upper end:
-# from the nearest knot, so that both tails keep their relative accuracy.
+# from the nearest knot, so that both tails keep their relative accuracy. Beyond the outermost
+# knot it is counted from the end of the support when that is finite, and taken relative to the
+# density at y when it is not (`_log_tail`), however large it is: integrated from −∞ in the
+# outcome itself, a heavy tail came out short.
 function _lower(d::ScoreTilt, y::Float64)
     k = searchsortedlast(d.knots, y)
-    k == 0 && return _piece(d, Float64(minimum(d)), y)
+    k == 0 && return _far(d, y, true) ? exp(_log_tail(d, y, true)) : _from_end(d, y, true)
     return d.below[k] + _piece(d, d.knots[k], y)
 end
 
 function _upper(d::ScoreTilt, y::Float64)
     k = searchsortedfirst(d.knots, y)
-    k > length(d.knots) && return _piece(d, y, Float64(maximum(d)))
+    k > length(d.knots) && return _far(d, y, false) ? exp(_log_tail(d, y, false)) : _from_end(d, y, false)
     return d.above[k] + _piece(d, y, d.knots[k])
+end
+
+# Whether y lies beyond the outermost knot on one side (`lower` or upper), towards an infinite end.
+_far(d::ScoreTilt, y::Float64, lower::Bool) =
+    lower ? y < d.knots[1] && minimum(d) == -Inf : y > d.knots[end] && maximum(d) == Inf
+
+# The probability beyond y on one side, integrated from the end of the support.
+_from_end(d::ScoreTilt, y::Float64, lower::Bool) =
+    lower ? _piece(d, Float64(minimum(d)), y) : _piece(d, y, Float64(maximum(d)))
+
+# Logarithms of `_lower` and `_upper`, finite where they underflow.
+function _log_lower(d::ScoreTilt, y::Float64)
+    _far(d, y, true) && return _log_tail(d, y, true)
+    p = _lower(d, y)
+    return p > _TINY_TAIL ? log(p) : _log_tail(d, y, true, p)
+end
+
+function _log_upper(d::ScoreTilt, y::Float64)
+    _far(d, y, false) && return _log_tail(d, y, false)
+    p = _upper(d, y)
+    return p > _TINY_TAIL ? log(p) : _log_tail(d, y, false, p)
 end
 
 # The knot that splits the tilt most evenly decides which end a probability is counted from.
@@ -485,9 +509,7 @@ function logcdf(d::ScoreTilt, y::Real)
     y <= minimum(d) && return -Inf
     y >= maximum(d) && return 0.0
     x = Float64(y)
-    _low_side(d, x) || return log1p(-_upper(d, x))
-    p = _lower(d, x)
-    return p > _TINY_TAIL ? log(p) : _log_tail(d, x, true, p)
+    return _low_side(d, x) ? _log_lower(d, x) : log1p(-_upper(d, x))
 end
 
 function logccdf(d::ScoreTilt, y::Real)
@@ -495,42 +517,69 @@ function logccdf(d::ScoreTilt, y::Real)
     y <= minimum(d) && return 0.0
     y >= maximum(d) && return -Inf
     x = Float64(y)
-    _low_side(d, x) && return log1p(-_lower(d, x))
-    p = _upper(d, x)
-    return p > _TINY_TAIL ? log(p) : _log_tail(d, x, false, p)
+    return _low_side(d, x) ? log1p(-_lower(d, x)) : _log_upper(d, x)
 end
 
-# Below this a tail probability is integrated again relative to the density at its end: the
-# integrand is near the smallest normal numbers, and further out the probability underflows.
+# Below this a probability counted from a knot, or from a finite end of the support, is
+# integrated again relative to the density at its end: the integrand is near the smallest normal
+# numbers, and further out the probability underflows.
 const _TINY_TAIL = 1.0e-250
 
 # Logarithm of the probability below `y` (`lower`) or above it, as log p(y) + log ∫ p / p(y):
 # finite where the probability underflows (methodology §12.4). `p` is the probability computed
-# directly, the answer when the density at `y` is zero or the integral fails.
+# directly, NaN if it has not been. Where the density falls towards an infinite end at `y` the
+# integral is taken whatever the size of the probability. Elsewhere `p` is the answer unless it
+# is tiny (`_TINY_TAIL`). It is also the answer when the density at `y` is zero or the integral
+# fails.
 #
 # The integral runs over the distance from `y` in units of h, the length over which the density
 # falls by a factor e just beyond `y`. On an infinite interval QuadGK's nodes are spaced on a
 # scale of one unit of the outcome. A tail that falls away faster than that (a narrow baseline,
-# or a normal tail 2e5 scales out) lies between all the nodes, and the integral came out 0. The
-# knots beyond `y` stay breakpoints. The tolerance allows for the rounding of l − c, which is
+# or a normal tail 2e5 scales out) lies between all the nodes, and the integral came out 0.
+#
+# A heavy tail, whose density eight lengths h out is still above e^-6 of that at `y` (a power
+# tail |y|^-α with α < 11; an exponential one has fallen by e^-8), is integrated over v, with
+# the distance h (exp(v) − 1): the tail then falls exponentially in v. Integrated in the outcome
+# itself, the tail of a Student-t with three degrees of freedom came out short by e^-7.5 1e20
+# scales out and by e^-100 1e60 out, and with it the quantiles below 1e-60 (1.2e54 for 3.3e66
+# at 1e-200). In the distance in units of h, a density falling like |y|^-1.65 took 1300
+# evaluations, against 165. What lies beyond the outcomes at which the baseline's density is a
+# number (1.3e154 for a Student-t, which squares the outcome) is left out: for a Cauchy
+# baseline, a relative error of 7e-5 at 1e150.
+#
+# The knots beyond `y` stay breakpoints. The tolerance allows for the rounding of l − c, which is
 # of the order of eps·|c|. With a fixed 1e-10, a value of c in the tens of billions used up
 # QuadGK's ten million evaluations on every call.
-function _log_tail(d::ScoreTilt, y::Float64, lower::Bool, p::Float64)
-    c = logpdf(d, y)
-    isfinite(c) || return log(p)
+function _log_tail(d::ScoreTilt, y::Float64, lower::Bool, p::Float64 = NaN)
     outward = lower ? -1.0 : 1.0
     finish = lower ? Float64(minimum(d)) : Float64(maximum(d))
+    c = logpdf(d, y)
     δ = 1.0e-6 * max(1.0, abs(y))
     slope = (logpdf(d, y + outward * δ) - c) / δ
-    h = isfinite(slope) && slope < 0 ? -1 / slope : max(1.0, abs(y))
-    cuts = sort!([abs(k - y) / h for k in d.knots if outward * (k - y) > 0])
-    push!(cuts, abs(finish - y) / h)
-    rtol = max(1.0e-10, 64 * eps() * abs(c))
-    value, _ = quadgk(0.0, cuts...; rtol, maxevals = 10^5) do u
-        l = logpdf(d, y + outward * h * u)
-        l == -Inf ? 0.0 : exp(l - c)
+    falling = isfinite(c) && isfinite(slope) && slope < 0
+    open = falling && isinf(finish)
+    if !open
+        isnan(p) && (p = _from_end(d, y, lower))
+        (p > _TINY_TAIL || !isfinite(c)) && return log(p)
     end
-    return isfinite(value) && value > 0 ? c + log(h * value) : log(p)
+    h = falling ? -1 / slope : max(1.0, abs(y))
+    probe = y + outward * 8 * h
+    stretched = open && isfinite(probe) && logpdf(d, probe) > c - 6
+    stop = stretched ? Inf : abs(finish - y) / h
+    rtol = max(1.0e-10, 64 * eps() * abs(c))
+    function relative(t)
+        x = y + outward * h * (stretched ? expm1(t) : t)
+        l = isfinite(x) ? logpdf(d, x) : -Inf
+        return (isnan(l) || l == -Inf) ? 0.0 : exp(l - c + (stretched ? t : 0.0))
+    end
+    value, _ = if (lower ? y <= d.knots[1] : y >= d.knots[end])
+        quadgk(relative, 0.0, stop; rtol, maxevals = 10^5)
+    else
+        beyond = sort!([abs(k - y) / h for k in d.knots if outward * (k - y) > 0])
+        quadgk(relative, 0.0, (stretched ? log1p.(beyond) : beyond)..., stop; rtol, maxevals = 10^5)
+    end
+    isfinite(value) && value > 0 && return c + log(h * value)
+    return log(isnan(p) ? _from_end(d, y, lower) : p)
 end
 
 # The point at which the mass of the tilt between `anchor` and it equals `need`, looked for from
@@ -565,34 +614,84 @@ function _mass_point(d::ScoreTilt, anchor::Float64, limit::Float64, need::Float6
     return y
 end
 
+# The length over which the density falls by a factor e just beyond y, outwards: at most the
+# span of the knots, which it is also where the density does not fall.
+function _fall_length(d::ScoreTilt, y::Float64, outward::Float64)
+    width = d.knots[end] > d.knots[1] ? d.knots[end] - d.knots[1] : 1.0
+    δ = 1.0e-6 * max(1.0, abs(y))
+    slope = (logpdf(d, y + outward * δ) - logpdf(d, y)) / δ
+    return isfinite(slope) && slope < 0 ? min(-1 / slope, width) : width
+end
+
 # The point beyond the outermost knot on one side (`lower` or upper) with probability `u` beyond
-# it, for `u` well below the probability beyond that knot. Counted from the end of the support,
-# as the distribution function is there, and searched on the logarithm of that probability: an
-# error relative to `u`, however small `u` is. Counted from the knot instead, the error allowed
-# was relative to the probability beyond the knot, and the far quantiles came out arbitrary:
-# −21.35 for the 1e-20 quantile of a normal whose answer is −9.69.
+# it, for `u` well below the probability beyond that knot. Searched on the logarithm of that
+# probability, computed as the distribution function computes it there: an error relative to
+# `u`. Counted from the knot instead, the error allowed was relative to the probability beyond
+# the knot, and the far quantiles came out arbitrary: −21.35 for the 1e-20 quantile of a normal
+# whose answer is −9.69.
+#
+# The point is y = origin ± exp(z), and the search runs on z, the logarithm of a distance: to the
+# end of the support when it is finite; when it is not, from a point h inside the knot, h the
+# length over which the density falls by a factor e at the knot. Newton steps inside a bracket,
+# halving otherwise; with no outer end to the bracket yet, a step goes out in z by twice the
+# distance already searched, and by at least 1. A power tail, F ∝ |y|^-ν far out or
+# F ∝ (y − end)^a near a finite end, is a straight line in z, which Newton's method solves in one
+# step, and the distance to an end goes from 1e-11 to 1e-300 in a few steps. On y itself, with no
+# outer end yet, a step at most tripled the distance from the knot: over 130 steps from the knot
+# of a Student-t with three degrees of freedom (5e3) to its 1e-200 quantile (3e66). Halving y
+# towards an end at 0 stopped at 4e-132 in its 400 steps: the quantiles of an exponential with
+# mean 2 came out 3.9e-132 from 1e-150 down.
+# Measured from the span of the knots inside the knot rather than from h, z would resolve y too
+# coarsely where a breakpoint lies far out: with one at 1e6, the far quantiles of a normal came
+# out wrong by 6e-8 in probability.
+#
+# The distance stays above the smallest normal number and the spacing of the numbers at a finite
+# end, where the quadrature of the density has nodes that round to the end itself, and below a
+# large finite number. A quantile beyond those is extrapolated along the line in z from where
+# the search stopped.
 function _tail_point(d::ScoreTilt, u::Float64, lower::Bool)
     outward = lower ? -1.0 : 1.0
     knot = lower ? d.knots[1] : d.knots[end]
+    finish = lower ? Float64(minimum(d)) : Float64(maximum(d))
+    # σ = 1 when z grows outwards, towards an infinite end; −1 when it falls, towards a finite one.
+    σ, origin, start, last = if isfinite(finish)
+        -1.0, finish, log(abs(knot - finish)), log(max(floatmin(Float64), 2 * eps(abs(finish))))
+    else
+        h = _fall_length(d, knot, outward)
+        1.0, knot - outward * h, log(h), log(floatmax(Float64)) - 1
+    end
+    σ * (last - start) > 0 || return knot
+    point(z) = origin + σ * outward * exp(z)
     target = log(u)
-    inner, outer = knot, lower ? Float64(minimum(d)) : Float64(maximum(d))   # more than u beyond `inner`, not beyond `outer`
-    y = knot
+    inner, outer = start, σ * Inf      # more than u beyond point(inner), not beyond point(outer)
+    z, y = start, knot
     l = log(lower ? d.below[1] : d.above[end])       # log of the probability beyond y
-    width = d.knots[end] > d.knots[1] ? d.knots[end] - d.knots[1] : 1.0
+    step, previous = Inf, Inf                         # the last two steps in z
     for iteration in 1:400
-        reach = isfinite(outer) ? outer : inner + outward * max(width, 2 * abs(inner - knot))
-        # The logarithm of the tail probability falls outwards at the rate p(y) / tail(y).
-        candidate = y + outward * (l - target) / exp(logpdf(d, y) - l)
-        inside = isfinite(candidate) && outward * (candidate - inner) > 0 && outward * (reach - candidate) > 0
-        if !inside || iteration % 4 == 0
-            candidate = isfinite(outer) ? (inner + outer) / 2 : reach
-        end
-        candidate == y && return y
-        y = candidate
-        l = lower ? logcdf(d, y) : logccdf(d, y)
-        l > target ? (inner = y) : (outer = y)
+        reach = isfinite(outer) ? outer : σ * min(σ * last, σ * inner + max(1.0, 2 * abs(inner - start)))
+        # The logarithm of the tail probability changes with z at the rate −σ p(y) exp(z) / tail(y).
+        newton = z + σ * (l - target) * exp(l - logpdf(d, y) - z)
+        inside = isfinite(newton) && σ * (newton - inner) > 0 && σ * (reach - newton) > 0
+        # From this close, one more step is as accurate as the tail probability itself, and stopping
+        # at 1e-10 alone met the noise of its quadrature.
+        inside && abs(l - target) <= 1.0e-7 && return point(newton)
+        # Halving when the step leaves the bracket or, once there is one, when it is not half the
+        # step before the last.
+        candidate = inside && (isinf(outer) || 2 * abs(newton - z) <= abs(previous)) ? newton :
+                    isfinite(outer) ? (inner + outer) / 2 : reach
+        previous, step = step, candidate - z
+        next = point(candidate)
+        # Where y no longer moves, the search has converged, or it is at the end of the range with
+        # more than u beyond it. The answer is then further out on the line in z, and rounds to the
+        # end of the support (or to a subnormal number) there.
+        next == y && return z == last && isfinite(newton) ? point(newton) : y
+        z, y = candidate, next
+        l = lower ? _log_lower(d, y) : _log_upper(d, y)
+        l > target ? (inner = z) : (outer = z)
         abs(l - target) <= 1.0e-10 && return y
-        isfinite(outer) && abs(outer - inner) <= 4 * eps(max(abs(inner), abs(outer))) && return y
+        isfinite(outer) || continue
+        a, b = point(inner), point(outer)
+        abs(b - a) <= 4 * eps(max(abs(a), abs(b))) && return y
     end
     return y
 end

@@ -440,10 +440,31 @@ constraint on/off cost nothing once the masses exist.
   baseline needs no more knots and costs nothing more.
 - A value needs one short integral. A quantile is a bracketed Newton search: on the mass from the
   nearest knot, each integrated from the near end of the bracket; beyond the outermost knot, on
-  the logarithm of the tail probability counted from the end of the support, as the distribution
-  function is there. Counted from the knot, the error was relative to the probability beyond the
-  knot, and quantiles below $10^{-18}$ were arbitrary. Now $F(F^{-1}(u))=u$ to $10^{-9}$ down to
-  $u=10^{-300}$. Sampling inverts the distribution function.
+  the logarithm of the tail probability as the distribution function computes it, over the
+  logarithm of the distance to the end of the support or, where that is infinite, from a point
+  inside the knot. A power tail is a straight line there. Counted from the knot, the error was
+  relative to the probability beyond the knot, and quantiles below $10^{-18}$ were arbitrary.
+  Searched over $y$, they took the error of $F$ (below), and towards an end at 0 the search
+  stopped at $4\times10^{-132}$.
+- Beyond the outermost knot towards an infinite end, the tail is $\log p(y)+\log\int p/p(y)$,
+  whatever its size: over the distance from $y$ in units of the length over which the density
+  falls by a factor $e$ there, or over the logarithm of that distance for a tail that falls like
+  a power of $y$. $F$ there is the exponential of that logarithm. Integrated from $-\infty$ in
+  the outcome itself, the tail of a Student-$t$ with three degrees of freedom was short by
+  $e^{-7.5}$ $10^{20}$ scales out and by $e^{-100}$ $10^{60}$ out, in $F$ as in $\log F$, and
+  the $10^{-200}$ quantile of a tilt on tanh of it was $1.2\times10^{54}$ for
+  $3.3\times10^{66}$. $F$ also underflowed where $\log F$ did not (0 for
+  $1.1\times10^{-270}$, a log score on a Student-$t$ with five degrees of freedom).
+- Against exact answers in the far tails (tilts on tanh of Student-$t$ baselines with three and
+  five degrees of freedom, which beyond $|y|=20$ are the baseline times a constant; mean tilts
+  of an exponential and of gammas, which are exponentials and gammas), $F$ and the quantiles
+  agree to $10^{-9}$ down to $u=10^{-300}$, or round to the end of the support where the exact
+  ones do. Not handled: outcomes beyond those at which the baseline's density is a number
+  ($1.3\times10^{154}$ for a Student-$t$). A Cauchy baseline loses $7\times10^{-5}$ of its tail
+  at $10^{150}$, and its quantiles below about $10^{-153}$ come out short, none beyond
+  $1.3\times10^{154}$. At the outermost knot $F$
+  steps by the error of the tabulated mass beyond it, $4\times10^{-11}$ of it for a Cauchy
+  baseline. Sampling inverts the distribution function.
 - Scores are stored untyped: nothing is compiled anew for each new function (40 ms was).
 - Cost with a skew-$t$ baseline: 3 ms for a tilt, 0.15 ms for a distribution-function value,
   0.02–0.2 ms for a quantile. The Dec-2007 synthesis with one such scenario added takes 0.05 s,
