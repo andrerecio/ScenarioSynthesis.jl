@@ -437,10 +437,9 @@ end
 @testitem "Tilting on scores: a baseline whose density is infinite at an end" tags = [:tilting, :scores] setup = [ScoresSetup] begin
     # Beta(1/2, 1/2): the outermost knot is 2.5e-14 below 1, a piece a hundred units in the last
     # place wide. Its eighths were checked against it, QuadGK met the infinite density at 1, and
-    # the tilt stopped with a DomainError, on bounded scores too. That piece is still integrated in
-    # the outcome, where QuadGK's error estimate fails against a density that grows like
-    # (1 − y)^(−1/2): its mass comes out 3% short, 4e-9, and the distribution function is good to
-    # about 1e-9.
+    # the tilt stopped with a DomainError, on bounded scores too. That piece is now integrated in
+    # the logarithm of the distance to 1. In the outcome, where QuadGK's error estimate fails
+    # against a density that grows like (1 − y)^(−1/2), its mass came out 3% short, 4e-9.
     arcsine = Beta(0.5, 0.5)
     for (s, m, p, at) in (((y -> y > 0.7), 0.5, 0.5, 0.7), ((y -> y < 0.2), 0.6, 0.6, 0.2))
         for baseline in (arcsine, Arcsine())
@@ -451,7 +450,9 @@ end
         end
     end
     # On the mean, exp(τy) against the baseline is exp(τ/2) I₀(τ/2), so the effective sample
-    # size is I₀(τ/2)² / I₀(τ).
+    # size is I₀(τ/2)² / I₀(τ). Integrals against the tilt are taken over θ, with y = sin²θ, in
+    # which Beta(1/2, 1/2) has the density 2/π. With the outermost pieces integrated in the
+    # outcome, the tilt to a mean of 0.95 had a total mass of 1 + 1.6e-8.
     function I0(x)
         term, total = 1.0, 1.0
         for k in 1:200
@@ -463,7 +464,9 @@ end
     for m in (0.3, 0.95)
         moved = tilt(arcsine, identity => m)
         τ = only(moved.tilting)
-        @test quadgk(y -> y * pdf(moved, y), 0, 0.5, 1)[1] ≈ m atol = 1e-8
+        against(f) = quadgk(θ -> (y = sin(θ)^2; f(y) * exp(τ * y - moved.lognorm) * 2 / π), 0, π / 4, π / 2; rtol = 1e-13)[1]
+        @test against(y -> 1.0) ≈ 1 atol = 1e-10
+        @test against(identity) ≈ m atol = 1e-8
         @test tilting_ess(moved) ≈ I0(τ / 2)^2 / I0(τ) rtol = 1e-7
     end
     @test quadgk(y -> tanh(y) * pdf(tilt(arcsine, tanh => 0.4), y), 0, 0.5, 1)[1] ≈ 0.4 atol = 1e-8
@@ -557,6 +560,116 @@ end
     exponential = tilt(Exponential(1.0), identity => 2.0)
     for u in (1e-20, 1e-100, 1e-300)
         @test cquantile(exponential, u) ≈ cquantile(Exponential(2.0), u) rtol = 1e-9
+    end
+end
+
+@testitem "Tilting on scores: the effective sample size on the scale of a finite end" tags = [:tilting, :scores] setup = [ScoresSetup] begin
+    # An indicator of y > c: 1 / ((1 − p)² / (1 − P) + p² / P), P the baseline's probability above c.
+    indicator_ess(baseline, c, p) = (P = ccdf(baseline, c); 1 / ((1 - p)^2 / (1 - P) + p^2 / P))
+    # Ends far from 0 relative to the width of the baseline. The test of existence at an end was
+    # placed on the span of the knots, found no room within the spacing of the numbers there, and
+    # gave 0 for every tilt of these baselines.
+    for (baseline, c) in ((Uniform(1e5, 1e5 + 1), 1e5 + 0.5), (1000 + 0.01 * Beta(2.0, 2.0), 1000.005),
+                          (truncated(Normal(1e4, 0.01), 1e4 - 0.03, 1e4 + 0.03), 1e4 + 0.005))
+        @test tilting_ess(tilt(baseline, (y -> y > c) => 0.3)) ≈ indicator_ess(baseline, c, 0.3) rtol = 1e-8
+    end
+    # A jump of the score between the two points of that test, close to the end: it read as a rise
+    # towards the end, and gave 0. Next to the end of Beta(0.8, 0.8) at 1, where its density is
+    # infinite, the tilt itself has 0.01 + 3.8e-9 above c, and its effective sample size is 6.5e-7
+    # from that of the exact tilt.
+    for (baseline, c, p) in ((Uniform(0.0, 1.0), 1 - 1e-8, 0.01), (Uniform(0.0, 1.0), 1 - 1e-7, 0.05))
+        @test tilting_ess(tilt(baseline, (y -> y > c) => p)) ≈ indicator_ess(baseline, c, p) rtol = 1e-9
+    end
+    @test tilting_ess(tilt(Beta(0.8, 0.8), (y -> y > 1 - 1e-9) => 0.01)) ≈ indicator_ess(Beta(0.8, 0.8), 1 - 1e-9, 0.01) rtol = 2e-6
+
+    # A gamma tilted on log y near the edge of existence: Gamma(3, 0.1) to shape k′ = 3 + τ = 1.6,
+    # whose E log y is ψ(1.6) + log 0.1, with an effective sample size of Γ(k′)² / (Γ(3) Γ(2k′ − 3)),
+    # 0.087. Moved to 1000 and with a breakpoint at 1e6, which stretches the knots, the test was
+    # placed a distance 1 from the end, where the exponential factor rules, and gave 0.
+    Γ(x) = x < 1 ? Γ(x + 1) / x : quadgk(t -> t^(x - 1) * exp(-t), 0, 1, 10, Inf; rtol = 1e-14)[1]
+    target = 0.1260474527734760 + log(0.1)
+    unmoved = tilt(Gamma(3.0, 0.1), log => target)
+    k′ = 3 + only(unmoved.tilting)
+    exact = Γ(k′)^2 / (Γ(3.0) * Γ(2k′ - 3))
+    @test k′ ≈ 1.6 rtol = 1e-9
+    @test tilting_ess(unmoved) ≈ exact rtol = 1e-7
+    @test tilting_ess(tilt(Gamma(3.0, 0.1), log => target; breakpoints = [1e6])) ≈ exact rtol = 1e-7
+    for breakpoints in (Float64[], [1e6])
+        @test tilting_ess(tilt(1000 + Gamma(3.0, 0.1), (y -> log(y - 1000)) => target; breakpoints)) ≈ exact rtol = 1e-5
+    end
+end
+
+@testitem "Tilting on scores: next to an end where the density is infinite" tags = [:tilting, :scores] setup = [ScoresSetup] begin
+    # An indicator tilt on Beta(1/2, 1/2) or Arcsine is the baseline times a constant on each side
+    # of c, and their distribution function is (2/π) asin(√y). Towards 1, cquantile met the end
+    # itself in QuadGK from 1e-9 down and stopped with a DomainError, and so did cdf and ccdf within
+    # 1e-14 of 1, discretize, emr and synthesize with such a tilt.
+    F0(y) = (2 / π) * asin(sqrt(y))
+    for baseline in (Beta(0.5, 0.5), Arcsine())
+        tilted = tilt(baseline, (y -> y > 0.7) => 0.5)
+        above, below = 0.5 / (1 - F0(0.7)), 0.5 / F0(0.7)
+        for u in (1e-9, 1e-20, 1e-300)
+            @test cquantile(tilted, u) == 1          # the exact quantile rounds to 1 (1 − 1.4e-18 at 1e-9)
+        end
+        @test cquantile(tilted, 1e-7) ≈ 1 - sin(π / 2 * 1e-7 / above)^2 atol = 1e-15
+        for u in (1e-9, 1e-20, 1e-100)
+            @test quantile(tilted, u) ≈ sin(π / 2 * u / below)^2 rtol = 1e-8
+        end
+        # The last two beyond the outermost knot. The tilt itself is good to 3e-9 (its search for τ
+        # integrates in the outcome up to 1), and so is ccdf there, to 5e-9 at 1 − 1e-8.
+        for y in (1 - 1e-3, 1 - 1e-8, 1 - 2.0^-50, 1 - 2.0^-53)
+            @test ccdf(tilted, y) ≈ above * F0(1 - y) rtol = 2e-8
+            @test logccdf(tilted, y) ≈ log(above * F0(1 - y)) rtol = 1e-9
+        end
+        for y in (1e-12, 1e-100, 1e-300, 5e-324)
+            @test cdf(tilted, y) ≈ below * F0(y) rtol = 1e-8
+        end
+    end
+
+    # In the evaluators, against the same tilt in closed form, on percentiles. Next to an infinite
+    # density the quadrature evaluator may miss its tolerance, for the closed form and the untilted
+    # baseline too, and says so; that is not looked at here.
+    using Logging
+    quiet(f) = with_logger(f, NullLogger())
+    d = tilt(Beta(0.5, 0.5), (y -> y > 0.7) => 0.5)
+    closed = tilt(Beta(0.5, 0.5), 0.5 => 0.7)
+    @test ess(quiet(() -> discretize(Beta(0.5, 0.5), [d])), 1) ≈ tilting_ess(closed) rtol = 2e-8
+    @test quiet(() -> emr(Uniform(0, 1), d)) ≈ quiet(() -> emr(Uniform(0, 1), closed)) atol = 1e-8
+    arcsine = tilt(Arcsine(), (y -> y < 0.2) => 0.6)
+    @test ess(quiet(() -> discretize(Arcsine(), [arcsine])), 1) ≈ tilting_ess(tilt(Arcsine(), 0.6 => 0.2)) rtol = 2e-8
+    @test quiet(() -> emr(Uniform(0, 1), arcsine)) ≈ quiet(() -> emr(Uniform(0, 1), tilt(Arcsine(), 0.6 => 0.2))) atol = 1e-8
+    moved = tilt(Arcsine(), identity => 0.3)
+    @test cquantile(moved, 1e-20) == 1
+    direct = quadgk(y -> (p1 = pdf(moved, y); p2 = pdf(Beta(2, 2), y); p1 * p2 / (p1 + p2)), 0, 0.5, 1; rtol = 1e-12)[1]
+    @test quiet(() -> emr(Beta(2, 2), moved)) ≈ direct atol = 1e-8
+    up = [Scenario("Up"; score = y -> y > 0.7, target = 0.5)]
+    result = quiet(() -> synthesize(Beta(0.5, 0.5), Beta(0.5, 0.5), up; backstop = false))
+    known = quiet(() -> synthesize(Beta(0.5, 0.5), Beta(0.5, 0.5), [Scenario("Up", closed)]; backstop = false))
+    @test within(result.mode.weights, known.mode.weights, 1e-6)
+
+    # A gamma of shape 0.3 or 1/2 tilted on its mean is a gamma of the same shape, whose quantile
+    # at u is θ (u k Γ(k))^(1/k) this far out. Next to 0, F integrated in the outcome was off by
+    # 8e-8 at 1e-300 and by 6% at 1e-320, and the quantiles with it; QuadGK met the infinite
+    # density at 0 among the subnormal numbers, and quantiles from 1e-97 down (shape 0.3) and cdf
+    # at 5e-324 stopped with a DomainError.
+    gammas = ((0.3, 2.0, 2.991568987687591), (0.3, 0.5, 2.991568987687591), (0.5, 0.8, sqrt(π)))  # shape, mean, Γ(shape)
+    for (k, m, Γk) in gammas
+        g = tilt(Gamma(k, 1.0), identity => m)
+        θ = m / k
+        # In logarithms throughout: a subnormal number divided or multiplied loses its digits.
+        exact_quantile(u) = exp(log(θ) + (log(u) + log(k) + log(Γk)) / k)
+        exact_logcdf(y) = k * (log(y) - log(θ)) - log(k) - log(Γk)
+        for u in (1e-50, 1e-90, 1e-97, 1e-100, 1e-150, 1e-200, 1e-300)
+            q = exact_quantile(u)
+            @test abs(quantile(g, u) - q) <= max(1e-9 * q, nextfloat(0.0))
+        end
+        for y in (1e-200, 1e-300, 1e-310, 1e-320, 5e-324)
+            @test logcdf(g, y) ≈ exact_logcdf(y) rtol = 1e-10
+            @test cdf(g, y) ≈ exp(exact_logcdf(y)) rtol = 1e-8
+        end
+        for u in (1e-20, 1e-50, 1e-80)
+            @test exp(logcdf(g, quantile(g, u)) - log(u)) ≈ 1 atol = 1e-9
+        end
     end
 end
 

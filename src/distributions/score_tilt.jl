@@ -113,31 +113,43 @@ function _integrable(baseline, scores::Vector{Any}, τ::Vector{Float64}, cuts::V
            (cuts[end] < Inf || _integrable_end(baseline, scores, τ, centre, spread, 1))
 end
 
-# Whether exp(τ's) p0 can be integrated up to a finite end of the support, `edge`, the lower one
-# for `direction` −1: its logarithm, plus that of the distance from the end, must be falling as the
-# end is approached, and by a margin, as in `_moment_end` — at the edge of existence it is level,
-# and rounding would decide. Looked at as close to the end as the numbers there allow: within
-# 1e-100 spreads of an end at 0, within 1e-12 of an end at 1.
-function _integrable_bound(baseline, scores::Vector{Any}, τ::Vector{Float64}, edge::Float64,
-                           spread::Float64, direction::Int)
+# Whether exp(τ's) p0 can be integrated up to a finite end of the support, `edge`: its logarithm,
+# plus that of the distance from the end, must be falling as the end is approached, and by a
+# margin, as in `_moment_end` — at the edge of existence it is level, and rounding would decide.
+#
+# Looked at between the end and the knot nearest to it, `knot`, on the scale of that end: a far
+# point as close to the end as outcomes are told apart there (`_closest`), or 1e-100 of the way to
+# the knot (1e-24, then 1e-8, where the scores cannot be evaluated), and a near point halfway from
+# it to the knot in the logarithm of the distance. Never across a knot: a knot may be a jump of a
+# score, and a jump between the two points read as a rise towards the end (an indicator of the
+# last 1e-8 below 1 had an effective sample size of 0).
+# Never on the span of all the knots, which a far breakpoint stretches: a gamma moved to 1000 with
+# a breakpoint at 1e6 was looked at a distance 1 from its end, where its exponential factor rules,
+# and had 0 too; and a baseline far from 0 relative to its width (a uniform on [1e5, 1e5 + 1]) left
+# no room, and every tilt of it had 0. Where the knot is too close to the end for the two points,
+# or the scores cannot be evaluated there, there is no test, and the integral decides, by the decay
+# of its integrand where its stretch ends (`_stretched_pass`).
+function _integrable_bound(baseline, scores::Vector{Any}, τ::Vector{Float64}, edge::Float64, knot::Float64)
+    room = abs(knot - edge)
+    inward = knot > edge ? 1.0 : -1.0
     function height(distance)
-        y = edge - direction * distance * spread
+        y = edge + inward * distance
         return _score_exponent(scores, τ, y) + logpdf(baseline, y) + log(abs(y - edge))
     end
-    for (near, far) in ((1.0e-50, 1.0e-100), (1.0e-12, 1.0e-24), (1.0e-6, 1.0e-12), (1.0e-4, 1.0e-8))
-        far * spread >= 1024 * eps(abs(edge)) || continue
+    for depth in (1.0e-100, 1.0e-24, 1.0e-8)
+        far = max(_closest(edge), depth * room)
+        16 * far <= room || return true
+        near = sqrt(far * room)
         a, b = height(near), height(far)
         (isnan(a) || isnan(b)) && continue
         return b == -Inf || b < a - 1.0e-6 * log(near / far)
     end
-    return false
+    return true
 end
 
-function _integrable_bounds(baseline, scores::Vector{Any}, τ::Vector{Float64}, cuts::Vector{Float64})
-    spread = cuts[end - 1] > cuts[2] ? cuts[end - 1] - cuts[2] : 1.0
-    return (cuts[1] == -Inf || _integrable_bound(baseline, scores, τ, cuts[1], spread, -1)) &&
-           (cuts[end] == Inf || _integrable_bound(baseline, scores, τ, cuts[end], spread, 1))
-end
+_integrable_bounds(baseline, scores::Vector{Any}, τ::Vector{Float64}, cuts::Vector{Float64}) =
+    (cuts[1] == -Inf || _integrable_bound(baseline, scores, τ, cuts[1], cuts[2])) &&
+    (cuts[end] == Inf || _integrable_bound(baseline, scores, τ, cuts[end], cuts[end - 1]))
 
 # Points between the knots at which a score jumps. Each gap between two knots is looked at in
 # `_JUMP_STEPS` even steps. A stretch across which a score changes is halved, keeping the half
@@ -560,10 +572,11 @@ function _tabulate(baseline, scores::Vector{Any}, targets::Vector{Float64}, τ::
                    pieces::Dict{NTuple{2,Float64},NTuple{2,Float64}} = Dict{NTuple{2,Float64},NTuple{2,Float64}}())
     cuts = [Float64(minimum(baseline)); knots; Float64(maximum(baseline))]
     mass = zeros(length(cuts) - 1)
+    provisional = ScoreTilt(baseline, scores, targets, τ, lognorm, NaN, knots, Float64[], Float64[])
     for i in eachindex(mass)
         a, b = cuts[i], cuts[i + 1]
         checked = haskey(pieces, (a, b))
-        mass[i], err = get!(() -> _tilt_piece(baseline, scores, τ, lognorm, a, b), pieces, (a, b))
+        mass[i], err = get!(() -> _tabulated_piece(provisional, a, b, i == 1, i == length(mass)), pieces, (a, b))
         (!checked && _checkable(baseline, a, b, i == 1, i == length(mass))) || continue
         eighths = _in_eighths(baseline, scores, τ, lognorm, a, b)
         eighths === nothing && continue
@@ -580,6 +593,18 @@ function _tabulate(baseline, scores::Vector{Any}, targets::Vector{Float64}, τ::
     below = cumsum(mass)[1:(end - 1)]
     above = reverse(cumsum(reverse(mass)))[2:end]
     return ScoreTilt(baseline, scores, targets, τ, lognorm, NaN, copy(knots), below, above)
+end
+
+# The mass of the piece (a, b) of a tilt whose knots are set and whose tables are not, with an
+# error estimate. A piece that ends at an end of the support at which the baseline density is
+# infinite (`lowest`, `highest`: the piece starts, or ends, at an end of the support) is taken in
+# the logarithm of the distance to it (`_log_pole`). In the outcome it came out 3% short next to
+# the end at 1 of Beta(1/2, 1/2); and next to a knot a few units in the last place from that end,
+# a far quantile of the tilt, QuadGK met the end itself and stopped.
+function _tabulated_piece(d::ScoreTilt, a::Float64, b::Float64, lowest::Bool, highest::Bool)
+    lowest && _pole(d, true) && return exp(_log_pole(d, b, true)), 0.0
+    highest && _pole(d, false) && return exp(_log_pole(d, a, false)), 0.0
+    return _tilt_piece(d.baseline, d.scores, d.tilting, d.lognorm, a, b)
 end
 
 # Whether the piece (a, b) can be checked in eighths: finite, each eighth at least 64 units in the
@@ -616,9 +641,9 @@ end
 # least a twentieth of it on its far side. A tilt whose probabilities beyond the outermost knots
 # of its baseline stay within a factor of ten of their levels needs none.
 #
-# A quantile that cannot be computed is left out: within the last few units in the last place
-# before an end where the baseline density is infinite, quadrature meets the end itself (the
-# upper tail of a beta baseline with both shapes 1/2, whose outermost knot is 2e-14 from 1).
+# A quantile that cannot be computed (a `DomainError` from QuadGK) is left out. One that rounds to
+# an end of the support is left out by the caller: the far quantiles of a tilt on Beta(1/2, 1/2)
+# towards 1, whose outermost knot is 2e-14 from 1.
 function _unresolved_quantiles(d::ScoreTilt)
     extra = Float64[]
     split = searchsortedfirst(d.below, 0.5)
@@ -681,19 +706,83 @@ end
 _far(d::ScoreTilt, y::Float64, lower::Bool) =
     lower ? y < d.knots[1] && minimum(d) == -Inf : y > d.knots[end] && maximum(d) == Inf
 
-# The probability beyond y on one side, integrated from the end of the support.
+# The probability beyond y on one side, integrated from the end of the support: in the outcome,
+# or in the logarithm of the distance to the end where the baseline density is infinite there.
 _from_end(d::ScoreTilt, y::Float64, lower::Bool) =
+    _at_pole(d, y, lower) ? exp(_log_pole(d, y, lower)) :
     lower ? _piece(d, Float64(minimum(d)), y) : _piece(d, y, Float64(maximum(d)))
+
+# Whether y lies beyond the outermost knot on one side (`lower` or upper), towards a finite end of
+# the support at which the baseline density is infinite (Beta(1/2, 1/2), a gamma of shape below 1).
+_at_pole(d::ScoreTilt, y::Float64, lower::Bool) = (lower ? y < d.knots[1] : y > d.knots[end]) && _pole(d, lower)
+
+# Logarithm of the probability between y and an end of the support at which the baseline density
+# is infinite, y beyond the outermost knot (`_at_pole`). In the outcome, QuadGK's nodes met the end
+# itself: within 1e-13 of an end at 1, or among the subnormal numbers next to 0, where the density
+# is infinite, and cdf, ccdf and the far quantiles of a tilt on Beta(1/2, 1/2) or on a gamma of
+# shape 0.3 stopped with a DomainError (from 1e-9 for cquantile on Beta(1/2, 1/2), and so did a
+# quadrature design with such a tilt); next to 0, F was off by 8e-8 at 1e-300 and by 6% at 1e-320.
+#
+# The integral is taken over u, with the outcome at the distance t exp(−u) from the end, t that of
+# y, relative to the integrand at y: a density that grows like a power of the distance falls
+# exponentially in u. It stops where outcomes are no longer told apart to six digits
+# (`_closest`: 1e-300 from 0, 2e-10 from 1), and what lies beyond is added from the rate of decay
+# there. When y itself is that close, the probability is that of the power of the distance that
+# the density follows between y and the point at half its distance from the end (twice, where
+# half rounds to y or to the end): t p(y) / a, with a the exponent of the distance in the
+# probability. Within 1e-300 of an end at 0 that power is the one at 1e-300. The integral in the
+# outcome remains where the density at y is not a number or the rate of decay is not positive,
+# which a density that follows a power of the distance near its end does not give.
+function _log_pole(d::ScoreTilt, y::Float64, lower::Bool)
+    finish = lower ? Float64(minimum(d)) : Float64(maximum(d))
+    inward = lower ? 1.0 : -1.0
+    t = abs(y - finish)
+    height(s) = (x = finish + inward * s; logpdf(d, x) + log(abs(x - finish)))
+    in_outcome() = log(lower ? _piece(d, finish, y) : _piece(d, y, finish))
+    reach = log(t / _closest(finish))
+    if reach > 1
+        c = height(t)
+        isfinite(c) || return in_outcome()
+        at(u) = logpdf(d, finish + inward * t * exp(-u)) + log(t) - u
+        relative(u) = (l = at(u); (isnan(l) || l == -Inf) ? 0.0 : exp(l - c))
+        stops = [filter(<(reach), [0.0, 1.0, 10.0, 100.0]); reach]
+        value, _ = quadgk(relative, stops...; rtol = 1.0e-10, maxevals = 10^5)
+        back = min(10.0, reach / 2)
+        last = at(reach)
+        rate = (at(reach - back) - last) / back
+        (isfinite(rate) && rate > 0) || return in_outcome()
+        return c + log(value + exp(last - c) / rate)
+    end
+    # The density at a subnormal number may not be one (that of Gamma(0.3, 2) at 5e-324 is infinite).
+    room = abs((lower ? d.knots[1] : d.knots[end]) - finish)
+    r = t < 1.0e-300 && 2.0e-300 <= room ? 1.0e-300 : t
+    x = finish + inward * r / 2
+    (x == finish || x == finish + inward * r) && (x = finish + inward * 2 * r)
+    s = abs(x - finish)
+    c = height(r)
+    a = (c - height(s)) / log(r / s)
+    (isfinite(c) && isfinite(a) && a > 0) || return in_outcome()
+    return c - log(a) + a * log(t / r)
+end
+
+# Whether the end of the support on one side (`lower` or upper) is finite, with the baseline
+# density infinite there.
+function _pole(d::ScoreTilt, lower::Bool)
+    finish = lower ? Float64(minimum(d)) : Float64(maximum(d))
+    return isfinite(finish) && !(logpdf(d.baseline, finish) < Inf)
+end
 
 # Logarithms of `_lower` and `_upper`, finite where they underflow.
 function _log_lower(d::ScoreTilt, y::Float64)
     _far(d, y, true) && return _log_tail(d, y, true)
+    _at_pole(d, y, true) && return _log_pole(d, y, true)
     p = _lower(d, y)
     return p > _TINY_TAIL ? log(p) : _log_tail(d, y, true, p)
 end
 
 function _log_upper(d::ScoreTilt, y::Float64)
     _far(d, y, false) && return _log_tail(d, y, false)
+    _at_pole(d, y, false) && return _log_pole(d, y, false)
     p = _upper(d, y)
     return p > _TINY_TAIL ? log(p) : _log_tail(d, y, false, p)
 end
@@ -859,17 +948,18 @@ end
 # coarsely where a breakpoint lies far out: with one at 1e6, the far quantiles of a normal came
 # out wrong by 6e-8 in probability.
 #
-# The distance stays above the smallest normal number and the spacing of the numbers at a finite
-# end, where the quadrature of the density has nodes that round to the end itself, and below a
-# large finite number. A quantile beyond those is extrapolated along the line in z from where
-# the search stopped.
+# The distance to a finite end stays above 1e-300, well clear of the subnormal numbers, and above
+# twice the spacing of the numbers at that end; the distance from the knot to an infinite end
+# below a large finite number. A quantile beyond those is extrapolated along the line in z from
+# where the search stopped, and rounds to the end of the support (or to a subnormal number) where
+# it lies closer to the end than the numbers there.
 function _tail_point(d::ScoreTilt, u::Float64, lower::Bool)
     outward = lower ? -1.0 : 1.0
     knot = lower ? d.knots[1] : d.knots[end]
     finish = lower ? Float64(minimum(d)) : Float64(maximum(d))
     # σ = 1 when z grows outwards, towards an infinite end; −1 when it falls, towards a finite one.
     σ, origin, start, last = if isfinite(finish)
-        -1.0, finish, log(abs(knot - finish)), log(max(floatmin(Float64), 2 * eps(abs(finish))))
+        -1.0, finish, log(abs(knot - finish)), log(max(1.0e-300, 2 * eps(abs(finish))))
     else
         h = _fall_length(d, knot, outward)
         1.0, knot - outward * h, log(h), log(floatmax(Float64)) - 1
