@@ -322,9 +322,9 @@ end
           rand(StableRNG(3), GaussianCopulaDistribution([d64, other], 0.4), 5)
 
     # BigFloat: the distribution function, the moments and draws work, and with ν = Inf every
-    # function; the density and the quantiles of a finite ν need a Student-t function that
-    # StatsFuns has only for Float32 and Float64 (the docstring says so). The distribution
-    # function is computed to the same relative tolerance, 1e-13, whatever the type.
+    # function of the distribution; the density and the quantiles of a finite ν need a Student-t
+    # function that StatsFuns has only for Float32 and Float64 (the docstring says so). The
+    # distribution function is computed to the same relative tolerance, 1e-13, whatever the type.
     b = SkewT(big(0.4), big(1.3), big(1.0), big(5.0))
     @test cdf(b, big(0.5)) isa BigFloat
     @test cdf(b, big(0.5)) ≈ cdf(SkewT(0.4, 1.3, 1.0, 5.0), 0.5) rtol = 1e-12
@@ -333,11 +333,16 @@ end
     @test n isa SkewT{BigFloat}
     @test pdf(n, big(0.5)) ≈ pdf(SkewT(0.4, 1.3, 1.0), 0.5) rtol = 1e-12
     @test quantile(n, big(0.3)) ≈ quantile(SkewT(0.4, 1.3, 1.0), 0.3) rtol = 1e-10
+    # The docstring says what a BigFloat skew-normal does beyond its own functions: it can be
+    # shifted, but not tilted, so a synthesis cannot have it as baseline. Change the two together.
+    @test location_shift(n, 1.0) isa SkewT{BigFloat}
+    @test_throws MethodError tilt(n, 0.5 => 1.0)
 end
 
 @testitem "SkewT: points of a type other than Float32 and Float64" tags = [:skewt] setup = [SkewTSetup] begin
-    # Float64 parameters at a BigFloat or Rational{BigInt} point compute in Float64, the point
-    # rounded to it. Widened to BigFloat, they reached Student-t functions that StatsFuns has only
+    # Float64 parameters at a BigFloat or Rational{BigInt} point compute in Float64, from
+    # (x − ξ)/ω rounded to it; at these points that gives the value at the rounded point, to the
+    # bit. Widened to BigFloat, they reached Student-t functions that StatsFuns has only
     # for Float32 and Float64: the density and the quantiles threw a MethodError, and the
     # distribution function ran a BigFloat quadrature (1.5 ms against 4 µs) for no accuracy.
     d = SkewT(2.7, 2.2, -0.5, 3.4)

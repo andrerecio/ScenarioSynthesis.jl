@@ -239,12 +239,13 @@ constraint on/off cost nothing once the masses exist.
 - The quantile is Newton on $\log F(x)-\log p$ (not on $F$: far better conditioned in the tails),
   with bisection as safeguard, solved on the smaller tail. If the half-$t$ bracket turns out not to
   contain the root it is widened and the solve repeated. The library's $T_\nu^{-1}(p/2)$ can be
-  $-\infty$ where the root is finite: in `Float32` from about $p=10^{-20}$ for $\nu=1$ (the root
-  is then $-3\times10^{19}$), in `Float64` at the smallest $p$, where $p/2$ underflows. Neither
-  Newton nor bisection can start there, so the bracket is then widened from its upper end,
-  doubling the step. The ends stop at the largest finite number of the type, and a root beyond
-  it gives $\mp\infty$. Until December 2026 these quantiles were $-\infty$, and in `Float64` so
-  were those beyond about $9\times10^{307}$, where the widened bracket or its midpoint overflowed.
+  $-\infty$ where the root is finite: in `Float32` from about $p=10^{-20}$ for $\nu=1$ and
+  $p=10^{-30}$ for $\nu=1.5$ (for $\alpha=0$, $\nu=1$ the root is then $-3\times10^{19}$), in
+  `Float64` at the smallest $p$, where $p/2$ underflows. Neither Newton nor bisection can start
+  there, so the bracket is then widened from its upper end, doubling the step. The ends stop at
+  the largest finite number of the type, and a root beyond it gives $\mp\infty$. In `Float64`
+  these quantiles were $-\infty$ until December 2026, and so were those beyond about
+  $9\times10^{307}$, where the widened bracket or its midpoint overflowed.
 - Accuracy, as tested: the c.d.f. agrees to $10^{-14}$ with three closed forms (Student-$t$,
   $\Phi(z)^2$ for the skew-normal with $\alpha=1$, and the skew-Cauchy for $\nu=1$) and with
   quadrature of the density in both tails; quantile round trips hold to $10^{-11}$ relative to the
@@ -262,13 +263,14 @@ constraint on/off cost nothing once the masses exist.
   but the quantile fit (M5) will call it a few thousand times, which is where to revisit it.
 - **Element types.** Each function of the outcome is computed in the type of the parameters
   widened to that of its argument, as for `Normal`, when that wider type is `Float32` or
-  `Float64`; otherwise in the type of the parameters, the point rounded to it. The package
-  evaluates at `Float64` points, so a `SkewT{Float32}` gives there exactly the values of the same
-  parameters as `Float64`, and so do its tilts, its shifts, draws from a copula with it as a
-  marginal and a synthesis by quadrature. Until December 2026 its quantiles threw (a `Float64`
-  starting point for a `Float32` Newton iteration), and its distribution function returned the
-  masses of a tilt as `Float32`, which `PercentileTilt` refused. For `Float64` every conversion
-  is the identity: the results are the same to the last bit, and the compiled code is the same.
+  `Float64`; otherwise in the type of the parameters, with $z=(x-\xi)/\omega$ (or the
+  probability) rounded to it. The package evaluates at `Float64` points, so a `SkewT{Float32}`
+  gives there exactly the values of the same parameters as `Float64`, and so do its tilts, its
+  shifts, draws from a copula with it as a marginal and a synthesis by quadrature. Until
+  December 2026 its quantiles threw (a `Float64` starting point for a `Float32` Newton
+  iteration), and its distribution function returned the masses of a tilt as `Float32`, which
+  `PercentileTilt` refused. For `Float64` every conversion is the identity: the results are the
+  same to the last bit, and the compiled code is the same.
   A first version of this widened to any type. `Float64` parameters at a `BigFloat` point then
   reached the Student-t functions of StatsFuns in `BigFloat`, which have no methods for it: the
   density and the quantiles threw, and with them those of a tilt, a mixture or a truncation at
@@ -278,7 +280,7 @@ constraint on/off cost nothing once the masses exist.
   `Float64` values of the same parameters, $|\alpha|\le30$, $\nu\in\{1,1.5,3.4,10,50,\infty\}$):
   probabilities to $7\times10^{-6}$ in relative terms; the density to $1.5\times10^{-5}$ for
   $|\alpha|\le10$ but $3.5\times10^{-4}$ at $|\alpha|=30$ (the library caveat above, with the
-  $\epsilon_{\text{mach}}$ of `Float32`); quantiles to $1.1\times10^{-5}(1+|z|)$. Where the
+  $\epsilon_{\text{mach}}$ of `Float32`); quantiles to $1.1\times10^{-5}\,\omega(1+|z|)$. Where the
   density or a tail probability falls below the smallest normal `Float32` ($1.2\times10^{-38}$)
   `logpdf`, `logcdf` and `logccdf` lose digits, and below the smallest subnormal
   ($1.4\times10^{-45}$) they can be $-\infty$ though the logarithm is representable (e.g.
@@ -287,13 +289,15 @@ constraint on/off cost nothing once the masses exist.
 - `BigFloat` parameters get the distribution function, the moments and draws, and with
   $\nu=\infty$ every function of the distribution. For a finite $\nu$ the density and the
   quantile need `tdistlogcdf` and `tdistinvcdf` of StatsFuns, which have no `BigFloat` methods.
-  `tilt` refuses a `BigFloat` skew-t whatever $\nu$, and so `synthesize` refuses one as baseline;
-  a `BigFloat` skew-normal can be the reference or a scenario.
-- Quantiles so extreme that $z^2$ overflows are computed: $p=10^{-300}$ with $\nu=1$ gives
-  $-3.1830988618377\times10^{299}$, the Cauchy value to $10^{-13}$. For $\nu<1$, $z^2/\nu$
+  `tilt` throws a `MethodError` for a `BigFloat` skew-t whatever $\nu$, and so does `synthesize`
+  with one as baseline; a `BigFloat` skew-normal can be shifted, and be the reference or a
+  scenario.
+- Quantiles so extreme that $z^2$ overflows are computed: $p=10^{-300}$ with $\alpha=0$, $\nu=1$
+  gives $-3.1830988618377\times10^{299}$, the Cauchy value to $10^{-13}$. For $\nu<1$, $z^2/\nu$
   overflows before $z^2$ and gave $\log F=-\infty$ until December 2026, so that $p=10^{-100}$
-  with $\nu=0.5$ came out as $-9.5\times10^{153}$ for every $\alpha$ instead of about
-  $-10^{199}$.
+  with $\nu=0.5$ came out as $-9.5\times10^{153}$ for every $\alpha$. The root is
+  $-1.0\times10^{199}$ for $\alpha=0$, and from $-4.1\times10^{199}$ to $-1.2\times10^{194}$ for
+  $\alpha$ from $-30$ to $30$.
 
 ### 4.2 Quantile-matching fit (C2)
 

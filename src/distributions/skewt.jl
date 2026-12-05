@@ -24,18 +24,20 @@ Location and scale changes return a `SkewT`: `d + c`, `c * d` (a negative `c` fl
 The parameters may be of any floating-point type; integers become `Float64`. Each function of
 the outcome (`pdf`, `cdf`, `quantile`, …) is computed in the type of the parameters widened to
 that of its argument, as for `Normal`, when that wider type is `Float32` or `Float64`. Otherwise
-(a `BigFloat` or `Rational{BigInt}` point) it is computed in the type of the parameters, the
-point rounded to it: `Float64` parameters give there the `Float64` value at the rounded point.
+(`BigFloat` parameters, or a `BigFloat` or `Rational{BigInt}` point) it is computed in the type
+of the parameters: `Float64` parameters give at a `BigFloat` point a `Float64`, computed from
+`(x − ξ)/ω` rounded to `Float64`, and at a `BigFloat` probability the quantile of the rounded
+probability.
 
 A `SkewT{Float32}` gives at a `Float64` point exactly what the same parameters give as
 `Float64`. A tilt of it, and a synthesis by quadrature that uses it, are therefore those of the
 `Float64` parameters; its draws are `Float32`. At a `Float32` point it gives a `Float32`, with
 the accuracy and the range of that type: probabilities to about `1e-5` in relative terms, the
-density to about `1e-5` for `|α| ≤ 10` but `4e-4` at `|α| = 30`, and quantiles to about
-`1e-5 (1 + |z|)` with `z = (x − ξ)/ω`. Where the density or a tail
-probability falls below about `1e-38`, `logpdf`, `logcdf` and `logccdf` can lose digits, and
-below about `1e-45` they can be `-Inf` though the logarithm itself is representable. A
-quantile beyond `floatmax(Float32)`, about `3.4e38`, is `∓Inf`.
+density to about `1.5e-5` for `|α| ≤ 10` but `3.5e-4` at `|α| = 30`, and quantiles to about
+`1e-5 ω (1 + |z|)`, with `z = (x − ξ)/ω`. Where the density or a tail probability falls below
+about `1e-38`, `logpdf`, `logcdf` and `logccdf` can lose digits, and below about `1e-45` they
+can be `-Inf` though the logarithm itself is representable. A quantile beyond
+`floatmax(Float32)`, about `3.4e38`, is `∓Inf`.
 
 `BigFloat` parameters work in part: `cdf`, `ccdf`, `logcdf`, `logccdf`, the moments and `rand`
 work, and with `ν = Inf` every function of the distribution (`pdf`, `quantile`, …). For a finite
@@ -118,9 +120,10 @@ _zscore(d::SkewT, x::Real) = (x - d.ξ) / d.ω
 # `Float64` point gives a `Float64`, the value of the distribution with these parameters to the
 # accuracy of `Float64`. Any other widening (`Float64` parameters at a `BigFloat` or
 # `Rational{BigInt}` point) would reach the Student-t functions of StatsFuns, which have methods
-# for those two types only, and buy no accuracy: there the parameter type is kept, and the point
-# is rounded to it. For `Float64` parameters and a `Float64` or integer argument every
-# conversion below is the identity.
+# for those two types only, and buy no accuracy: there the parameter type is kept, and the
+# standardised point (or the probability) is rounded to it, as before the widening. For
+# `Float64` parameters and a `Float64` or integer argument every conversion below is the
+# identity.
 function _evaltype(::SkewT{T}, x::Real) where {T}
     S = float(promote_type(T, typeof(x)))
     return S <: Union{Float32,Float64} ? S : T
@@ -214,7 +217,7 @@ function _std_quantile(p::T, α::T, ν::T) where {T<:Real}
     lo = T(tdistinvcdf(ν, p / 2))
     hi = T(tdistinvcdf(ν, (1 + p) / 2))
     # The library quantile can overflow where the root does not: in Float32 T₁⁻¹(5e-21) is -Inf
-    # and the skew-t root for p = 1e-20 is -2e18 (α = 3, ν = 1); in Float64 p/2 underflows to 0
+    # and the skew-t root for p = 1e-20 is -1.6e18 (α = 3, ν = 1); in Float64 p/2 underflows to 0
     # for the smallest p. Neither Newton's method nor bisection can start from -Inf, and
     # bisection from the largest finite number needs more halvings than it is given: the
     # bracket is widened from its finite end instead, geometrically.
