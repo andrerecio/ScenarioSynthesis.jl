@@ -300,6 +300,27 @@ of $p(\gamma\mid Y)$ in $\gamma$.
 On the authors' data (§12) these rules leave the mode where it was, to $10^{-6}$ in each
 hyperparameter.
 
+*(Own note.)* A hyperparameter whose posterior rises up to a bound of its range (§6) has its
+mode on the bound: there the range, not the data, sets it. It happens on simulated data with
+`estimate_alpha = true`, where $\alpha$ runs to its upper bound, 5, and with flat hyperpriors on
+white noise, where $\mu$ runs to 50. The search cannot reach the bound, where $\theta$ is
+infinite. It stops where the gradient in $\theta$, about the distance to the bound times the
+slope in $\gamma$, is below its tolerance: from $10^{-5}$ to $10^{-10}$ of the range inside,
+reporting convergence. Central differences at that point had steps of half the distance to the
+bound, and gave rounding noise for the curvature. On five samples with $\alpha$ on its bound
+they gave $-42{,}660$, $-1{,}573$, 180, 228 and 546, where the one-sided value is 0.49, 0.17,
+5.9, 0.25 and 0.14. Hence three more rules, after the search:
+
+4. A hyperparameter within $10^{-3}$ of its range of a bound is moved onto the bound if the
+   posterior is at least as high there. A mode that is inside, however near, stays.
+5. One on a bound, or within $10^{-6}$ of its range of one, is reported: `fit_bvar` warns and
+   names it. `converged` stays true, as the search did converge, to a mode on the bound.
+6. Its row and column of the curvature are by one-sided differences: the central differences
+   are taken one step inside the bound, so that they reach the bound and no further. The step
+   is $10^{-3}\max(|\gamma_i|,10^{-3})$, not half the distance to the bound.
+
+On the authors' data (§12) both modes are inside their ranges, and rules 4–6 change nothing.
+
 ### 7.3 The sampler
 
 A random-walk Metropolis algorithm on $\gamma$ itself:
@@ -315,11 +336,40 @@ A random-walk Metropolis algorithm on $\gamma$ itself:
 The chain starts at a draw from the proposal centred on the mode. The first draws are
 discarded.
 
-*(Own note.)* $H$ is computed by central differences at the mode, in $\gamma$, and made positive
-definite through its eigenvalues if it is not. The reference code uses instead the approximation
-to the inverse Hessian left by its optimiser, transformed back to $\gamma$, with a scale set
-by hand (§11.3). On the model of [P2] ($q=2$, $c=1.68$) the package accepts 36% of its
-proposals; on the simulated model of the tests 38% with two hyperparameters and 29% with six.
+*(Own note.)* $H$ is computed by central differences at the mode, in $\gamma$ (one-sided for a
+hyperparameter on a bound, §7.2), and made positive definite through its eigenvalues if it is
+not. The reference code uses instead the approximation to the inverse Hessian left by its
+optimiser, transformed back to $\gamma$, with a scale set by hand (§11.3). On the model of [P2]
+($q=2$, $c=1.68$) the package accepts 36% of its proposals; on the simulated model of the tests
+38% with two hyperparameters and 29% with six.
+
+*(Own note.)* No standard deviation of the proposal, before the factor $c$, is taken larger than
+a quarter of the range of its hyperparameter: where $H^{-1}$ gives more, its row and column are
+scaled down to that. A posterior flat on the whole range has a standard deviation of 0.29 of
+it. The rule matters only where the posterior is nearly flat, as it can be next to a bound
+(§7.2): for $\mu$ on its bound of 50 on white noise the curvature is $10^{-5}$, whose inverse
+gave a standard deviation of 300 on a range of 50, and 2% of proposals were accepted. It does
+not bind at the interior modes of the tests or of the run of [P2], whose chains are unchanged.
+A proposal beyond a bound is rejected (rule 2), so the chain stays valid with a mode on a bound;
+how well it mixes is another matter. *(Own check, 5 December 2026: 20,000 draws after 5,000,
+two chains for each case; lag-1 autocorrelation and effective sample size of the hyperparameter
+on its bound; the posterior mean of that hyperparameter integrated on a grid.)*
+
+| Case | Hyperparameter on its bound | Acceptance | Autocorrelation | Effective sample size | Mean of the chains (grid) |
+|---|---|---|---|---|---|
+| process of the tests, seed 1, 4 lags | $\alpha=5$ | 0.37 → 0.20 | 0.999 → 0.86 | 14–23 → 1,268–1,395 | 3.57, 3.79 → 3.81, 3.82 (3.83) |
+| the same, 2 lags | $\alpha=5$ | 0.32–0.37 → 0.21–0.22 | 0.999–1.000 → 0.87–0.88 | 3–7 → 1,232–1,255 | 3.85, 2.50 → 3.75, 3.72 (3.70) |
+| the same, seed 10, 4 lags | $\alpha=5$ | 0.41–0.44 → 0.16 | 1.000 → 0.86–0.87 | 3 → 1,199–1,232 | 4.08, 4.57 → 4.29, 4.33 (4.30) |
+| the same, seed 7, 4 lags | $\alpha=5$ | 0.37 → 0.18 | 0.997 → 0.85–0.86 | 34–41 → 1,150–1,422 | 3.87, 4.03 → 4.04, 4.05 (4.05) |
+| the same, seed 301, 2,000 periods, 4 lags | $\alpha=5$ | 0.41 → 0.13–0.14 | 0.984–0.988 → 0.87 | 82–146 → 973–1,027 | 4.50, 4.57 → 4.53, 4.57 |
+| white noise, seed 21, 80 periods, 2 lags | $\mu=50$ | 0.02 → 0.37–0.38 | 0.98 → 0.77 | 197–228 → 2,622–2,641 | 26.1, 26.4 → 26.8, 27.6 (27.1) |
+
+The process of the tests is that of `test/test_bvar.jl`, drawn with `Xoshiro(seed)`, 120
+periods unless said otherwise; its models estimate $\lambda$, $\mu$ and $\alpha$, with
+`single_unit_root = false` and `estimate_psi = false`. The white noise has three variables and
+flat hyperpriors, $\lambda$ and $\mu$ estimated. The other hyperparameters mix as well as before
+or better, except $\mu$ in the long sample: its effective sample size fell from 250–380 to
+80–110 as the acceptance rate fell.
 
 ### 7.4 Cost
 
@@ -825,7 +875,7 @@ fit = fit_bvar(Y; lags = 5,
 fit.hyperparameters         # (lambda, mu, delta, psi, alpha) at the mode
 fit.coefficients, fit.covariance                                      # (5.1) at the mode: B̂ and the mode of Σ
 
-fit.mode, fit.names, fit.curvature                                    # the free hyperparameters; minus the Hessian there
+fit.mode, fit.names, fit.curvature                                    # the free hyperparameters; minus the Hessian there (one-sided on a bound, §7.2)
 fit.converged
 
 draws = bvar_draws(fit, 20_000; burnin = 5_000, scale = 1, rng)      # §7.3; scale multiplies the step 2.38/√q
@@ -864,6 +914,11 @@ On simulated data only (`test/test_bvar.jl`, tag `bvar`):
   on a grid. The same checks run where the search used to fail (§7.2): on random walks and on
   a posterior with two modes. The two rules of the optimiser are tested on functions built to
   break them;
+- a mode on a bound (§7.2, §7.3): $\alpha$ on a first-order process estimated with three lags,
+  and $\mu$ on white noise with flat hyperpriors. The warning, the mode on the bound exactly, the
+  one-sided curvature against a second difference at longer steps, the limit on the proposal,
+  and the chain against the posterior integrated on a grid. Rules 4–6 on functions known in
+  closed form; no warning where the mode is inside;
 - draws of (5.2) with the hyperparameters held still: mean of $B$ and of $\Sigma$, covariance of
   the coefficients of an equation, against their closed forms;
 - the sampler: the chain stays inside the bounds, acceptance in a sensible range, and for a
