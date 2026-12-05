@@ -83,7 +83,9 @@ Implemented:
   the page `docs/src/risks_and_uncertainty.md`;
 - `scripts/replicate_risks.jl` prints those tables next to the exact computation and to the
   paper's own, on draws from the reference, repeated; `scripts/risks_figures.jl` redraws its
-  Figures 3–9. Neither is part of the package; a test loads each and runs it.
+  Figures 3–9, with the synthesis at the maximum-likelihood weights as the published figures
+  have it (the paper's tables report the posterior mode; methodology §14 item 13). Neither is
+  part of the package; a test loads each and runs it.
 
 - the vector autoregression behind the inputs of [P2] (the author's decision of 3 December 2026;
   until then out of scope), in the package since 0.3.0: `fit_bvar` → `BVARFit`, `bvar_draws` →
@@ -371,11 +373,15 @@ And for the second paper:
   "correct" the default from the text.
 - The inputs of `RisksAndUncertainty` reproduce the tables only as the tests use them: the 2007
   references at the precision of [M2] (the printed one-decimal parameters in `.published` do
-  not); the Tealbook reference of 2018 fitted with `dof = 30.8` (a point where the authors'
-  search stalled; a free fit runs to 50); the inflation reference fitted to the *converted*
-  percentiles (`core_pce_percentiles`) with `dof = 30`. The parameters printed in [P2]'s figure
-  for inflation, (0.9, 1.4, 1.0, 30), are the fit of the unconverted CPI percentiles and do not
-  give the table.
+  not); the Tealbook reference of 2018 fitted with `dof = 30.8`; the inflation reference fitted
+  to the *converted* percentiles (`core_pce_percentiles`) with `dof = 30`. The parameters
+  printed in [P2]'s figure for inflation, (0.9, 1.4, 1.0, 30), are the fit of the unconverted
+  CPI percentiles and do not give the table.
+- Neither degrees of freedom is where a search of the authors stopped (methodology §13.2,
+  §13.3, §14 item 4). 30.8 is only printed in [P2]: the shipped code runs to the bound and
+  refits at 30. For inflation the shipped joint script fits freely and stops at 31.24. Both
+  inputs stay as they are (the author's decision of 5 December 2026). With the code's values
+  the count below would be 85/10/5: changing them changes results, it does not fix anything.
 - The December 2007 scenario sets differ: [P2] keeps "More room to grow" and drops "With better
   export performance", [P] the reverse (same forecast, 1.9, so the same density). `Tealbook` and
   `RisksAndUncertainty` each follow their paper; do not merge them.
@@ -387,8 +393,8 @@ And for the second paper:
   `scripts/replicate_risks.jl` pins them, panel by panel. On four runs of 10⁶ draws every
   published number is within three standard deviations of the runs, but the five of the
   Tealbook panel sit at or just above the highest run: sampling accounts for them only loosely,
-  and the degrees of freedom of that reference (30.8) are the other candidate (methodology
-  §13.5).
+  and the degrees of freedom of that reference are the other candidate (with 30, three of them
+  land on the printed digit; methodology §13.5).
 - A shift and a tilt to the same median are different densities: the shift moves every
   percentile, the tilt leaves the tails where the baseline's are (Credit crunch: P85 0.85 against
   1.98; distance from the baseline 16.5% against 28.8%). `tilting_ess` in a result is the

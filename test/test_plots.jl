@@ -305,10 +305,22 @@ end
     # scripts/risks_figures.jl redraws the figures of the case study of the second paper. Like
     # the script for the first, it is loaded into a module of its own and run.
     using CairoMakie
+    using Distributions
     script = joinpath(pkgdir(ScenarioSynthesis), "scripts", "risks_figures.jl")
     @test isfile(script)
     paper = Module(:RisksFigures)
     Base.include(paper, script)
+
+    # The synthesis is drawn with the maximum-likelihood weights, as in the paper's figures
+    # (methodology §14, item 13). Against the Tealbook reference of 2018 they are all on the
+    # baseline, and the synthesis drawn in Figure 6 is the baseline.
+    d = Core.eval(paper, :(densities_2018()))
+    result = synthesize(d.tealbook, d.baseline, ScenarioSynthesis.RisksAndUncertainty.dec2018.scenarios;
+                        backstop = false)
+    drawn = Core.eval(paper, :synthesis_density)(result)
+    @test probs(drawn) == result.mle.weights
+    @test result.mle.weights[1] == 1
+    @test probs(drawn) != result.mode.weights
 
     directory = mktempdir()
     output = IOBuffer()

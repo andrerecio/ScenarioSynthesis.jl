@@ -137,8 +137,9 @@ ru18.description
 
 For growth alone the paper has two references, as the first paper does: the Outlook-at-Risk and
 the Tealbook's own assessment of risk. The degrees of freedom of the second are not pinned down
-by five percentiles printed to one decimal; the value at which the authors' fit stopped is part
-of the inputs, and is needed to reproduce their table.
+by five percentiles printed to one decimal; the value the paper prints, 30.8, is part
+of the inputs, and is needed to reproduce their table (the authors' code refits at 30, which would
+put three more of its numbers on the printed digit; [methodology](methodology.md), §13.2).
 
 ```@example risks
 growth_baseline = symmetric(ru18.baseline)

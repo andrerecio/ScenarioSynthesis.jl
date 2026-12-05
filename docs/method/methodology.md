@@ -1567,10 +1567,21 @@ References, fitted from the percentiles of [§10.2](#102-inputs-reference-percen
 | Baseline, by (12.1) | 2.4, 1.2890, 0, 50 | 2.4, 1.3, 0.0, 50.0 |
 
 The degrees of freedom of the Tealbook reference are not identified by five one-decimal
-percentiles; 30.8 is where the authors' search, started at 30, stopped
-([§14](#14-the-second-paper-and-its-code-discrepancies-and-quirks), item 4). With it the
-effective sample sizes of the published table are matched to half a point; with 50 they are not
-(90.6 for the baseline and 84.6 for the synthesis, against 91.8 and 88.6).
+percentiles. The package takes 30.8, the value printed in [P2] (the author's decision of
+5 December 2026). The authors' shipped code does not give it
+([§14](#14-the-second-paper-and-its-code-discrepancies-and-quirks), item 4) *(own check, MATLAB
+R2026b)*:
+
+- its search runs to the bound, 50; the objective falls all the way there, with nothing flat at
+  30.8;
+- the script then refits with $\nu$ fixed at 30, which gives $(2.1504,\ 1.1143,\ 0.3824,\ 30)$,
+  the same as the fit of the package at 30. Its location rounds to the printed 2.2; that of the fit
+  at 30.8, 2.1466, does not.
+
+With 30.8 the effective sample sizes of the published table are matched to half a point; with
+50 they are not (90.6 for the baseline and 84.6 for the synthesis, against 91.8 and 88.6). With
+30 three more numbers of the panel are to the printed digit (the effective sample sizes 62.9,
+33.3 and 39.9): 13, 2 and 2 by the rule of [§13.5](#135-how-close-the-replication-is), against 10, 2 and 5.
 
 ### 13.3 December 2018, growth and core PCE inflation
 
@@ -1600,12 +1611,23 @@ for inflation: the Outlook-at-Risk percentiles of CPI inflation, converted by (1
 The projections of the two inflation rates are both 2.0, so the last step of the conversion
 moves nothing. The skew-t fitted to the converted percentiles with $\nu$ fixed at 30 is
 $(1.3081,\ 0.7475,\ 1.0069,\ 30)$ *(own)*. Thirty is the value at which the authors' search
-starts; that it did not move from it for this variable is an inference from the parameters
-printed in [P2] ([§14](#14-the-second-paper-and-its-code-discrepancies-and-quirks), item 2) and
-from the table: free, the fit of the package gives $\nu=37.3$, the same EMR and weights to three
-decimals, and effective sample sizes up to 1.7 points lower (68.5 for Foreign slowdown, against
-70.2 with $\nu=30$ and 70.1 published). Correlation of the copula: $\rho=0.004986686$; with
-$\rho=0$ the weights change by less than 0.001.
+starts, and the package keeps it (the author's decision of 5 December 2026). It is not where a
+search of theirs stopped *(own check, MATLAB R2026b)*:
+
+- their joint script, `AGLW_Multiivariate_v1.m`, fits each marginal with $\nu$ free; a block that
+  would fix a common $\nu$ is commented out;
+- on the converted percentiles its search stops at $\nu=31.24$, where the objective is flat. The
+  minimum is near 37.3, where the free fit of the package lands;
+- the parameters printed in [P2]'s figure, with $\nu=30$, are those of other percentiles
+  ([§14](#14-the-second-paper-and-its-code-discrepancies-and-quirks), item 2).
+
+The table cannot tell 30 from 31.24 apart. By the rule of
+[§13.5](#135-how-close-the-replication-is) the panel has 13, 4 and 3 numbers with 30, and 15, 2
+and 3 with 31.24; on draws its effective sample sizes spread over 1.3 points. Free, the fit of
+the package gives $\nu=37.3$, the same EMR and weights to three decimals, and effective sample
+sizes up to 1.7 points lower (68.5 for Foreign slowdown, against 70.2 with $\nu=30$ and 70.1
+published): 10, 4 and 6. Correlation of the copula: $\rho=0.004986686$; with $\rho=0$ the
+weights change by less than 0.001.
 
 ### 13.4 Published results
 
@@ -1732,15 +1754,19 @@ from 32.3 to 33.3 and from 38.9 to 39.9, and that of the synthesis from 87.8 to 
 published values of that panel that the exact computation misses are each at or just above the
 highest of the four runs (33.3, 39.9 and 88.6; 62.9, with runs from 62.6 to 62.9; and the
 misclassification rate 0.137, with runs from 0.132 to 0.136). Sampling error therefore accounts
-for them only loosely; the other candidate is the degrees of freedom of that reference, known to one decimal
-and at a point where the authors' search stalled
-([§14](#14-the-second-paper-and-its-code-discrepancies-and-quirks), item 4).
+for them only loosely. The other candidate is the degrees of freedom of that reference. With 30,
+the value the authors' code uses, three of the five are to the printed digit: 33.3, 39.9 and 62.9
+([§13.2](#132-december-2018-growth)).
 
 What is needed for this agreement, none of it stated in [P2]: $\epsilon=0.005/K$; the references
 of December 2007 at the precision of [M2], not the printed one decimal (with one decimal the
 effective sample sizes move by up to 1.2 points against the survey reference and 0.2 against the
-Blackbook); $\nu=30.8$ for the Tealbook reference; the *converted* percentiles for the inflation
-reference; $\nu=30$ for its fit.
+Blackbook); the *converted* percentiles for the inflation reference; $\nu=30$ for its fit. The
+Tealbook reference takes the $\nu$ that [P2] prints, 30.8.
+
+With the degrees of freedom that the authors' shipped code gives instead (30 for the Tealbook
+reference, 31.24 for inflation; [§13.2](#132-december-2018-growth),
+[§13.3](#133-december-2018-growth-and-core-pce-inflation)) the count would be 85, 10 and 5.
 
 ---
 
@@ -1754,9 +1780,9 @@ adapted here.
 | # | Where | What | Position taken |
 |---|---|---|---|
 | 1 | [P2, §6.1] | The text sets $\epsilon=0.05$ and attributes the value to [P]. [P] uses $0.005/K$, and so does [M2] (`epsilon = 0.005/J`, $J$ the number of components). With $0.05$ no weight can be below $\epsilon/(1+K\epsilon)=0.037$ ([§4.5](#45-a-lower-bound-on-the-weights)); the table has $0.009$. *(Own check: with $0.05$ the Blackbook weights are between 0.12 and 0.16.)* | Default $0.005/K$. |
-| 2 | [P2, figure of the bivariate references] | The inset gives the inflation reference as $(0.9, 1.4, 1.0, 30.0)$. These are the parameters of the fit to the CPI percentiles *before* the conversion (12.5). The published table is reproduced with the converted percentiles, $(1.31, 0.75, 1.01, 30)$, and not with those: the reference is then twice as wide, EMR of the baseline 0.437, weight of Supply constraints 0.14. The same inset gives the location of the growth reference as 2.6; the table of the analysis of growth alone prints 2.5, and the fit is 2.46. | Converted percentiles; for growth, the fit of [§13.2](#132-december-2018-growth). |
+| 2 | [P2, figure of the bivariate references] | The inset gives the inflation reference as $(0.9, 1.4, 1.0, 30.0)$. These are the parameters of the fit to the CPI percentiles *before* the conversion (12.5), with $\nu$ refitted at 30 by the rule of the univariate scripts (item 4): free, it runs to 49.5 *(own check, MATLAB R2026b)*. The published table is reproduced with the converted percentiles, $(1.31, 0.75, 1.01, 30)$, and not with those: the reference is then twice as wide, EMR of the baseline 0.437, weight of Supply constraints 0.14. The same inset gives the location of the growth reference as 2.6; the table of the analysis of growth alone prints 2.5, and the fit is 2.46. | Converted percentiles; for growth, the fit of [§13.2](#132-december-2018-growth). |
 | 3 | [P2, Table of skew-t parameters, 2007] | Blackbook degrees of freedom printed as 14.3; 14.43 in [M2]. | [M2]. |
-| 4 | [M2], `ML_FitSkewT` and the scripts | The fit starts $\nu$ at 30 with the bound 50, and a reference whose fitted $\nu$ exceeds 49 is refitted with $\nu$ fixed at 30. For the Tealbook reference the search stops at 30.8, where the objective is flat and not at its minimum (the fit of the package runs to the bound); for inflation it appears not to move from 30. For the weights, `fmincon` options are defined and not passed, as in [M]. | $\nu$ given as input for those two references (`fixed = (dof = 30.8,)`, `fixed = (dof = 30,)`). |
+| 4 | [M2], `ML_FitSkewT` and the scripts | The fit starts $\nu$ at 30 with the bound 50. The two univariate scripts (`AGLW_Univariate_v1.m`, `AGLW_Univariate2007.m`) refit a reference whose fitted $\nu$ exceeds 49 with $\nu$ fixed at 30; the joint script does not. For the Tealbook reference of 2018 the search runs to the bound and the refit gives $\nu=30$; [P2] prints 30.8, which no run of the shipped code gives *(own check, MATLAB R2026b)*. For inflation the joint script fits $\nu$ freely and stops at 31.24, where the objective is flat. For the weights, `fmincon` options are defined and not passed, as in [M]. | $\nu$ given as input for those two references: 30.8 as printed, and 30 (`fixed = (dof = 30.8,)`, `fixed = (dof = 30,)`; [§13.2](#132-december-2018-growth), [§13.3](#133-december-2018-growth-and-core-pce-inflation)). |
 | 5 | [P2, appendix B] and [M2] | The paper centres the converted percentiles with Blue Chip forecasts; [M2] uses the Tealbook projections of the two inflation rates (both 2.0 in December 2018, so the step moves nothing). | The shift is an argument. |
 | 6 | [P2, §7.1] and [P] | Of the two December 2007 scenarios with forecast 1.9, [P2] keeps *More room to grow*, [P] *With better export performance*. | Each data module follows its paper. |
 | 7 | [P2, footnote in §7.1] and [P] | [P2] notes that the Outlook-at-Risk did not exist in real time in 2007, and uses the Blackbook and the survey; [P] uses the Outlook-at-Risk for that date. | None needed. |
@@ -1765,6 +1791,7 @@ adapted here.
 | 10 | [M2], copula density | Normal scores clamped to $\pm 8$; distribution function by `pskt`. | Scores from log tail probabilities ([§12.4](#124-several-variables-marginals-and-a-gaussian-copula)). |
 | 11 | [M2] | No random seed; an option for a t copula for the reference, estimated from the model draws and not used in the published results (file names carry `_n_`, the normal copula). | Gaussian copula only. |
 | 12 | [M2], effective sample size | `100/(nd*sum(w.^2))` with normalised weights: the estimator (8.4), whose bias is discussed in [§10.5](#105-check-of-table-4-by-deterministic-quadrature). | Exact integrals by quadrature; the sample estimator on draws. |
+| 13 | [P2, Figures 4, 6 and 9] and [M2] | The figures draw the synthesis with the maximum-likelihood weights $\hat\alpha$ (`alphaS` in the three scripts), while the tables and the text report the posterior mode $\alpha^*$. The published curves equal the maximum-likelihood mixture of the package to $4\times10^{-5}$ *(own check)*. Against the Tealbook reference of 2018 those weights are all on the baseline, so the synthesis drawn in Figure 6 is the baseline; the posterior-mode mixture peaks at 0.301 instead of 0.308. | `scripts/risks_figures.jl` draws the maximum-likelihood mixture, as the figures do. |
 
 ---
 

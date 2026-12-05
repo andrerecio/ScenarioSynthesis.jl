@@ -28,6 +28,16 @@ code written for the one before.
 
   On the authors' data the mode does not move, but finding it takes under a second instead of
   a fraction of one (`docs/method/bvar.md`, §7.2).
+- `scripts/risks_figures.jl` now draws the synthesis with the maximum-likelihood weights, as
+  the second paper's Figures 4, 6 and 9 do. It drew the posterior mode, which the paper's
+  tables report. Against the Tealbook reference of 2018 the synthesis is now the baseline, as
+  in the published Figure 6.
+- Documentation: the reasons given for two inputs of the second paper were wrong. Neither is
+  where a search by the authors stopped. The Tealbook reference's degrees of freedom, 30.8, are
+  printed in the paper, while the authors' code refits at 30. For inflation the code fits
+  them freely and stops near 31.2; the package uses 30. Both inputs stay, and no number
+  changes. With the code's values the count of numbers matched would be 85/10/5 instead of
+  80/12/8 (methodology §13.2, §13.3, §13.5).
 
 ## 0.3.0 — 2026-12-03
 
