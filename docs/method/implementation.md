@@ -566,6 +566,11 @@ separate polish.
   the most negative one is released; with none, the point is the optimum. A component released
   from zero is first moved off it by a small amount that measurably raises the objective, because
   the Hessian can be unbounded at zero (a component with mass where the reference has almost none).
+  The weight is taken from every component in proportion, by steps from $10^{-3}$ down; failing
+  that, from one block of the face alone (a component, or the baseline with those tied to it),
+  where the quadratic model predicts a measurable gain, starting from the model's best step. A
+  component at zero whose multiplier is within the tolerance is released all the same when that
+  model predicts a measurable gain for such a move.
 - **Start.** Strictly inside: baseline $2/(K+1)$, the others $1/(K+1)$.
 - **Stopping.** Near the optimum the objective is too flat to rank two points — the "flat
   objective" behind the two-decimal reproducibility of the published weights — so the last Newton
@@ -589,12 +594,30 @@ separate polish.
   standard deviations out: $(0.5, 0.5, 0)$ for the optimum $(0.641, 0.359, 0)$). Below
   $1.5\times10^{-154}$ the term is now formed from factors that cannot overflow (methodology
   §8.3); above it the arithmetic is the same as before.
+- **Near copies**, found in review. With $\epsilon=0$ the path could send the wrong one of two
+  nearly identical components to zero and report the result with `converged = true` and
+  `unique = true`: a reference $0.5\,N(0,1)+0.3\,N(1.001,1)+0.2\,t_5$ with $N(1,1)$ among the
+  components gave the weight 0.3 to $N(1,1)$. Along the difference of the two the objective is
+  almost flat. With a gap of $10^{-3}$ the multiplier of the copy at zero asked for a release
+  ($5\times10^{-8}$), but moving weight from every component gained $3\times10^{-15}$, too little
+  to measure, and the copy was barred; moving it from the twin alone gains $1.7\times10^{-9}$. With
+  a gap of $10^{-4}$ the multiplier, $5\times10^{-10}$, is within the tolerance, and only the
+  predicted gain of that move ($1.7\times10^{-11}$) shows the copy to be the wrong one. With the
+  two additions to the rule above, this case gives the right weights for gaps of $10^{-3}$ to
+  $10^{-5}$, in either order and with or without the modal constraint; at $10^{-6}$ the gain,
+  $10^{-14}$, is below what can be measured. Still open: with the modal constraint, a near copy of
+  the baseline that shares the baseline's weight while the baseline is tied with another
+  component; undoing that takes two moves at once (3 of 40 random designs at a relative
+  perturbation of $10^{-4}$, at most $10^{-11}$ in $\log\pi$).
 - **Verification.** On 150 random designs in the test suite (and 9,000 more, including duplicated
   and nearly duplicated components, during development) the result satisfies the first-order
-  conditions computed independently of the solver, the identity $\lambda_0=\sum_j\alpha_jg_j+
+  conditions computed independently of the solver, with a weight at zero within the release
+  tolerance $10^{-9}$, the identity $\lambda_0=\sum_j\alpha_jg_j+
   K\epsilon$ and the floor (4.8); it matches a brute-force grid for two and three components; a
   reference that is a mixture of the components returns its weights to $10^{-9}$ with an exact
-  zero on a component that is not in it.
+  zero on a component that is not in it; with a near copy of one of them added, to $10^{-6}$
+  (40 random designs at each of the relative perturbations $10^{-2}$, $10^{-3}$, $10^{-4}$, with
+  and without the modal constraint, but for the open case above).
 - **Replication.** From the published parameters, with the tilted densities and the backstop
   built by hand in the test (closed form (6.6)): both panels of [P, Table 4] and Table 5 —
   $\hat\alpha$ equal to the published two decimals for Dec 2007 and for Table 5, within 0.012 for

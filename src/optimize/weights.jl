@@ -126,24 +126,93 @@ end
 
 # Move a component off zero by a small amount that raises the objective. The Hessian can be
 # unbounded at zero (a component with heavier tails than the reference), so the Newton step from
-# there is not usable.
+# there is not usable. `blocks` are those of the current face, and `g`, `H` the derivatives of
+# the objective at `α`.
 function _nudge!(α::Vector{T}, trial::Vector{T}, β::Vector{T}, M::Matrix{T}, ε::T, j::Int, b::Int,
-                 modal::Bool) where {T}
+                 modal::Bool, blocks::Vector{Vector{Int}}, g::Vector{T}, H::Matrix{T}) where {T}
     # The gain must be measurable: where the objective bends sharply at zero, its optimum can be
     # a weight of 1e-18, which a gain within rounding error would chase for ever.
     current = _objective(β, M, α, ε)
-    threshold = current + T(1.0e-13) * (1 + abs(current))
+    measurable = _measurable(current)
     δ = T(1.0e-3)
     while δ >= 1.0e-14
         trial .= (1 - δ) .* α
         trial[j] = δ
-        if (!modal || trial[j] <= trial[b]) && _objective(β, M, trial, ε) > threshold
+        if (!modal || trial[j] <= trial[b]) && _objective(β, M, trial, ε) > current + measurable
             α .= trial
             return true
         end
         δ /= 10
     end
+    # The weight can also come from one block of the face alone. Along a near copy of component
+    # j the objective is almost flat, and that move gains measurably where the one above, which
+    # takes from every component, does not: without it the wrong one of two near twins could
+    # stay at zero. Along such a direction the quadratic model is accurate, so a block is tried
+    # only where it predicts a measurable gain, best first. Where the objective bends sharply at
+    # zero the model sees no gain, and the small steps above have already looked for one.
+    moves = [_transfer(g, H, α, j, b, modal, block, blocks) for block in blocks]
+    for l in sortperm(first.(moves); rev = true)
+        gain, δ = moves[l]
+        gain > measurable || break
+        block = blocks[l]
+        while δ >= 1.0e-14
+            trial .= α
+            for k in block
+                trial[k] -= δ / length(block)
+            end
+            trial[j] = δ
+            if _objective(β, M, trial, ε) > current + measurable
+                α .= trial
+                return true
+            end
+            δ /= 10
+        end
+    end
     return false
+end
+
+# Smallest gain in the objective that can be told from rounding error.
+_measurable(value::T) where {T} = T(1.0e-13) * (1 + abs(value))
+
+# Moving weight from `block`, shared equally by its members, to the component j at zero, no
+# further than keeps the weights non-negative and, with the modal constraint, none above the
+# baseline: the gain the quadratic model predicts for the best step (-Inf where the move is not
+# an ascent direction or the model is not finite), and the step to try first, that one but at
+# most half the way to the constraint, which is left to the Newton steps to reach.
+function _transfer(g::Vector{T}, H::Matrix{T}, α::Vector{T}, j::Int, b::Int, modal::Bool,
+                   block::Vector{Int}, blocks::Vector{Vector{Int}}) where {T}
+    m = length(block)
+    limit = m * α[block[1]]                 # the members of a block have the same weight
+    if modal && b in block                  # the baseline loses δ / m: j must stay below it,
+        limit = min(limit, m * α[b] / (m + 1))
+        for other in blocks                 # and so must every free component
+            other === block || (limit = min(limit, m * (α[b] - α[other[1]])))
+        end
+    elseif modal
+        limit = min(limit, α[b])
+    end
+    slope = g[j] - sum(k -> g[k], block) / m
+    curvature = -(H[j, j] - 2 * sum(k -> H[j, k], block) / m +
+                  sum(H[k, i] for k in block, i in block) / m^2)
+    (isfinite(slope) && isfinite(curvature) && slope > 0) || return T(-Inf), limit / 2
+    δ = curvature > 0 ? min(slope / curvature, limit) : limit
+    return slope * δ - curvature * δ^2 / 2, min(δ, limit / 2)
+end
+
+# A component at zero, not barred, whose multiplier is within the tolerance but to which moving
+# weight from one block is predicted to gain measurably; 0 if there is none. Along a near copy
+# of a component in the mixture the objective is so flat that a slope of 1e-10 can be worth
+# moving the whole weight of the copy.
+function _flat_release(α::Vector{T}, g::Vector{T}, H::Matrix{T}, value::T, atzero::BitVector,
+                       barred::BitVector, blocks::Vector{Vector{Int}}, b::Int,
+                       modal::Bool) where {T}
+    measurable = _measurable(value)
+    for j in eachindex(α)
+        (atzero[j] && !barred[j]) || continue
+        any(block -> first(_transfer(g, H, α, j, b, modal, block, blocks)) > measurable, blocks) &&
+            return j
+    end
+    return 0
 end
 
 # Active-set Newton method for (4.2)–(4.3). The objective is concave and the constraints are
@@ -245,6 +314,9 @@ function _solve_weights(β::Vector{T}, M::Matrix{T}, ε::T, modal::Bool, b::Int,
 
         # The face is solved (or no step improves on it): check the multipliers.
         release = _violated(g, ν, tied, atzero, barred)
+        if release == 0           # a multiplier within the tolerance can still hide a gain
+            release = _flat_release(α, g, H, log(π), atzero, barred, blocks, b, modal)
+        end
         if release == 0
             solved = true
             break
@@ -252,7 +324,7 @@ function _solve_weights(β::Vector{T}, M::Matrix{T}, ε::T, modal::Bool, b::Int,
         blindsteps = 0
         if tied[release]
             tied[release] = false
-        elseif _nudge!(α, trial, β, M, ε, release, b, modal)
+        elseif _nudge!(α, trial, β, M, ε, release, b, modal, blocks, g, H)
             atzero[release] = false
         else
             barred[release] = true
@@ -293,8 +365,11 @@ where `π(α)` is the expected misclassification rate of the mixture ([`emr`](@r
 - `maxiter`: limit on the number of Newton steps.
 
 The problem is concave, so the solution is the global optimum; it is unique unless the result has
-`unique == false`. The weights measure how concordant each component is with the reference
-relative to the others; they are not probabilities of the scenarios.
+`unique == false`. With `epsilon = 0`, how the weight is split between two nearly identical
+components is known only as far as the objective can tell them apart (for two normals 10⁻⁶
+apart, not at all); [`redundant`](@ref) lists such pairs. The weights measure how concordant each
+component is with the reference relative to the others; they are not probabilities of the
+scenarios.
 
 # Examples
 
