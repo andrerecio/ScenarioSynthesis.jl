@@ -70,7 +70,9 @@ end
     @test result.has_backstop && length(result.densities) == 8
     @test result.design.converged && result.mode.converged && result.mle.converged
 
-    # Every column, to the last published digit.
+    # Every column, to about the last published digit: of the 74 numbers, 67 to the printed
+    # digit, 6 within one unit of the last digit, and the backstop's IS% (67.07 against 67.2)
+    # 1.3 units away. The test of scripts/replicate_paper.jl pins these counts.
     gaps = differences(result, TABLE4_2007)
     @test gaps.percentiles < 0.06
     @test gaps.et < 0.15

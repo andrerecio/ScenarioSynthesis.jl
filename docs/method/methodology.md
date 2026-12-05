@@ -1188,15 +1188,25 @@ Every parameter is within 0.05 of the printed value. The fitted densities reprod
 percentiles with a root-mean-square error of 0.001 (0.027 for the one-decimal Tealbook percentiles)
 and the baseline percentiles exactly; the printed parameters give 0.04–0.08.
 
-*Tables 4 and 6.* With these densities every column agrees with the published tables to the last
-printed digit, for both dates: percentiles, ET-ESS (within 0.1), IS-ESS (within 0.2 — the
-one-point shortfall seen above was the rounding of the reference parameters), EMR, and both sets of
-weights (within 0.006–0.008). The synthesis ESS is 71.5 and 71.2 for Dec 2007 and 91.4 and 90.9 for
-Dec 2018, as published (72.9 and 72.7 in Table 6, published 73.0 and 72.7). The exceptions are the
-backstops: ET-ESS 27.3 against 27.7 and IS-ESS 62.1 against 62.4 in Table 6, and
-IS-ESS 39.8 against 37.9 in the Dec-2018 panel, where the backstop's targets depend on the
-percentiles of the "Financial-based recession" tilt, which [M] obtains by resampling at an
-effective sample size of 0.6% (the same noise that prints its median as −0.6 instead of −0.7).
+*Tables 4 and 6.* With these densities every column agrees with the published tables to about the
+last printed digit, for both dates. Counted by the distance between the published number and the
+unrounded value, in units of the last printed digit (`agreement` in `scripts/replicate_paper.jl`),
+the Dec-2007 panel of Table 4 has 67 of its 74 numbers to the printed digit, 6 within one unit and
+1 further away; the Dec-2018 panel 47, 8 and 3 of 58; Table 6 66, 6 and 2 of 74. Outside the
+backstops the percentiles are within 0.051 (bar the median of −0.6 below), ET-ESS within 0.14,
+IS-ESS within 0.12 (the one-point shortfall seen above was the rounding of the reference
+parameters), EMR within 0.006 and both sets of weights within 0.005. The synthesis ESS is 71.5 and
+71.2 for Dec 2007 and 91.4 and 90.9 for Dec 2018, as published (72.9 and 72.7 in Table 6, published
+73.0 and 72.7). The six numbers further than one unit are:
+
+- the backstops: IS-ESS 67.07 against 67.2 in the Dec-2007 panel; ET-ESS 27.3 against 27.7 and
+  IS-ESS 62.1 against 62.4 in Table 6; IS-ESS 39.8 against 37.9 in the Dec-2018 panel, where the
+  backstop's targets depend on the percentiles of the "Financial-based recession" tilt, which [M]
+  obtains by resampling at an effective sample size of 0.6% (the same noise that prints its median
+  as −0.6 instead of −0.7, one unit away);
+- in the Dec-2018 panel, the ET-ESS of "Greater interest rate sensitivity", 69.54 against 69.4
+  (Table 5 prints 69.6 for the same tilt), and the IS-ESS of "Financial-based recession", 8.52
+  against 8.4.
 
 *Table 5.* Percentiles, ET-ESS, EMR and weights agree as well: $\hat\alpha=(1.00,0,0,0,0,0)$ and
 $\alpha^*=(.89,.01,.05,.02,.02,.01)$ to two decimals, EMR $.49,.33,.47,.44,.45,.40$. The IS-ESS
@@ -1228,17 +1238,23 @@ $n=10^6$ on the fitted densities, with the package's optimiser in place of `fmin
 the package's Monte Carlo evaluator on one sample of the same size, with tilts in closed form.
 
 *Every published entry of Tables 4, 5 and 6 lies within three standard deviations of the eight
-runs*, allowing half a unit of the last printed digit. The entries that the exact computation
-does not match are all accounted for by the procedure:
+runs*, allowing half a unit of the last printed digit. The twelve entries more than one unit of
+the last printed digit from the exact value, and the median of −0.6, one unit away, are all
+accounted for by the procedure:
 
 | Entry | Published | Exact | Monte Carlo evaluator | Authors' procedure: average (range) |
 |---|---|---|---|---|
+| Table 4, Dec 2007: backstop IS% | 67.2 | 67.07 | 67.01 | 67.09 (67.01 – 67.37) |
 | Table 4, Dec 2018: backstop IS% | 37.9 | 39.8 | 39.8 | 39.8 (38.0 – 42.2) |
+| Table 4, Dec 2018: "Greater interest rate sensitivity" ET% | 69.4 | 69.54 | 69.54 | 69.60 (69.51 – 69.72) |
+| Table 4, Dec 2018: "Financial-based recession" IS% | 8.4 | 8.52 | 8.56 | 8.49 (8.17 – 8.70) |
 | Table 4, Dec 2018: "Financial-based recession" P50 | −0.6 | −0.70 | −0.70 | −0.63 (−0.70 – −0.47) |
 | Table 6: backstop ET% | 27.7 | 27.3 | 27.3 | 27.4 (27.1 – 27.7) |
 | Table 6: backstop IS% | 62.4 | 62.1 | 62.1 | 62.3 (61.6 – 62.6) |
 | Table 5: baseline IS% | 77.7 | 67.8 | 75.4 | 73.9 (60.2 – 78.7) |
 | Table 5: "Stronger supply side" IS% | 51.0 | 40.5 | 48.4 | 47.0 (33.7 – 52.2) |
+| Table 5: "Greater interest rate sensitivity" IS% | 56.3 | 54.0 | 55.8 | 55.4 (51.8 – 56.6) |
+| Table 5: "Foreign slowdown" IS% | 61.3 | 58.3 | 60.7 | 60.2 (55.6 – 61.6) |
 | Table 5: synthesis IS%, $\hat\alpha$ and $\alpha^*$ | 77.7, 76.1 | 67.8, 66.3 | 75.5, 73.9 | 73.9, 72.3 (60.3 – 78.7, 58.7 – 77.2) |
 
 What this shows:
@@ -1248,8 +1264,13 @@ What this shows:
   draw from them. The Monte Carlo evaluator, whose tilts are exact, gives the exact value.
 - The printed median $-0.6$ of a scenario defined by a median of $-0.7$ is the resampling effect
   described in [§8.2](#82-estimators).
-- In Table 5 the runs are centred six points above the exact effective sample size and spread
-  over eighteen. This is the importance sampling itself — the Monte Carlo evaluator shows it too —
+- The ET-ESS of "Greater interest rate sensitivity" in Table 4 is sampling error in the tilt,
+  which [M] estimates on a baseline sample: Table 5, on another sample, prints 69.6 for the same
+  tilt. The published 69.4 lies just below the eight runs, 2.7 of their standard deviations from
+  their average. The IS-ESS of "Financial-based recession", a tilt with an ET-ESS of 0.6%, lies
+  inside the runs.
+- In Table 5 the runs are centred above the exact effective sample size, by six points for the
+  baseline, and spread over up to eighteen. This is the importance sampling itself — the Monte Carlo evaluator shows it too —
   and not the tilting: the estimator is biased upwards because the draws that carry the integral
   are missing from the sample.
 - Everything else is stable. Across the runs the EMR moves by at most 0.006 and the weights by at

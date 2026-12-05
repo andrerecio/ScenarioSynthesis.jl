@@ -309,11 +309,14 @@ constraint on/off cost nothing once the masses exist.
   parameter within 0.05 of the printed one), and the fit reproduces the percentiles better than
   the printed parameters do (0.001 against 0.05–0.08).
 - **Tables 4–6 from the raw percentiles.** With fitted densities every column of Table 4 (both
-  dates) and Table 6 agrees to the printed digit: IS% within 0.2 (it was a point low with the
-  one-decimal parameters), EMR within 0.006, weights within 0.006–0.008, synthesis ESS 71.5 /
-  71.2 and 91.4 / 90.9 exactly as published. Exceptions, both understood: the Dec-2018 backstop
-  IS% (39.8 against 37.9; in [M] its targets are sample percentiles of a tilt with ET-ESS 0.6%)
-  and the IS% column of Table 5 (methodology §10.5).
+  dates) and Table 6 agrees to about the printed digit: of their 206 numbers, 180 to the printed
+  digit, 20 within one unit of the last digit and 6 further away (by `agreement`, the distance
+  before rounding). Outside the backstops IS% is within 0.12 (it was a point low with the
+  one-decimal parameters), ET% within 0.14, EMR within 0.006, weights within 0.005; synthesis
+  ESS 71.5 / 71.2 and 91.4 / 90.9 exactly as published. The six, all understood: four backstop entries,
+  among them the Dec-2018 IS% (39.8 against 37.9; in [M] its targets are sample percentiles of a
+  tilt with ET-ESS 0.6%), and two Dec-2018 entries of tilts that [M] estimates on a sample. The
+  IS% column of Table 5 is not a target (methodology §10.5).
 - Cost: 0.33 s for a reference (a few thousand skew-$t$ quantiles), 0.07 s for a baseline. This is
   where the slow skew-$t$ c.d.f. noted in §4.1 is felt; it has not been optimised.
 
@@ -910,8 +913,9 @@ counts has changed a result.
 
 Already established without any package code (methodology §10.5): from published one-decimal
 parameters, quadrature and the closed-form tilt reproduce the Dec-2007 panel of Table 4 — $\hat\alpha$
-exactly, $\alpha^*$ within 0.01, IS% about one point low. The ET% columns of Tables 4 and 6 are
-reproduced to 0.1 by (6.7).
+exactly, $\alpha^*$ within 0.01, IS% about one point low. The ET% of the Dec-2007 scenarios in
+Tables 4 and 6 are reproduced to 0.1 by (6.7); not that of the Table 6 backstop (27.3 against
+27.7), whose targets [M] takes from a sample.
 
 Tolerances reflect the limits listed in methodology §10.6 (Monte Carlo noise, no seed, default
 optimiser tolerances in [M]). A paper-faithful Monte Carlo run with $n=10^6$ lives in `scripts/`
