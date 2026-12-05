@@ -90,6 +90,62 @@ end
     @test shape(fit_skewt(TB.dec2018.baseline; fixed = (dof = 50,)).distribution) > 2
 end
 
+@testitem "Fit: the search, on a bound and with large residuals" tags = [:fit] begin
+    using ScenarioSynthesis: _levenberg_marquardt
+    # A variable on a bound whose gradient points out of the box is held there, and the step is
+    # solved for the other. Solved for both and cut back to the bound, the step stopped at 1.0001
+    # here, with nothing said, and in the mirror image at -0.37 without converging.
+    x, ok = _levenberg_marquardt(x -> [x[1] - 2 + 0.9 * x[2], x[2] - 1], [0.0, 0.0], [-Inf, -Inf], [0.0, Inf])
+    @test ok
+    @test x[1] == 0
+    @test x[2] ≈ 2.8 / 1.81 atol = 1e-9
+    x, ok = _levenberg_marquardt(x -> [-x[1] - 2 - 0.9 * x[2], x[2] - 1], [0.0, 0.0], [0.0, -Inf], [Inf, Inf])
+    @test ok
+    @test x[1] == 0
+    @test x[2] ≈ -0.8 / 1.81 atol = 1e-9
+    # Large residuals: (sin a − 1/2)² + (cos a + 2)² has its minimum at π − atan(1/4), where
+    # Gauss–Newton's step is twice too long. The search stalled at 2.47 before its length was
+    # corrected.
+    x, ok = _levenberg_marquardt(x -> [sin(x[1]) - 0.5, cos(x[1]) + 2], [0.0], [-10.0], [10.0])
+    @test ok
+    @test x[1] ≈ π - atan(0.25) atol = 1e-8
+end
+
+@testitem "Fit: percentiles that a skew-t fits badly" tags = [:fit] setup = [FitSetup] begin
+    # Noisy percentiles of the review of December 2026. The optima are those of a search of its
+    # own (a grid in the shape and in log 1/ν, refined by golden sections).
+    probs = [0.10, 0.25, 0.50, 0.75, 0.90]
+
+    # At the optimum, and said to be. The search over the shape at ν = 30 zigzagged and did not
+    # converge in 100 iterations: it marked the whole fit NOT converged, though that point of the
+    # profile is far from the optimum, and with ν held at 30 the shape was 0.005 short.
+    q = [-1.9993571452774135, -1.1491409238396815, -0.21118020060989096, 0.06058601263304657, 0.5968072159442059]
+    fit = fit_skewt(probs => q)
+    @test fit.converged
+    @test fit.rmse ≈ 0.0884553752359 rtol = 1e-10
+    @test within(collect(params(fit.distribution))[3:4], [-2.512633, 3.809642], 1e-5)
+    held = fit_skewt(probs => q; fixed = (dof = 30,))
+    @test held.converged
+    @test shape(held.distribution) ≈ -5.3840373 atol = 1e-5
+    @test held.rmse ≈ 0.0979911742373 rtol = 1e-10
+    @test fit.profile.shape[findfirst(==(30.0), fit.profile.dof)] ≈ -5.3840373 atol = 1e-5
+
+    # With the shape on its bound, the degrees of freedom of the constrained optimum. They were
+    # 5.15 against 5.01, flagged; and in the second set 2.65 against 2.50 with converged = true
+    # and a residual 17 percent too high.
+    for (q, ν, rmse) in (([-2.560859688252959, -1.3289609378214158, -0.42570012142424596, 0.41234116926686, 0.5865434774734798],
+                          5.011238, 0.0639138044052),
+                         ([-5.063322339927093, -2.173590139700779, -0.14354096120851556, 1.0191615852872609, 1.553496205455673],
+                          2.497863, 0.0343372856743))
+        fit = fit_skewt(probs => q)
+        @test fit.converged
+        @test shape(fit.distribution) == -30 && fit.at_bound == [:shape]
+        @test dof(fit.distribution) ≈ ν atol = 1e-5
+        @test fit.rmse ≈ rmse rtol = 1e-10
+        @test fit.rmse <= fit_skewt(probs => q; fixed = (shape = -30,)).rmse * (1 + 1e-12)
+    end
+end
+
 @testitem "Fit: fixed parameters and bounds" tags = [:fit] setup = [FitSetup] begin
     probs = [0.1, 0.25, 0.5, 0.75, 0.9]
 

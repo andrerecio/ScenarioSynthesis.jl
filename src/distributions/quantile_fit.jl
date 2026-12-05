@@ -22,7 +22,8 @@ Result of [`fit_skewt`](@ref).
 - `dof_interval`: lowest and highest degrees of freedom of the profile that fit the percentiles
   within the tolerance. A wide interval means the percentiles do not determine the tails: the
   fitted degrees of freedom are then one of many equally good values.
-- `converged`.
+- `converged`: whether the search that gave the result stopped at a minimum. The points of the
+  profile are only starts and do not count.
 """
 struct SkewTFit
     distribution::SkewT{Float64}
@@ -86,6 +87,16 @@ end
 
 # Levenberg–Marquardt for a small residual vector within box constraints, with the Jacobian by
 # central differences. Returns the minimiser and whether it stopped for a good reason.
+#
+# - A variable on a bound whose gradient points out of the box is held there, and the step is
+#   solved for the others alone (an active set). Solved with it and then cut back to the bound,
+#   the step of the others can point uphill: with the shape at -30 the step in 1/ν came out
+#   −0.0041 where the reduced one is +0.024, and the search stopped short of the optimum.
+# - The length of an accepted step is corrected by a parabola along it, through the sum of
+#   squares, its slope and its value at the end. Gauss–Newton leaves out the second derivatives
+#   of the residuals, which matter when the residuals are large: at ν = 30 in an ill-fitting set
+#   of percentiles its step in the shape was twice too long, and the search zigzagged to the
+#   minimum, 2 percent closer each time, for a thousand iterations.
 function _levenberg_marquardt(residual, x0::Vector{Float64}, lo::Vector{Float64}, hi::Vector{Float64};
                               maxiter::Int = 100)
     n = length(x0)
@@ -104,17 +115,32 @@ function _levenberg_marquardt(residual, x0::Vector{Float64}, lo::Vector{Float64}
             J[:, j] = (residual(up) .- residual(down)) ./ (up[j] - down[j])
         end
         g = J' * r
-        A = J' * J
+        free = [!((x[j] <= lo[j] && g[j] > 0) || (x[j] >= hi[j] && g[j] < 0)) for j in 1:n]
+        any(free) || return x, true         # every variable held by a bound: a constrained minimum
+        A = J[:, free]' * J[:, free]
         improved = false
         while damping < 1.0e12
             D = copy(A)
-            for j in 1:n
+            for j in axes(D, 1)
                 D[j, j] += damping * (A[j, j] + 1.0e-12)
             end
-            xnew = clamp.(x .- D \ g, lo, hi)
+            step = zeros(n)
+            step[free] = D \ g[free]
+            xnew = clamp.(x .- step, lo, hi)
             rnew = residual(xnew)
             fnew = sum(abs2, rnew)
             if fnew < f
+                # f(x + t d) ≈ f + slope t + curvature t², and the step d is t = 1.
+                d = xnew .- x
+                slope = 2 * sum(g .* d)
+                curvature = fnew - f - slope
+                t = curvature > 0 ? -slope / (2 * curvature) : 1.0
+                if 0 < t <= 3 && abs(t - 1) > 0.1
+                    xt = clamp.(x .+ t .* d, lo, hi)
+                    rt = residual(xt)
+                    ft = sum(abs2, rt)
+                    ft < fnew && ((xnew, rnew, fnew) = (xt, rt, ft))
+                end
                 small = f - fnew <= 1.0e-13 * f || maximum(abs, xnew .- x) <= 1.0e-11 * (1 + maximum(abs, x))
                 x, r, f = xnew, rnew, fnew
                 damping = max(damping / 10, 1.0e-12)
@@ -215,28 +241,29 @@ function fit_skewt(probs, quantiles; fixed::NamedTuple = (;), lower::NamedTuple 
     ssr(α, ν) = sum(abs2, solve(α, ν)[3])
 
     freeshape, freedof = !haskey(held, :shape), !haskey(held, :dof)
-    converged = true
 
     # Shape for given degrees of freedom: from both signs, since each can hold a local minimum.
+    # Also whether the search that gave it converged.
     function best_shape(ν, starts)
-        freeshape || return held.shape, ssr(held.shape, ν)
-        best, value = NaN, Inf
+        freeshape || return held.shape, ssr(held.shape, ν), true
+        best, value, settled = NaN, Inf, false
         for start in starts
             x, ok = _levenberg_marquardt(x -> solve(x[1], ν)[3], [start], [lo.shape], [hi.shape])
-            converged &= ok
             v = ssr(x[1], ν)
-            v < value && ((best, value) = (x[1], v))
+            v < value && ((best, value, settled) = (x[1], v, ok))
         end
-        return best, value
+        return best, value, settled
     end
 
+    # `converged` is that of the search whose result is returned. The points of the profile are
+    # only starts: one that converges slowly, far from the optimum, says nothing about the fit.
     profile = (dof = Float64[], shape = Float64[], rmse = Float64[])
     if freedof
         # Profile over the degrees of freedom, then a joint search from its best point. The tails
         # enter through 1/ν, in which the quantiles are smooth up to the skew-normal at zero.
         starts = [-1.0, 1.0]
         for ν in _dof_grid(lo.dof, hi.dof)
-            α, value = best_shape(ν, starts)
+            α, value, _ = best_shape(ν, starts)
             push!(profile.dof, ν)
             push!(profile.shape, α)
             push!(profile.rmse, sqrt(value / m))
@@ -245,17 +272,17 @@ function fit_skewt(probs, quantiles; fixed::NamedTuple = (;), lower::NamedTuple 
         i = argmin(profile.rmse)
         α, ν = profile.shape[i], profile.dof[i]
         if freeshape
-            x, ok = _levenberg_marquardt(x -> solve(x[1], inv(x[2]))[3], [α, inv(ν)],
-                                         [lo.shape, inv(hi.dof)], [hi.shape, inv(lo.dof)])
+            x, converged = _levenberg_marquardt(x -> solve(x[1], inv(x[2]))[3], [α, inv(ν)],
+                                                [lo.shape, inv(hi.dof)], [hi.shape, inv(lo.dof)])
         else
-            x, ok = _levenberg_marquardt(x -> solve(α, inv(x[1]))[3], [inv(ν)], [inv(hi.dof)], [inv(lo.dof)])
+            x, converged = _levenberg_marquardt(x -> solve(α, inv(x[1]))[3], [inv(ν)], [inv(hi.dof)],
+                                                [inv(lo.dof)])
             x = [α, x[1]]
         end
-        converged &= ok
         ssr(x[1], inv(x[2])) < ssr(α, ν) && ((α, ν) = (x[1], inv(x[2])))
     else
         ν = held.dof
-        α, _ = best_shape(ν, [-1.0, 1.0])
+        α, _, converged = best_shape(ν, [-1.0, 1.0])
     end
 
     # Near zero the shape acts on the quantiles like a shift of location (their asymmetry grows

@@ -284,8 +284,26 @@ constraint on/off cost nothing once the masses exist.
 - **Inner step.** For given $(\alpha,\nu)$ the location and scale are the least-squares solution,
   within their bounds, of $q_k=\xi+\omega z_k$ with $z_k$ the standardised quantiles.
 - **Outer step.** Levenberg–Marquardt on the residuals as a function of $(\alpha,1/\nu)$, with the
-  Jacobian by central differences and the bounds enforced by projection. $1/\nu$ rather than
-  $\nu$: the quantiles are smooth in it down to the skew-normal at zero.
+  Jacobian by central differences. $1/\nu$ rather than $\nu$: the quantiles are smooth in it down
+  to the skew-normal at zero. Two rules came from the review of December 2026, on percentiles
+  that a skew-$t$ fits badly:
+  - A variable on a bound whose gradient points out of the box is held there, and the step is
+    solved for the other (an active set). Solved for both and then cut back to the bound, the
+    step in $1/\nu$ could point uphill when the shape sat at $\pm30$: the search stopped short,
+    once with `converged = true` and a residual 17% above the constrained optimum.
+  - The length of an accepted step is corrected by the parabola through the sum of squares, its
+    slope and its value at the end of the step, when that does better. Gauss–Newton leaves out
+    the second derivatives of the residuals; where these are large its step in $\alpha$ was
+    twice too long, and the search zigzagged to the minimum, 2% closer an iteration, past its 100
+    iterations.
+
+  On 100 noisy sets of five percentiles (noise 0.25) the fit is now at the optimum of a search of
+  its own (a grid, refined by golden sections) in all 100; before, 12 were off it at the shape
+  bound, one of them silently, and 10 at the optimum were flagged. It takes about 0.1 s a fit
+  instead of 0.4. With $\nu$ held at 1, 3, 30 or 50, 3 of the 400 searches over $\alpha$ did not
+  converge, and none does now. The case-study fits move by less than $10^{-7}$ of their values.
+  Not addressed: the search over $\alpha$ from $\pm1$ can end in a local minimum; one of those
+  400 ended at $\alpha=-3.07$ where the best is on the bound, with a residual 0.6% higher.
 - **Starts.** First a profile over $\nu$ on a grid (1, 1.5, 2, 3, 4, 6, 8, 12, 20, 30, 50, within
   the bounds), each point solved for $\alpha$ from both signs; then the joint search from the best
   point. With $\nu$ fixed, the search over $\alpha$ from both signs.
@@ -299,7 +317,10 @@ constraint on/off cost nothing once the masses exist.
   is exactly $\mathrm{ST}(1.3,\,1.1458,\,0,\,50)$, the closed form (5.7).
 - **Diagnostics.** `at_bound`; the profile (`dof`, `shape`, `rmse`); `dof_interval`, the range of
   profile values of $\nu$ whose root-mean-square residual is within `tolerance`. `show` says so
-  when that range spans a factor of two or more.
+  when that range spans a factor of two or more. `converged` is that of the search whose result
+  is returned: the joint search, or with $\nu$ fixed the search over $\alpha$. The points of the
+  profile are only starts; until December 2026 one slow point far from the optimum marked the
+  whole fit not converged.
 - **What the profile shows for the case study** — a correction to the expectation above. The
   three Outlook-at-Risk references (two-decimal percentiles) are *well* identified: the residual
   is 0.001 at $\hat\nu\approx3.0$–$3.4$ against 0.014–0.019 one grid step away ($\nu=3$ or $4$)
