@@ -125,6 +125,36 @@ end
     @test ess(Normal(), shifted) ≈ normal_ess(0.5, 1.3) rtol = 1e-8
 end
 
+@testitem "Evaluation: beyond where the reference's log density can be computed" tags = [:evaluation] setup = [EvaluationSetup] begin
+    using Logging
+
+    # The log density of a normal, a Student-t or a skew-t squares the outcome and is -Inf beyond
+    # about 1.3e154 standard deviations, while that of a slightly wider component is still
+    # finite: a node there made ∫ p_j² / p infinite. The pieces graded out to a far breakpoint put
+    # nodes there, and the effective sample size came out 0 with `converged = true`. Pieces are
+    # no longer graded where the reference's log density is -Inf.
+    exact = normal_ess(0, 1.3)
+    for b in (1e160, -1e200, 1e300)
+        far = discretize(Normal(), [Normal(0, 1.3)], Quadrature(; breakpoints = [b]))
+        @test far.converged
+        @test ess(far, 1) ≈ exact rtol = 1e-8
+    end
+    heavy = discretize(TDist(3), [1.2 * TDist(3)], Quadrature(; breakpoints = [1e200]))
+    @test heavy.converged
+    @test ess(heavy, 1) ≈ ess(TDist(3), 1.2 * TDist(3)) rtol = 1e-8
+    # Some nodes cannot keep out of that region: those of a tail extended from a breakpoint just
+    # short of it, those of a companion with mass out there. A component whose density is zero
+    # in floating point at such a node is left out of ∫ p_j² / p there, and the design is flagged.
+    for (points, companions) in ((Float64[1e154], Any[]), (Float64[1e155], Any[]),
+                                 (Float64[], Any[Pareto(0.05)]), (Float64[], Any[Pareto(0.042)]))
+        flagged = with_logger(NullLogger()) do
+            discretize(Normal(), Any[Normal(0, 1.3); companions], Quadrature(; breakpoints = points))
+        end
+        @test !flagged.converged
+        @test ess(flagged, 1) ≈ exact rtol = 1e-8
+    end
+end
+
 @testitem "Evaluation: supports that differ" tags = [:evaluation] setup = [EvaluationSetup] begin
     # U(0,1) against U(0,2): half the mass of the second lies where the first has none.
     design = discretize(Uniform(0, 1), (Uniform(0, 2),))

@@ -301,7 +301,29 @@ function _panel(ctx::_QuadContext, a::Float64, b::Float64)
         lq[:, j] = l
         near &= nearj
     end
+    near &= _overflowed!(lq, lp, x, ctx.reference)
     return _Panel(a, b, x, Δ, lp, lq, _tracked(Δ, lp, lq), _noise(lp, lq), near)
+end
+
+# A node inside the reference's support where its log density is -Inf and a component's is not.
+# The reference's logpdf has overflowed there: a normal's, a Student-t's or a skew-t's squares
+# the outcome, which fails beyond about 1.3e154 standard deviations, while that of a slightly
+# wider component is still finite. ∫ p_j² / p would come out infinite at such a node whatever
+# its true value. A component whose density there is zero in floating point is left out of it,
+# as it is of the masses; the node holds nothing else. Returns false when there is such a node:
+# the piece is flagged, as for a density taken away from its node.
+function _overflowed!(lq::Matrix{Float64}, lp::Vector{Float64}, x::Vector{Float64}, reference)
+    seen = true
+    @inbounds for i in eachindex(lp)
+        lp[i] == -Inf || continue
+        any(j -> isfinite(lq[i, j]), axes(lq, 2)) || continue
+        minimum(reference) < x[i] < maximum(reference) || continue
+        seen = false
+        for j in axes(lq, 2)
+            exp(lq[i, j]) == 0 && (lq[i, j] = -Inf)
+        end
+    end
+    return seen
 end
 
 # exp(2 log p_j - log p) carries a relative error of about eps times the size of the logs, which
@@ -550,7 +572,13 @@ const _GRADE = 16
 # out that an integral ∫ p_j² / p that dies out near the core falls before the first of them,
 # and the piece and its halves agree on zero. Such a piece is cut where the tail extension would
 # cut it: at the core's edge plus steps that double, one eighth of the core first.
-function _grade!(points::Vector{Float64}, cores::Vector{NTuple{2,Float64}})
+#
+# With a `reference`, a point is placed only where its log density is above -Inf. A normal's
+# squares the outcome, and beyond about 1.3e154 standard deviations it is -Inf while that of a
+# slightly wider component is still finite: a node there makes ∫ p_j² / p infinite, and the
+# doublings out to a far point put nodes there. Outside the reference's support that integral is
+# infinite or zero whatever the cuts.
+function _grade!(points::Vector{Float64}, cores::Vector{NTuple{2,Float64}}, reference = nothing)
     extra = Float64[]
     for (lo, hi) in cores
         (isfinite(lo) && isfinite(hi) && lo < hi) || continue
@@ -559,22 +587,22 @@ function _grade!(points::Vector{Float64}, cores::Vector{NTuple{2,Float64}})
             a, b = points[i], points[i + 1]
             c = max(a, hi)                                     # beyond the core, to the right
             if b - c > _GRADE * (c - hi + step)
-                c > a && push!(extra, c)
+                c > a && _seen(reference, c) && push!(extra, c)
                 w = step
                 s = hi + w
                 while s < b
-                    s > c && push!(extra, s)
+                    s > c && _seen(reference, s) && push!(extra, s)
                     w *= 2
                     s += w
                 end
             end
             c = min(b, lo)                                     # and to the left
             if c - a > _GRADE * (lo - c + step)
-                c < b && push!(extra, c)
+                c < b && _seen(reference, c) && push!(extra, c)
                 w = step
                 s = lo - w
                 while s > a
-                    s < c && push!(extra, s)
+                    s < c && _seen(reference, s) && push!(extra, s)
                     w *= 2
                     s -= w
                 end
@@ -585,6 +613,9 @@ function _grade!(points::Vector{Float64}, cores::Vector{NTuple{2,Float64}})
     append!(points, extra)
     return unique!(sort!(points))
 end
+
+_seen(::Nothing, x::Float64) = true
+_seen(reference, x::Float64) = Float64(logpdf(reference, x)) > -Inf
 
 # Width of the first piece of a tail: an eighth of the mesh, but no wider than `_grade!` allows a
 # piece at the edge to be. Far points widen the mesh, and the tail on the other side would
@@ -641,7 +672,7 @@ function _quadrature(reference, components, method::Quadrature; keep::Bool = fal
     u = last(_mesh_levels(method.rtol))
     _cores!(cores, reference, u)
     foreach(d -> _cores!(cores, d, u), components)
-    _grade!(points, cores)
+    _grade!(points, cores, reference)
 
     # First pass for the totals that the tolerance is relative to, then the refinement.
     panels = [_panel(ctx, points[i], points[i + 1]) for i in 1:(length(points) - 1)]

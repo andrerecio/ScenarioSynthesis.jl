@@ -567,11 +567,30 @@ $\beta_i$, mass matrix $M$; $\pi_{pf}(\alpha)=\sum_i\beta_iF_i/(\beta_i+F_i)$ wi
   nodes all lay beyond where $\int p_j^2/p$ had died out, and the piece and its halves agreed on
   nothing: the ESS of $N(0,1.41421^2)$ against $N(0,1)$ came out 0.264 instead of 0.00449, with
   `converged = true`, and one component's ESS depended on the others in the design. Of the
-  designs of the two papers' tables, those of [P2] against the Outlook-at-Risk reference of
-  December 2018 change: in one variable from 1,128 nodes to 1,176, results moving by
-  $2\times10^{-12}$; in two from 434,680 to 443,332, by $10^{-13}$. The cost is two quantiles
-  of each density, 2–4% of a design of one variable. The factor was 8 at first: as accurate in
-  the tests, but it changed a design of [P] too and gave the joint grid 530,960 nodes.
+  designs of the two papers' tables, grading changes those of [P2] against the Outlook-at-Risk
+  reference of December 2018: in one variable 1,164 nodes instead of 1,116, results moving by
+  $2\times10^{-12}$; in two 443,332 instead of 434,680, by $10^{-13}$ (445,632 and 436,992
+  with the nodes kept by cell, §4.7). The cost is two quantiles of each density, 2–4% of a
+  design of one variable. The factor was 8 at first: as accurate in the tests, but it changed a
+  design of [P] too and gave the joint grid 530,960 nodes. Node counts also moved with the
+  references that `fit_skewt` refits since it finds an optimum on a bound (parameters moving by
+  $4\times10^{-8}$ relative at most): ungraded, the design of one variable above had 1,128
+  nodes before the refit, and those of [P]'s Tables 4 and 5 for December 2018 have 1,152 and
+  1,176 instead of 1,164, their tables moving by $3\times10^{-7}$ at most.
+- **Where the reference's log density is $-\infty$.** That of a normal, a Student-$t$ or a
+  skew-$t$ squares the outcome and is $-\infty$ beyond about $1.3\times10^{154}$ standard
+  deviations; that of a slightly wider component is still finite there, and a node there makes
+  $\int p_j^2/p$ infinite. Pieces graded out to a breakpoint at $10^{160}$ to $10^{300}$ put
+  nodes there: the ESS of $N(0,1.3^2)$ against $N(0,1)$, and of $1.2\,t_3$ against $t_3$, came
+  out 0 with `converged = true`. Points are no longer graded where the reference's log density
+  is $-\infty$. Some nodes cannot keep out: those of the piece out to a breakpoint between
+  $10^{154}$ and $10^{156}$ or of the tail beyond it, those of a companion with mass out there
+  (a Pareto with index 0.05). At a node inside the reference's support where its log density
+  is $-\infty$ and a component's is finite, a component whose density is 0 in floating point is
+  left out of $\int p_j^2/p$, as it is of the masses, and the design is flagged. On a scan of
+  1,282 breakpoints from $10^{140}$ to $10^{300}$ and of 83 companions (Pareto, log-normal and
+  Lévy distributions with very heavy tails), no ESS of $N(0,1.3^2)$ is wrong; 14
+  breakpoints, from $10^{154}$ to $5.6\times10^{155}$, and 48 companions are flagged.
 - **Logs.** $C$ is accumulated as $\Delta\exp(\log p_j+\log p_k-\log p)$, on pieces whose nodes are
   not kept when they carry no mass: its integrand can peak where the densities underflow. The
   rounding error of that expression ($\epsilon_{\text{mach}}$ times the size of the logs) is used as
