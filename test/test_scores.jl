@@ -320,6 +320,13 @@ end
         @test tilting_ess(tilt(Beta(2.0, 3.0), (y -> log1p(-y)) => -1 / b′ - 1 / (b′ + 1))) ≈ exact rtol = 1e-8
         @test tilting_ess(tilt(Beta(3.0, 2.0), log => -1 / b′ - 1 / (b′ + 1))) ≈ exact rtol = 1e-8
     end
+
+    # ∫ p_j² / p_0 is at least 1. Below that it is an error, not an effective sample size of 1, as
+    # an integral that underflowed to 0 was: here with a wrong log normaliser.
+    ess_of(τ, lognorm) = ScenarioSynthesis._tilt_ess(Normal(), Any[identity], [τ], lognorm, [-Inf; -6.0:6.0; Inf])
+    @test ess_of(0.5, 0.125) ≈ exp(-0.25) rtol = 1e-9
+    @test_throws ErrorException ess_of(0.0, 1.0)
+    @test_throws ErrorException ess_of(0.0, 1000.0)
 end
 
 @testitem "Tilting on scores: a baseline whose density is infinite at an end" tags = [:tilting, :scores] setup = [ScoresSetup] begin

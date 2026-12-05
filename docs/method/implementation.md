@@ -457,8 +457,8 @@ constraint on/off cost nothing once the masses exist.
   effective sample size near its edge 5% off; it is now within $2\times10^{-6}$. The integrand
   is scaled by the largest value met, so a tilt far from its baseline gives a number that
   underflows, not an overflow. A result short of its tolerance comes with a warning. An integral
-  of zero or not a number, which $\int p_j^2/p_0\ge1$ cannot be, is an error: it had been an
-  effective sample size of 1.
+  below 1 beyond its error, zero or not a number, which $\int p_j^2/p_0\ge1$ cannot be, is an
+  error: it had been an effective sample size of 1.
 - Distribution function and quantiles: the mass of each piece between knots is tabulated from
   both ends, and a probability is counted from the end nearer to it, so $F$ and $1-F$ keep their
   relative accuracy ($10^{-9}$ quantiles agree with the normal ones to $10^{-8}$). The knots are

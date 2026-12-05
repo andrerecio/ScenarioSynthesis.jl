@@ -302,9 +302,9 @@ _tilt_mass(baseline, scores::Vector{Any}, τ::Vector{Float64}, lognorm::Float64,
 # integral is infinite. That is decided by the tail test on 2τ, as for the tilt itself, by the
 # same test at a finite end of the support (`_integrable_bound`), and by the decay of the
 # integrand where a stretched tail ends; never by a quadrature that misses its tolerance, whose
-# result is returned with a warning. An integral that comes out zero or not a number, which
-# ∫ p_j² / p_0 ≥ 1 cannot be, is an error: it was an effective sample size of 1 for a tilt whose
-# integral is infinite at the lower end of a gamma baseline.
+# result is returned with a warning. An integral that comes out below 1 beyond its error, zero or
+# not a number, which ∫ p_j² / p_0 ≥ 1 cannot be, is an error: it was an effective sample size of
+# 1 for a tilt whose integral is infinite at the lower end of a gamma baseline.
 function _tilt_ess(baseline, scores::Vector{Any}, τ::Vector{Float64}, lognorm::Float64, cuts::Vector{Float64})
     doubled = 2 .* τ
     (_integrable(baseline, scores, doubled, cuts) && _integrable_bounds(baseline, scores, doubled, cuts)) ||
@@ -315,8 +315,8 @@ function _tilt_ess(baseline, scores::Vector{Any}, τ::Vector{Float64}, lognorm::
     end
     logvalue, relerr = _log_stretched_integral(logintegrand, cuts)
     logvalue == Inf && return 0.0
-    isfinite(logvalue) ||
-        error("the effective sample size of a tilt relative to its baseline could not be computed: the integral of the squared density ratio came out $(exp(logvalue))")
+    (isfinite(logvalue) && logvalue >= -max(1.0e-6, 10 * relerr)) ||
+        error("the effective sample size of a tilt relative to its baseline could not be computed: the integral of the squared density ratio came out $(exp(logvalue)), and it cannot be below 1")
     relerr <= 1.0e-6 ||
         @warn "The effective sample size of a tilt relative to its baseline is known only to a relative accuracy of $relerr: the integral of the squared density ratio did not reach its tolerance."
     return min(exp(-logvalue), 1.0)
