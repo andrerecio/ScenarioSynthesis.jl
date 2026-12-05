@@ -10,8 +10,9 @@ using Makie: Makie, Axis, Figure, Legend, LineElement, axislegend, band!, colsiz
 using Printf: @sprintf
 using ScenarioSynthesis: ScenarioSynthesis, ContinuousMultivariateDistribution,
                          ContinuousUnivariateDistribution, Scenario, SynthesisResult, cdf, mixture,
-                         pdf, _as_density, _contour_data, _curve, _joint_limits, _labelled,
-                         _labelled_joint, _marginal, _plot_limits, _variable_label
+                         pdf, _as_density, _contour_data, _curve, _labelled,
+                         _labelled_joint, _marginal, _plot_limits, _variable_label,
+                         _contour_limits, _widen_to_regions
 
 import ScenarioSynthesis: plot_cdfs, plot_cdfs!, plot_contours, plot_contours!, plot_densities,
                           plot_densities!, plot_scenarios, plot_synthesis
@@ -69,7 +70,7 @@ function plot_contours!(ax, items...; probs = (0.5, 0.9), limits = nothing,
                         npoints::Integer = 200, kwargs...)
     isempty(items) && throw(ArgumentError("nothing to plot: give at least one distribution"))
     labelled = map(_labelled_joint, collect(items))
-    span = _joint_limits(last.(labelled), limits)
+    span = _contour_limits(last.(labelled), limits, probs, npoints)
     return map(enumerate(labelled)) do (i, (_, d))
         _outline!(ax, d, span, probs, npoints; color = PALETTE[mod1(i, length(PALETTE))], kwargs...)
     end
@@ -79,7 +80,7 @@ function plot_contours(items...; probs = (0.5, 0.9), limits = nothing, npoints::
                        axis = (;), figure = (;), kwargs...)
     isempty(items) && throw(ArgumentError("nothing to plot: give at least one distribution"))
     labelled = map(_labelled_joint, collect(items))
-    span = _joint_limits(last.(labelled), limits)
+    span = _contour_limits(last.(labelled), limits, probs, npoints)
     fig = Figure(; figure...)
     ax = Axis(fig[1, 1]; xlabel = "Variable 1", ylabel = "Variable 2", axis...)
     plots = plot_contours!(ax, items...; probs, limits = span, npoints, kwargs...)
@@ -107,6 +108,10 @@ function _synthesis_joint(result::SynthesisResult; limits = nothing, npoints::In
     (limits === nothing || length(limits) == d) ||
         throw(ArgumentError("`limits` must have a range (low, high) for each of the $d variables"))
     span = [_plot_limits(marginals[k][1:3], limits === nothing ? nothing : limits[k]) for k in 1:d]
+    grid = max(10, npoints ÷ 2)
+    # The default range holds the regions of highest density whole: widened where it cuts one.
+    d == 2 && limits === nothing &&
+        (span = collect(_widen_to_regions(drawn[1:3], (span[1], span[2]), probs, grid)))
     labels = _variable_label.(result.variables)
     styles = ((; color = INK, linestyle = :dash, label = "Reference"),
               (; color = BLUE, label = result.names[result.mode.baseline]),
@@ -127,7 +132,6 @@ function _synthesis_joint(result::SynthesisResult; limits = nothing, npoints::In
     end
     if joint
         ax = Axis(fig[1:2, 1]; title = "Joint density", xlabel = labels[1], ylabel = labels[2])
-        grid = max(10, npoints ÷ 2)
         for (x, style) in zip(drawn[1:3], styles[1:3])
             _outline!(ax, x, (span[1], span[2]), probs, grid; color = style.color,
                       linestyle = get(style, :linestyle, :solid))
@@ -204,7 +208,7 @@ function _scenario_panels(baseline_name, baseline::ContinuousMultivariateDistrib
     ncols >= 1 || throw(ArgumentError("`ncols` must be at least 1; got $ncols"))
     length(baseline) == 2 ||
         throw(ArgumentError("scenarios of $(length(baseline)) variables cannot be drawn: panels are for one variable or two"))
-    span = _joint_limits([baseline; densities], limits)
+    span = _contour_limits([baseline; densities], limits, probs, npoints)
     columns = min(ncols, length(densities))
     rows = cld(length(densities), columns)
     labels = _variable_label.(variables)

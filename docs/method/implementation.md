@@ -824,8 +824,16 @@ joint distributions in `montecarlo.jl`, `scenario.jl`, `synthesis.jl`, `plots.jl
   fits a symmetric skew-$t$ instead of tilting (methodology §14, item 9).
 - **Contours.** `_contour_data` evaluates a density on an even grid and returns the levels whose
   upper sets hold given probabilities (cells sorted by density, masses accumulated): the regions
-  of highest density. A range that does not hold the probability asked for is an error, not a
-  wrong contour. Tested without Makie against the disc of a bivariate normal.
+  of highest density. A range that does not hold a region whole is an error, not a wrong
+  contour: one that holds less than the probability asked for, and one on whose border the
+  density reaches the level. In the second the region goes on beyond the range, its mass there
+  is missing from the sums, and the level comes out too low; until the review of December 2026
+  it was drawn. The default range, from the 1st to the 99th percentile of the marginals, reaches
+  2.33 standard deviations of a normal and the region of 95% reaches 2.45: the level was 13% low
+  and the outline held 95.65%. That range is now widened instead: each side on which a region
+  reaches the border moves out by a quarter of its range until none does (`_widen_to_regions`).
+  A range given in `limits` is refused. Tested without Makie against the disc of a bivariate
+  normal.
 - Not done: tilting a joint density (C12); the t copula that [M2] has as an unused option; the
   exponents $\gamma_k$ of the "ignoring dependence" variant, which are not density ratios;
   Monte Carlo standard errors.

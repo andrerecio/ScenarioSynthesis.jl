@@ -67,8 +67,8 @@ synthesis under the posterior-mode and the maximum-likelihood weights. Returns a
 For a synthesis of two variables the figure has the joint densities on the left, each drawn by
 the outlines of its regions of highest density as in [`plot_contours`](@ref) (with the keyword
 `probs` of that function), and the densities of each variable on the right. `limits` is then a
-range for each variable, `((low, high), (low, high))`. With more variables there is one panel of
-densities for each.
+range for each variable, `((low, high), (low, high))`, chosen or refused as there. With more
+variables there is one panel of densities for each.
 
 Needs a Makie backend: `using CairoMakie` (or GLMakie, WGLMakie) first. `limits` and `npoints`
 are as in [`plot_densities`](@ref).
@@ -125,8 +125,10 @@ Needs a Makie backend: `using CairoMakie` (or GLMakie, WGLMakie) first.
 
 - `probs`: the probabilities of the regions to outline.
 - `limits`: the range of each variable, `((low, high), (low, high))`. By default each runs from
-  the 1st to the 99th percentile of the marginal distributions, the widest over all of them; it
-  must be given for distributions whose marginals the package does not know.
+  the 1st to the 99th percentile of the marginal distributions, the widest over all of them, and
+  is widened where a region asked for goes beyond it; it must be given for distributions whose
+  marginals the package does not know. A range given that cuts a region, or that holds less than
+  its probability, is refused rather than drawn wrong.
 - `npoints`: number of points in each direction at which the densities are evaluated.
 - `axis`, `figure`: keywords for Makie's `Axis` and `Figure`.
 - Any other keyword goes to Makie's `contour!` and applies to every distribution.
@@ -234,28 +236,83 @@ function _density_grid(d, xs::Vector{Float64}, ys::Vector{Float64})
     return [Float64(pdf(d, [x, y])) for x in xs, y in ys]
 end
 
-# The levels of the density whose upper sets hold the probabilities `probs`: the regions of
-# highest density. `density` is on an even grid whose cells have area `cell`.
-function _region_levels(density::AbstractMatrix{<:Real}, cell::Real, probs)
-    values = sort!([isfinite(v) ? Float64(v) : 0.0 for v in vec(density)]; rev = true)
+# The levels of the density whose upper sets hold the probabilities `probs` on the grid, the
+# cells taken from the highest density down: the regions of highest density. `density` is on an
+# even grid whose cells have area `cell`. A level is NaN when the grid holds less than its
+# probability. Also returned: the probability the grid holds, and the sides of the grid (first
+# and last value of the first variable, then of the second) on which the density reaches the
+# lowest level. On such a side the region goes on beyond the range; the mass it has there is
+# missing from the sums, so the level comes out too low and the outline too wide.
+function _grid_levels(density::AbstractMatrix{<:Real}, cell::Real, probs)
+    finite(v) = isfinite(v) ? Float64(v) : 0.0
+    values = sort!(finite.(vec(density)); rev = true)
     held = cumsum(values) .* cell
-    return map(collect(Float64, probs)) do p
+    levels = map(collect(Float64, probs)) do p
         0 < p < 1 || throw(ArgumentError("`probs` must be strictly between 0 and 1; got $p"))
         i = searchsortedfirst(held, p)
-        i <= length(values) ||
-            throw(ArgumentError("the range of the plot holds $(round(100 * held[end]; digits = 1)) percent of a distribution, less than the $(round(100 * p; digits = 1)) percent of a region asked for: widen `limits` or lower `probs`"))
-        values[i]
+        i <= length(values) ? values[i] : NaN
     end
+    lowest = isempty(levels) ? Inf : minimum(levels)
+    reaches(side) = !isnan(lowest) && any(v -> finite(v) >= lowest, side)
+    n, m = size(density)
+    cut = (reaches(view(density, 1, :)), reaches(view(density, n, :)),
+           reaches(view(density, :, 1)), reaches(view(density, :, m)))
+    return levels, held[end], cut
 end
 
-# Even grid on the two ranges, the density on it and the levels to draw, lowest first.
-function _contour_data(d, span, probs, npoints::Integer)
+# The same levels, for a range that holds every region whole; any other range is refused.
+function _region_levels(density::AbstractMatrix{<:Real}, cell::Real, probs)
+    levels, held, cut = _grid_levels(density, cell, probs)
+    for (p, level) in zip(probs, levels)
+        isnan(level) &&
+            throw(ArgumentError("the range of the plot holds $(round(100 * held; digits = 1)) percent of a distribution, less than the $(round(100 * p; digits = 1)) percent of a region asked for: widen `limits` or lower `probs`"))
+    end
+    any(cut) &&
+        throw(ArgumentError("the region that holds $(round(100 * maximum(probs); digits = 1)) percent of a distribution reaches the edge of the range of the plot, which would cut it: widen `limits` or lower `probs`"))
+    return levels
+end
+
+# Even grid on the two ranges, the density on it, and the area of a cell.
+function _contour_grid(d, span, npoints::Integer)
     npoints >= 10 || throw(ArgumentError("`npoints` must be at least 10; got $npoints"))
     xs = collect(range(span[1]...; length = npoints))
     ys = collect(range(span[2]...; length = npoints))
-    density = _density_grid(d, xs, ys)
-    levels = _region_levels(density, (xs[2] - xs[1]) * (ys[2] - ys[1]), probs)
+    return xs, ys, _density_grid(d, xs, ys), (xs[2] - xs[1]) * (ys[2] - ys[1])
+end
+
+# The grid, the density on it and the levels to draw, lowest first.
+function _contour_data(d, span, probs, npoints::Integer)
+    xs, ys, density, cell = _contour_grid(d, span, npoints)
+    levels = _region_levels(density, cell, probs)
     return xs, ys, density, sort!(unique(levels))
+end
+
+# The default range of a contour plot, widened until it holds every region asked for of each
+# of `distributions` on the grid of `npoints` points: each side that cuts a region moves out by
+# a quarter of the range of its variable, at most twelve times. Every side moves when the range
+# holds less than a region's probability. What still cuts a region is refused when drawn.
+function _widen_to_regions(distributions, span, probs, npoints::Integer)
+    for _ in 1:12
+        cut = (false, false, false, false)
+        for d in distributions
+            _, _, density, cell = _contour_grid(d, span, npoints)
+            levels, _, sides = _grid_levels(density, cell, probs)
+            cut = cut .| (any(isnan, levels) ? (true, true, true, true) : sides)
+        end
+        any(cut) || return span
+        span = ntuple(2) do k
+            lo, hi = span[k]
+            step = (hi - lo) / 4
+            (cut[2k - 1] ? lo - step : lo, cut[2k] ? hi + step : hi)
+        end
+    end
+    return span
+end
+
+# Ranges of a contour plot: those given, or the default ones widened to hold the regions.
+function _contour_limits(distributions, limits, probs, npoints::Integer)
+    span = _joint_limits(distributions, limits)
+    return limits === nothing ? _widen_to_regions(distributions, span, probs, npoints) : span
 end
 
 # Name of a variable on an axis: the one given, or its number.

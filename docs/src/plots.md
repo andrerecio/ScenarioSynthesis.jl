@@ -74,6 +74,10 @@ plot_contours("Baseline" => joint, "Recession" => recession; probs = (0.5, 0.9),
               axis = (; xlabel = "GDP growth", ylabel = "Core inflation"))
 ```
 
+The range holds the regions whole. By default it runs from the 1st to the 99th percentile of
+each variable and is widened where a region goes beyond it, as the region of 95 percent of a
+normal distribution does; a range given in `limits` that cuts a region is refused.
+
 [`plot_synthesis`](@ref) and [`plot_scenarios`](@ref) take the result of a synthesis of two
 variables as they take one of a single variable, and draw these regions; `limits` is then a
 range for each variable, `((low, high), (low, high))`. Examples are on the page of

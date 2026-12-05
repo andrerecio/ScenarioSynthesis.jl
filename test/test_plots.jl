@@ -80,8 +80,8 @@ end
 
 @testitem "Plots: regions of highest density" tags = [:plots, :copula] begin
     using Distributions
-    using ScenarioSynthesis: _contour_data, _density_grid, _joint_limits, _labelled_joint,
-                             _region_levels, _variable_label
+    using ScenarioSynthesis: _contour_data, _contour_limits, _density_grid, _joint_limits,
+                             _labelled_joint, _region_levels, _variable_label
 
     # Two independent standard normal variables: the region of highest density that holds the
     # probability p is a disc, on whose edge the density is (1 − p) / 2π.
@@ -98,15 +98,42 @@ end
           [pdf(MvNormal(zeros(2), [1.0 1.0; 1.0 4.0]), [x, 0.5]) for x in [0.3, -1.0], _ in 1:1] rtol = 1e-10
 
     # Levels from a table of densities: the cells are taken from the highest down.
-    table = [4.0 1.0; 3.0 2.0]
+    pad(t) = [zeros(1, size(t, 2) + 2); zeros(size(t, 1)) t zeros(size(t, 1)); zeros(1, size(t, 2) + 2)]
+    table = pad([4.0 1.0; 3.0 2.0])
     @test _region_levels(table, 0.1, (0.4, 0.7, 0.95)) == [4.0, 3.0, 1.0]
-    @test _region_levels([4.0 NaN; 3.0 Inf], 0.1, (0.4,)) == [4.0]
+    @test _region_levels(pad([4.0 NaN; 3.0 Inf]), 0.1, (0.4,)) == [4.0]
     @test_throws ArgumentError _region_levels(table, 0.05, (0.9,))        # the table holds half
     @test_throws ArgumentError _region_levels(table, 0.1, (1.0,))
+    # A region that reaches the edge of the table goes on beyond it: refused, though the table
+    # holds the probability.
+    edge = copy(table)
+    edge[1, 2] = 1.0
+    @test _region_levels(edge, 0.1, (0.7,)) == [3.0]
+    @test_throws ArgumentError _region_levels(edge, 0.1, (0.95,))
     # A range too narrow for the region asked for says so.
     err = try _contour_data(normal, ((-1.0, 1.0), (-1.0, 1.0)), (0.9,), 100) catch e; e end
     @test err isa ArgumentError && occursin("widen `limits`", err.msg)
     @test_throws ArgumentError _contour_data(normal, ((-6.0, 6.0), (-6.0, 6.0)), (0.5,), 5)
+    # So is a range that holds more than the probability but cuts the region: 93 percent of
+    # this distribution, and a level 47 percent too low for the region of 90 percent.
+    shifted = GaussianCopulaDistribution([Normal(0, 1), Normal(1, 2)], 0.0)
+    err = try _contour_data(shifted, ((-1.5, 8.0), (-15.0, 17.0)), (0.9,), 200) catch e; e end
+    @test err isa ArgumentError && occursin("widen `limits`", err.msg)
+    # The default range runs from the 1st to the 99th percentile, ±2.33 standard deviations, and
+    # the region of 95 percent of a normal reaches 2.45: that range is widened until it fits,
+    # and the level is then right.
+    @test_throws ArgumentError _contour_data(normal, _joint_limits([normal], nothing), (0.95,), 200)
+    span = _contour_limits([normal], nothing, (0.95,), 200)
+    @test span[1][1] < -2.45 && span[1][2] > 2.45 && span[2][1] < -2.45 && span[2][2] > 2.45
+    @test only(_contour_data(normal, span, (0.95,), 200)[4]) ≈ 0.05 / (2π) rtol = 0.01
+    @test _contour_limits([normal], nothing, (0.5, 0.9), 200) == _joint_limits([normal], nothing)
+    # Only the sides that cut a region move: here the upper end of the second variable.
+    skewed = GaussianCopulaDistribution([SkewT(0.0, 1.0, 0.0, 3.0), SkewT(0.0, 1.0, -2.0, 3.0)], 0.4)
+    default, widened = _joint_limits([skewed], nothing), _contour_limits([skewed], nothing, (0.9,), 200)
+    @test widened[1] == default[1] && widened[2][1] == default[2][1] && widened[2][2] > default[2][2]
+    @test length(_contour_data(skewed, widened, (0.9,), 200)[4]) == 1
+    # Given ranges are kept as they are, and refused when drawn if they cut a region.
+    @test _contour_limits([normal], ((-1, 2), (0, 3)), (0.9,), 200) === ((-1.0, 2.0), (0.0, 3.0))
 
     # Ranges: given, or from the marginals.
     wide = GaussianCopulaDistribution([Normal(0, 1), Normal(10, 2)], 0.3)
@@ -245,10 +272,19 @@ end
     @test renders(fig)
     # Any joint distribution with a density, given the range.
     @test renders(plot_contours(MvTDist(4.0, zeros(2), [1.0 0.3; 0.3 1.0]); limits = ((-4, 4), (-4, 4))))
+    # A region of 95 percent reaches beyond the 1st and 99th percentiles of the marginals: the
+    # range chosen by itself is widened to hold it, and the same range given is refused.
+    fig = plot_contours(baseline; probs = (0.5, 0.95))
+    ax = only(axes_of(fig))
+    @test ax.limits[][1][1] < 2 - 2.45 && ax.limits[][1][2] > 2 + 2.45
+    @test ax.limits[][2][1] < 2 - 2.45 * 0.7 && ax.limits[][2][2] > 2 + 2.45 * 0.7
+    @test renders(fig)
+    default = ((2 - 2.33, 2 + 2.33), (2 - 2.33 * 0.7, 2 + 2.33 * 0.7))
+    @test_throws ArgumentError plot_contours(baseline; probs = (0.5, 0.95), limits = default)
     # Into an axis of one's own.
     fig = Figure()
     ax = Axis(fig[1, 1])
-    drawn = plot_contours!(ax, reference, baseline; limits = ((-3, 7), (0, 4)))
+    drawn = plot_contours!(ax, reference, baseline; limits = ((-3, 7), (0, 4.5)))
     @test length(drawn) == 2 && all(p -> p isa Contour, drawn)
     @test_throws ArgumentError plot_contours()
     @test_throws ArgumentError plot_contours(Normal())
@@ -269,6 +305,11 @@ end
     # A range that does not hold the regions asked for is refused, not drawn wrong.
     @test_throws ArgumentError plot_synthesis(result; limits = ((1, 3), (1.5, 2.5)))
     @test_throws ArgumentError plot_synthesis(result; limits = (-4, 7, 1))
+    # The range chosen by itself holds them: wider for a region of 95 percent, in the joint
+    # panel and in those of each variable.
+    narrow, wide = axes_of(plot_synthesis(result)), axes_of(plot_synthesis(result; probs = (0.5, 0.95)))
+    @test wide[3].limits[][1][1] < narrow[3].limits[][1][1] && wide[1].limits[][1] == wide[3].limits[][1]
+    @test renders(plot_scenarios(result; probs = (0.95,)))
 
     # The scenarios over the baseline, each headed by its weight.
     fig = plot_scenarios(result; ncols = 3)
