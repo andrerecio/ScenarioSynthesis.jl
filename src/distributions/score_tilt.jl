@@ -342,10 +342,16 @@ function _score_tilt(baseline::ContinuousUnivariateDistribution, @nospecialize(f
     lo, hi = Float64(minimum(baseline)), Float64(maximum(baseline))
     knots = Float64[]
     _mesh_points!(knots, baseline, _mesh_levels(1.0e-10))
+    filter!(x -> lo < x < hi, knots)
+    cores = isempty(knots) ? NTuple{2,Float64}[] : [extrema(knots)]
     append!(knots, collect(Float64, breakpoints))
     filter!(x -> lo < x < hi, knots)
     unique!(sort!(knots))
     isempty(knots) && throw(ArgumentError("the baseline has no spread to tilt"))
+    # A breakpoint far beyond the baseline's knots leaves a piece whose quadrature nodes all fall
+    # where the tilt has died out: it integrates to zero, and its eighths do not. It is cut as
+    # the quadrature evaluator cuts such a piece (`_grade!`).
+    _grade!(knots, cores)
     append!(knots, _jumps(scores, knots))
     unique!(sort!(knots))
     cuts = [lo; knots; hi]

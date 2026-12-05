@@ -137,12 +137,12 @@ end
                           5.011238, 0.0639138044052),
                          ([-5.063322339927093, -2.173590139700779, -0.14354096120851556, 1.0191615852872609, 1.553496205455673],
                           2.497863, 0.0343372856743))
-        fit = fit_skewt(probs => q)
-        @test fit.converged
-        @test shape(fit.distribution) == -30 && fit.at_bound == [:shape]
-        @test dof(fit.distribution) ≈ ν atol = 1e-5
-        @test fit.rmse ≈ rmse rtol = 1e-10
-        @test fit.rmse <= fit_skewt(probs => q; fixed = (shape = -30,)).rmse * (1 + 1e-12)
+        bound = fit_skewt(probs => q)
+        @test bound.converged
+        @test shape(bound.distribution) == -30 && bound.at_bound == [:shape]
+        @test dof(bound.distribution) ≈ ν atol = 1e-5
+        @test bound.rmse ≈ rmse rtol = 1e-10
+        @test bound.rmse <= fit_skewt(probs => q; fixed = (shape = -30,)).rmse * (1 + 1e-12)
     end
 end
 

@@ -121,10 +121,10 @@ end
     # right, or it is refused with the reason; never wrong without a word.
     for baseline in (Normal(), BASELINE), w in (0.05, 0.02, 0.003), c in range(-1.5, 2.5; length = 17)
         outcome = try
-            d = tilt(baseline, (y -> c < y <= c + w) => 0.05)
-            exact = exact_band(baseline, c, c + w, 0.05)
-            ys = [collect(range(c - 2, c + w + 2; length = 201)); c - 1e-5; c + 1e-5; c + w - 1e-5; c + w + 1e-5]
-            within([cdf(d, y) for y in ys], [cdf(exact, y) for y in ys], 1e-9) ? :right : :wrong
+            tilted = tilt(baseline, (y -> c < y <= c + w) => 0.05)
+            truth = exact_band(baseline, c, c + w, 0.05)
+            points = [collect(range(c - 2, c + w + 2; length = 201)); c - 1e-5; c + 1e-5; c + w - 1e-5; c + w + 1e-5]
+            within([cdf(tilted, y) for y in points], [cdf(truth, y) for y in points], 1e-9) ? :right : :wrong
         catch e
             e isa ArgumentError || e isa ErrorException || rethrow()
             :refused

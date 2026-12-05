@@ -210,7 +210,7 @@ end
     # that is finite there and agrees; the design says it is not converged all the same. Moved to
     # [−1, 0], Beta(2, 0.5) is the mirror image of Beta(0.5, 2), and the reference is symmetric.
     p = Normal(0, 2)
-    a, m = discretize(p, [Beta(0.5, 2)]), quiet(() -> discretize(p, [Beta(2, 0.5) - 1.0]))
+    a, m = quiet(() -> discretize(p, [Beta(0.5, 2)])), quiet(() -> discretize(p, [Beta(2, 0.5) - 1.0]))
     @test emr(m, 1) ≈ emr(a, 1) atol = 1e-12
     @test 0 <= 1 - captured_mass(m)[1] < 1.5 * sqrt(5.6e-17)
     @test !m.converged
