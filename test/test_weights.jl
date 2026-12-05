@@ -29,7 +29,8 @@
     # §4.5): the gradient equals the multiplier ν for a free weight, is below it for a weight at
     # zero and above it for a weight held at the baseline's; the excess of the latter is what the
     # baseline's own gradient falls short by. `worst` is the largest violation, `zero` the largest
-    # for a weight at zero (the solver releases one beyond 1e-9), `identity` the error in
+    # for a weight at zero (the solver tries to release one beyond 1e-9, and leaves it at zero
+    # only where no move gains measurably: the sharp bend below), `identity` the error in
     # ν = Σ α_j g_j + K ε.
     function first_order(design, r)
         β, M, α = design.β, design.M, r.weights
@@ -57,7 +58,8 @@
 
     # A reference that is a mixture of K random components with known weights, and one more
     # component, a near copy of one of them (relative perturbation η), in a random position. The
-    # maximum-likelihood weights are those of the mixture, with the copy at zero.
+    # maximum-likelihood weights are those of the mixture, with the copy at zero. Also returns
+    # which component the copy is a copy of.
     function twin_design(rng, n, K, η)
         columns = map(1:K) do _
             c = rand(rng, n) .^ rand(rng, 1:6) .+ 1e-3
@@ -66,11 +68,46 @@
         truth = rand(rng, K) .+ 0.1
         truth ./= sum(truth)
         β = reduce(hcat, columns) * truth
-        twin = columns[rand(rng, 1:K)] .* (1 .+ η .* randn(rng, n))
+        source = rand(rng, 1:K)
+        twin = columns[source] .* (1 .+ η .* randn(rng, n))
         twin = max.(twin, 0) ./ sum(max.(twin, 0))
         p = rand(rng, 1:(K + 1))
         M = reduce(hcat, [columns[1:(p - 1)]; [twin]; columns[p:end]])
-        return EvaluationDesign(1:n, β, M), [truth[1:(p - 1)]; 0.0; truth[p:end]]
+        return EvaluationDesign(1:n, β, M), [truth[1:(p - 1)]; 0.0; truth[p:end]],
+               source < p ? source : source + 1
+    end
+
+    # A design after those of the review that found the cases above: two to seven random
+    # components and one to three near copies (relative perturbation 1e-2 to 1e-8, of copies too),
+    # in random order. The reference is a mixture of the components, one of which is left out in
+    # three designs in ten, and the mixture is distorted at random in three in ten. (Only calls
+    # whose stream StableRNG keeps from one Julia version to the next.)
+    function copies_design(rng)
+        n = 100 * rand(rng, 1:4)
+        K = rand(rng, 2:7)
+        columns = map(1:K) do _
+            c = rand(rng, n) .^ rand(rng, 1:6) .+ 1e-3
+            c ./ sum(c)
+        end
+        truth = rand(rng, K) .+ 0.05
+        rand(rng) < 0.3 && (truth[rand(rng, 1:K)] = 0.0)
+        truth ./= sum(truth)
+        β = reduce(hcat, columns) * truth
+        if rand(rng) < 0.3
+            β .*= 1 .+ 0.3 .* rand(rng, n)
+            β ./= sum(β)
+        end
+        for _ in 1:rand(rng, 1:3)
+            source = columns[rand(rng, 1:length(columns))]
+            η = 10.0^(-rand(rng, 2:7) - rand(rng))
+            twin = max.(source .* (1 .+ η .* randn(rng, n)), 0)
+            push!(columns, twin ./ sum(twin))
+        end
+        for i in length(columns):-1:2
+            j = rand(rng, 1:i)
+            columns[i], columns[j] = columns[j], columns[i]
+        end
+        return EvaluationDesign(1:n, β, reduce(hcat, columns))
     end
 end
 
@@ -248,6 +285,26 @@ end
     @test mode.converged
     @test all(>(0), mode.weights)
 
+    # Every baseline, at other distances on either side. Far out, the third component's curvature
+    # is about 1e-211, and the Newton direction lost its step to rounding: two terms near 1e86
+    # whose difference had the wrong sign. A step of 1e-69 then counted as too short to measure,
+    # was taken on trust, and snapped the third weight to the baseline's (at -34, 36 and 40
+    # standard deviations with the constraint on: converged = false). With the constraint, a
+    # baseline of the second component is tied with the first, and one of the third, which adds
+    # nothing, holds a third of the weight, as do the other two.
+    for distance in (34.0, 36.0, 40.0, 42.0, 45.0), side in (1, -1)
+        distant = discretize(Normal(0, 1), [Normal(0.3, 1), Normal(-0.5, 1), Normal(side * distance, 1)])
+        for base in 1:3, modal in (true, false)
+            w = with_logger(NullLogger()) do
+                synthesis_weights(distant; epsilon = 0, modal_baseline = modal, baseline = base)
+            end
+            optimum = !modal || base == 1 ? [0.641061, 0.358939, 0.0] :
+                      base == 2 ? [0.5, 0.5, 0.0] : fill(1 / 3, 3)
+            @test w.converged
+            @test within(w.weights, optimum, 1e-6)
+        end
+    end
+
     # One node where the reference and every component have subnormal mass changes nothing.
     rng = StableRNG(41)
     plain = random_design(rng, 200, 3)
@@ -329,20 +386,59 @@ end
     end
 
     # Random designs whose reference is a mixture of all the components but one, a near copy of
-    # one of the others.
+    # one of the others. The mixture's own weights give the EMR 0.5, and do better than the result
+    # by no more than 1e-12 in log π. A near copy of the baseline that held weight while the
+    # baseline was tied did worse by up to 8e-12 (at η = 1e-4 and 1e-5, in 5 of these 160 designs
+    # with the constraint), until the solver could release a tie, or move weight from one
+    # component to another, where the multipliers are within the tolerance but the move gains
+    # measurably.
     rng = StableRNG(1729)
-    for η in (1e-2, 1e-3, 1e-4), trial in 1:40
+    for η in (1e-2, 1e-3, 1e-4, 1e-5), trial in 1:40
         K = rand(rng, 2:8)
-        design, truth = twin_design(rng, 200, K, η)
+        design, truth, source = twin_design(rng, 200, K, η)
         for modal in (false, true)
-            r = synthesis_weights(design; epsilon = 0, modal_baseline = modal, baseline = argmax(truth))
+            base = argmax(truth)
+            r = synthesis_weights(design; epsilon = 0, modal_baseline = modal, baseline = base)
+            loss = log(emr(design, truth)) - log(r.emr)
             @test r.converged
             @test first_order(design, r).zero <= 1e-9
-            # Not covered: a near copy of the baseline that shares the baseline's weight while the
-            # baseline is tied with another component. Undoing that takes two moves at once; at
-            # η = 1e-4 it costs at most 1e-11 in log π, in 3 of these 40 designs.
-            modal && η < 1e-3 && continue
-            @test within(r.weights, truth, 1e-6)
+            @test loss <= 1e-12
+            # The weights are the mixture's where the objective tells them apart. At η = 1e-5 it
+            # often cannot: a copy can hold 0.06 of the weight at a cost of 1.3e-13, below what can
+            # be measured (1.7e-13). At 1e-4 one design has a near copy of the baseline holding
+            # 0.006 while the baseline is tied, at a cost of 1.3e-13: no move gains measurably.
+            unmeasured = η < 1e-4 || (modal && source == base && any(r.tied) && loss < 1.7e-13)
+            unmeasured || @test within(r.weights, truth, 1e-6)
+        end
+    end
+end
+
+@testitem "Weights: a near copy more does not lower the optimum" tags = [:weights] setup = [WeightsSetup] begin
+    using Logging
+    # A component added can only raise the optimum. Designs with up to three near copies, of
+    # copies too, for every baseline with the constraint and once without it: the result is at
+    # least that of the same design without one of its near copies, to 1e-12 in log π. Before the
+    # last moves of the solver (a tie released, or weight moved from one component to another,
+    # where the objective is so flat that every multiplier is within the tolerance), 7 of these
+    # 150 designs fell short by up to 5.7e-11, and 3 ran to the limit of iterations, a release
+    # refused and tried again every sixty steps.
+    quiet(f) = with_logger(f, NullLogger())
+    for seed in 1:150
+        design = copies_design(StableRNG(seed))
+        β, M = design.β, design.M
+        K = size(M, 2)
+        copies = filter(c -> any(k -> k != c && sum(abs, M[:, k] .- M[:, c]) < 1e-2, 1:K), 1:K)
+        for (modal, base) in [[(true, j) for j in 1:K]; (false, 1)]
+            full = quiet(() -> synthesis_weights(design; epsilon = 0, modal_baseline = modal, baseline = base))
+            @test full.converged
+            for c in copies
+                (modal && c == base) && continue
+                keep = filter(!=(c), 1:K)
+                fewer = EvaluationDesign(1:length(β), β, M[:, keep])
+                sub = quiet(() -> synthesis_weights(fewer; epsilon = 0, modal_baseline = modal,
+                                                    baseline = modal ? findfirst(==(base), keep) : 1))
+                @test log(full.emr) >= log(sub.emr) - 1e-12
+            end
         end
     end
 end

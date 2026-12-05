@@ -110,7 +110,14 @@ function _newton_direction(g::Vector{T}, H::Matrix{T}, blocks::Vector{Vector{Int
     x = s .* (F \ (s .* gr))
     z = s .* (F \ (s .* c))
     ν = dot(c, x) / dot(c, z)
-    return x .- ν .* z, ν, singular, gr
+    d = x .- ν .* z
+    # The steps sum to zero. The block with the largest terms is where the difference above loses
+    # most to rounding, so its step is taken from the others instead: for a component of
+    # negligible curvature (1e-211, far out in a tail of the reference) x and νz are both near
+    # 1e86, and their difference had no correct digit, nor even the right sign.
+    i = argmax(k -> c[k] * (abs(x[k]) + abs(ν * z[k])), 1:m)
+    d[i] = -sum(k -> k == i ? zero(T) : c[k] * d[k], 1:m) / c[i]
+    return d, ν, singular, gr
 end
 
 # The active constraint with the most negative multiplier, or 0 if all have the right sign.
@@ -176,9 +183,11 @@ _measurable(value::T) where {T} = T(1.0e-13) * (1 + abs(value))
 
 # Moving weight from `block`, shared equally by its members, to the component j at zero, no
 # further than keeps the weights non-negative and, with the modal constraint, none above the
-# baseline: the gain the quadratic model predicts for the best step (-Inf where the move is not
-# an ascent direction or the model is not finite), and the step to try first, that one but at
-# most half the way to the constraint, which is left to the Newton steps to reach.
+# baseline: the gain the quadratic model predicts for the step to try first (-Inf where the move
+# is not an ascent direction or the model is not finite), and that step, the model's best but at
+# most half the way to the constraint, which is left to the Newton steps to reach. The gain is
+# that of the step tried, not of the best one, which can be twice as far: a release predicted by
+# a step that is never tried is refused.
 function _transfer(g::Vector{T}, H::Matrix{T}, α::Vector{T}, j::Int, b::Int, modal::Bool,
                    block::Vector{Int}, blocks::Vector{Vector{Int}}) where {T}
     m = length(block)
@@ -195,8 +204,8 @@ function _transfer(g::Vector{T}, H::Matrix{T}, α::Vector{T}, j::Int, b::Int, mo
     curvature = -(H[j, j] - 2 * sum(k -> H[j, k], block) / m +
                   sum(H[k, i] for k in block, i in block) / m^2)
     (isfinite(slope) && isfinite(curvature) && slope > 0) || return T(-Inf), limit / 2
-    δ = curvature > 0 ? min(slope / curvature, limit) : limit
-    return slope * δ - curvature * δ^2 / 2, min(δ, limit / 2)
+    δ = min(curvature > 0 ? slope / curvature : limit, limit / 2)
+    return slope * δ - curvature * δ^2 / 2, δ
 end
 
 # A component at zero, not barred, whose multiplier is within the tolerance but to which moving
@@ -213,6 +222,147 @@ function _flat_release(α::Vector{T}, g::Vector{T}, H::Matrix{T}, value::T, atze
             return j
     end
     return 0
+end
+
+# A component tied with the baseline, not barred, whose multiplier is negative but within the
+# tolerance, and without whose tie the Newton step gains measurably; 0 if there is none. Along a
+# near copy the objective is so flat that a multiplier of 1e-10 can be worth moving much of the
+# weight of a tied component: to its twin, itself tied with the baseline, for instance, which
+# the tie prevents. The gain is predicted by the quadratic model for the step the next iteration
+# takes first, and must also be found by the objective there: a tie released in vain would be
+# met again at once. `dα` and `trial` are work space.
+function _flat_untie(β::Vector{T}, M::Matrix{T}, ε::T, α::Vector{T}, g::Vector{T}, H::Matrix{T},
+                     ν::T, tied::BitVector, atzero::BitVector, barred::BitVector, b::Int,
+                     dα::Vector{T}, trial::Vector{T}) where {T}
+    current = T(NaN)
+    for t in eachindex(α)
+        (tied[t] && !barred[t] && g[t] < ν) || continue
+        isnan(current) && (current = _objective(β, M, α, ε))
+        tied[t] = false
+        blocks = _blocks(length(α), b, true, tied, atzero)
+        d, _, _, gr = _newton_direction(g, H, blocks)
+        _expand!(dα, d, blocks)
+        tmax, blocking, kind = _longest_step(α, dα, ε, true, b, tied, atzero)
+        tied[t] = true
+        predicted = tmax * dot(gr, d) + tmax^2 * dot(dα, H, dα) / 2
+        (isfinite(predicted) && predicted > _measurable(current)) || continue
+        _step!(trial, α, dα, tmax, tmax, blocking, kind, b, ε)
+        _objective(β, M, trial, ε) > current + _measurable(current) && return t
+    end
+    return 0
+end
+
+# Weight from one component alone to another, where no release above finds a gain. Such a move
+# can break constraints that no Newton step on the face breaks: from a component tied with the
+# baseline (it falls below), to the baseline while it is tied (it rises above the components
+# tied with it, which are all untied), or to a component at zero; and between two free
+# components it goes along a direction that the ridge of a singular face holds back. Along a
+# near copy the objective is almost flat, and such a move can gain measurably while every
+# multiplier is within the tolerance: a near copy of the baseline holding weight while the
+# baseline is tied, for instance. A move that would lift a component above the baseline, or the
+# baseline below one tied with it, is not tried. The step is the quadratic model's best, at most
+# the component's whole weight (99% of it with the prior, which keeps it positive) and at most
+# half the way to the weight of the baseline, which is left to the Newton steps to reach. Moves
+# are tried best first, where the model predicts a measurable gain, and one is made, halved where
+# needed, only where the objective finds one. Returns whether a move was made.
+function _flat_move!(α::Vector{T}, trial::Vector{T}, β::Vector{T}, M::Matrix{T}, ε::T,
+                     g::Vector{T}, H::Matrix{T}, value::T, modal::Bool, b::Int, tied::BitVector,
+                     atzero::BitVector) where {T}
+    measurable = _measurable(value)
+    K = length(α)
+    basetied = modal && any(tied)
+    moves = Tuple{T,Int,Int,T}[]           # gain, from, to, step
+    for k in 1:K, j in 1:K
+        (k == j || atzero[k] || α[k] <= 0) && continue
+        modal && (tied[j] || (k == b && basetied)) && continue
+        slope = g[j] - g[k]
+        curvature = -(H[j, j] - 2 * H[j, k] + H[k, k])
+        (isfinite(slope) && isfinite(curvature) && slope > 0) || continue
+        limit = T(Inf)                      # to the weight of the baseline
+        if modal && j != b
+            limit = k == b ? (α[b] - α[j]) / 2 : α[b] - α[j]
+        end
+        if modal && k == b
+            for i in 1:K
+                (i == b || i == j || atzero[i]) || (limit = min(limit, α[b] - α[i]))
+            end
+        end
+        δ = min(curvature > 0 ? slope / curvature : T(Inf),
+                ε > 0 ? _BOUNDARY_SHARE * α[k] : α[k], limit / 2)
+        δ > 0 || continue
+        gain = slope * δ - curvature * δ^2 / 2
+        gain > measurable && push!(moves, (gain, k, j, δ))
+    end
+    isempty(moves) && return false
+    current = _objective(β, M, α, ε)
+    for (_, k, j, δ) in sort!(moves; rev = true)
+        slope = g[j] - g[k]
+        curvature = -(H[j, j] - 2 * H[j, k] + H[k, k])
+        while slope * δ - curvature * δ^2 / 2 > measurable
+            trial .= α
+            trial[j] += δ
+            trial[k] = δ == α[k] ? zero(T) : α[k] - δ
+            if _objective(β, M, trial, ε) > current + _measurable(current)
+                α .= trial
+                atzero[k] = trial[k] == 0
+                atzero[j] = false
+                tied[k] = false
+                j == b && fill!(tied, false)
+                return true
+            end
+            δ /= 2
+        end
+    end
+    return false
+end
+
+# The direction of each block, given to each of its members.
+function _expand!(dα::Vector{T}, d::Vector{T}, blocks::Vector{Vector{Int}}) where {T}
+    fill!(dα, zero(T))
+    for (i, block) in enumerate(blocks), j in block
+        dα[j] = d[i]
+    end
+    return dα
+end
+
+# Longest step along dα, at most 1, before a weight reaches zero or the weight of the baseline:
+# its length, the component that meets that constraint (0 if none) and which one it is. With the
+# prior, which keeps the weights positive, a step covers at most 99% of the way to zero.
+function _longest_step(α::Vector{T}, dα::Vector{T}, ε::T, modal::Bool, b::Int, tied::BitVector,
+                       atzero::BitVector) where {T}
+    tmax, tpositive, blocking, kind = one(T), T(Inf), 0, :none
+    for j in eachindex(α)
+        atzero[j] && continue
+        ingroup = modal && (j == b || tied[j])
+        if dα[j] < 0
+            t = -α[j] / dα[j]
+            if ε > 0
+                tpositive = min(tpositive, t)
+            elseif !ingroup && t < tmax
+                tmax, blocking, kind = t, j, :zero
+            end
+        end
+        if modal && !ingroup && dα[j] > dα[b]
+            t = (α[b] - α[j]) / (dα[j] - dα[b])
+            t < tmax && ((tmax, blocking, kind) = (t, j, :tie))
+        end
+    end
+    if _BOUNDARY_SHARE * tpositive < tmax
+        tmax, blocking, kind = _BOUNDARY_SHARE * tpositive, 0, :none
+    end
+    return tmax, blocking, kind
+end
+
+# The point a step of length t along dα reaches, with the constraint met exactly when the step is
+# the longest one.
+function _step!(trial::Vector{T}, α::Vector{T}, dα::Vector{T}, t::T, tmax::T, blocking::Int,
+                kind::Symbol, b::Int, ε::T) where {T}
+    trial .= α .+ t .* dα
+    if t == tmax && blocking != 0
+        trial[blocking] = kind === :zero ? zero(T) : trial[b]
+    end
+    ε > 0 || (trial .= max.(trial, zero(T)))
+    return trial
 end
 
 # Active-set Newton method for (4.2)–(4.3). The objective is concave and the constraints are
@@ -242,10 +392,7 @@ function _solve_weights(β::Vector{T}, M::Matrix{T}, ε::T, modal::Bool, b::Int,
         _objective_derivatives!(g, H, π, α, ε)
         blocks = _blocks(K, b, modal, tied, atzero)
         d, ν, singular, gr = _newton_direction(g, H, blocks)
-        fill!(dα, zero(T))
-        for (i, block) in enumerate(blocks), j in block
-            dα[j] = d[i]
-        end
+        _expand!(dα, d, blocks)
         residual = maximum(i -> abs(gr[i] / length(blocks[i]) - ν), eachindex(blocks))
         decrement = dot(gr, d)
         # Close to the optimum the objective is too flat to rank two points, so Newton steps are
@@ -259,36 +406,11 @@ function _solve_weights(β::Vector{T}, M::Matrix{T}, ε::T, modal::Bool, b::Int,
                      (blind && (residual <= _RESIDUAL_FLOOR || blindsteps > _MAX_BLIND_STEPS))
 
         if !facesolved
-            # Longest step before a weight reaches zero or the weight of the baseline.
-            tmax, tpositive, blocking, kind = one(T), T(Inf), 0, :none
-            for j in 1:K
-                atzero[j] && continue
-                ingroup = modal && (j == b || tied[j])
-                if dα[j] < 0
-                    t = -α[j] / dα[j]
-                    if ε > 0
-                        tpositive = min(tpositive, t)
-                    elseif !ingroup && t < tmax
-                        tmax, blocking, kind = t, j, :zero
-                    end
-                end
-                if modal && !ingroup && dα[j] > dα[b]
-                    t = (α[b] - α[j]) / (dα[j] - dα[b])
-                    t < tmax && ((tmax, blocking, kind) = (t, j, :tie))
-                end
-            end
-            if _BOUNDARY_SHARE * tpositive < tmax
-                tmax, blocking, kind = _BOUNDARY_SHARE * tpositive, 0, :none
-            end
-
+            tmax, blocking, kind = _longest_step(α, dα, ε, modal, b, tied, atzero)
             current = blind ? zero(T) : _objective(β, M, α, ε)
             t, accepted = tmax, false
             for _ in 1:60
-                trial .= α .+ t .* dα
-                if t == tmax && blocking != 0
-                    trial[blocking] = kind === :zero ? zero(T) : trial[b]
-                end
-                ε > 0 || (trial .= max.(trial, zero(T)))
+                _step!(trial, α, dα, t, tmax, blocking, kind, b, ε)
                 # A step too short for its gain to be measured is taken on trust: it is along an
                 # ascent direction, and is usually the last stretch to a constraint.
                 if blind || t * decrement <= _BLIND_DECREMENT ||
@@ -317,16 +439,28 @@ function _solve_weights(β::Vector{T}, M::Matrix{T}, ε::T, modal::Bool, b::Int,
         if release == 0           # a multiplier within the tolerance can still hide a gain
             release = _flat_release(α, g, H, log(π), atzero, barred, blocks, b, modal)
         end
+        if release == 0 && modal  # and so can a tie,
+            release = _flat_untie(β, M, ε, α, g, H, ν, tied, atzero, barred, b, dα, trial)
+        end
+        if release == 0 &&        # or a move from one component to another
+           _flat_move!(α, trial, β, M, ε, g, H, log(π), modal, b, tied, atzero)
+            blindsteps = 0
+            continue
+        end
         if release == 0
             solved = true
             break
         end
-        blindsteps = 0
         if tied[release]
             tied[release] = false
+            blindsteps = 0
         elseif _nudge!(α, trial, β, M, ε, release, b, modal, blocks, g, H)
             atzero[release] = false
+            blindsteps = 0
         else
+            # Nothing has moved, so the face stays solved as it was: were the count of steps
+            # without help from the objective started again, the next such step would lift the
+            # bar, and the same release would be refused again sixty steps later, for ever.
             barred[release] = true
         end
     end

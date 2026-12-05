@@ -691,9 +691,17 @@ separate polish.
   the Hessian can be unbounded at zero (a component with mass where the reference has almost none).
   The weight is taken from every component in proportion, by steps from $10^{-3}$ down; failing
   that, from one block of the face alone (a component, or the baseline with those tied to it),
-  where the quadratic model predicts a measurable gain, starting from the model's best step. A
-  component at zero whose multiplier is within the tolerance is released all the same when that
-  model predicts a measurable gain for such a move.
+  where the quadratic model predicts a measurable gain, starting from the model's best step but
+  at most half the way to a constraint. A component at zero whose multiplier is within the
+  tolerance is released all the same when that model predicts a measurable gain for the step
+  that is tried. With every multiplier within the tolerance, two more moves are tried, each
+  where the model predicts a measurable gain and the objective finds one: a tie released, when
+  the Newton step without it gains; and weight moved from one component alone to another, the
+  model's best step, at most the whole weight of the first and half the way to the weight of
+  the baseline. The second can do what no step on the face does: untie a component (it falls
+  below the baseline), untie all of them (the baseline rises above them), or go along a
+  direction that the ridge of a singular face holds back. A release that is refused leaves the
+  face as it was, and the count of steps without help from the objective goes on.
 - **Start.** Strictly inside: baseline $2/(K+1)$, the others $1/(K+1)$.
 - **Stopping.** Near the optimum the objective is too flat to rank two points — the "flat
   objective" behind the two-decimal reproducibility of the published weights — so the last Newton
@@ -716,7 +724,17 @@ separate polish.
   stopped with the wrong weights and `converged = false` (a normal reference with a component 38
   standard deviations out: $(0.5, 0.5, 0)$ for the optimum $(0.641, 0.359, 0)$). Below
   $1.5\times10^{-154}$ the term is now formed from factors that cannot overflow (methodology
-  §8.3); above it the arithmetic is the same as before.
+  §8.3); above it the arithmetic is the same as before. A second review found the same symptom
+  further out and for other baselines, from the Newton direction rather than the Hessian: for a
+  component whose curvature is about $10^{-211}$, the two terms of its step were both near
+  $10^{86}$, and their difference had no correct digit, nor the right sign. A step of
+  $10^{-69}$ then counted as too short to measure, was taken on trust, and snapped the weight to
+  the baseline's ($-34$, 36 and 40 standard deviations with the modal constraint:
+  `converged = false`, $\log\pi$ up to 0.22 below the optimum). The step of the block with the
+  largest terms is now taken from the others, which the sum of the weights determines. The
+  review's 84 such problems (distances 30 to 45 on either side, every baseline, with and without
+  the constraint) now match a brute-force grid, and the 12 problems of its random set with a far
+  component that ran to the limit of iterations converge in 3 to 15.
 - **Near copies**, found in review. With $\epsilon=0$ the path could send the wrong one of two
   nearly identical components to zero and report the result with `converged = true` and
   `unique = true`: a reference $0.5\,N(0,1)+0.3\,N(1.001,1)+0.2\,t_5$ with $N(1,1)$ among the
@@ -728,26 +746,50 @@ separate polish.
   predicted gain of that move ($1.7\times10^{-11}$) shows the copy to be the wrong one. With the
   two additions to the rule above, this case gives the right weights for gaps of $10^{-3}$ to
   $10^{-5}$, in either order and with or without the modal constraint; at $10^{-6}$ the gain,
-  $10^{-14}$, is below what can be measured. Still open: with the modal constraint, a near copy of
-  the baseline that shares the baseline's weight while the baseline is tied with another
-  component; undoing that takes two moves at once (3 of 40 random designs at a relative
-  perturbation of $10^{-4}$, at most $10^{-11}$ in $\log\pi$).
+  $10^{-14}$, is below what can be measured. Left open at first: with the modal constraint, a near
+  copy of the baseline that shares the baseline's weight while the baseline is tied with another
+  component (3 of 40 random designs at a relative perturbation of $10^{-4}$). A second review
+  found that the move from one block could also release such a copy by taking weight from a
+  third component, and so reach that configuration where the code before had found the optimum
+  ($1.7\times10^{-11}$ lower in $\log\pi$, weights 0.065 apart, with `converged` and `unique`
+  true; 3 of its 22,532 adversarial problems). Every multiplier is within the tolerance there,
+  and the baseline alone cannot gain weight while another component is held at its value. The
+  last two moves of the rule above undo it: weight from the copy to the baseline alone, which
+  unties the rest, or a tie released, after which the Newton steps move the weight. The same
+  review found that a release from zero was predicted for a step twice as long as the one tried:
+  a release that could not succeed was made, refused, and made again sixty steps later, until
+  the limit of iterations. Both are fixed. What remains: where no gain can be measured, the
+  weights are not identified along the flat direction (at a relative perturbation of $10^{-5}$ a
+  copy can hold 0.06 of the weight at a cost of $1.3\times10^{-13}$ in $\log\pi$); and copies
+  nearer than an $L_1$ distance of about $10^{-5}$ make a face singular, where the ridge holds the
+  Newton steps back and the search stops after sixty steps without help from the objective, in
+  rare cases up to $5\times10^{-13}$ short of where hundreds more such steps go.
 - **Verification.** On 150 random designs in the test suite (and 9,000 more, including duplicated
   and nearly duplicated components, during development) the result satisfies the first-order
   conditions computed independently of the solver, with a weight at zero within the release
   tolerance $10^{-9}$, the identity $\lambda_0=\sum_j\alpha_jg_j+
   K\epsilon$ and the floor (4.8); it matches a brute-force grid for two and three components; a
   reference that is a mixture of the components returns its weights to $10^{-9}$ with an exact
-  zero on a component that is not in it; with a near copy of one of them added, to $10^{-6}$
-  (40 random designs at each of the relative perturbations $10^{-2}$, $10^{-3}$, $10^{-4}$, with
-  and without the modal constraint, but for the open case above).
+  zero on a component that is not in it; with a near copy of one of them added, the mixture's
+  weights do better than the result by at most $10^{-12}$ in $\log\pi$, and the result is
+  within $10^{-6}$ of them wherever the objective can tell them apart (40 random designs at each
+  of the relative perturbations $10^{-2}$ to $10^{-5}$, with and without the modal constraint;
+  it cannot at $10^{-5}$, nor in one design at $10^{-4}$). With up to three near copies, of
+  copies too, the result is never below that of the same design without one of them by more
+  than $10^{-12}$ (150 designs, every baseline). On the second review's 41,892 adversarial
+  problems and 44,995 more generated alike, against the code before the first of these fixes
+  (35afe16): the result is higher in 10,799, lower in 3 (by $1.8\times10^{-13}$ to
+  $4.6\times10^{-13}$, where that code took over 400 iterations), and the 220 searches that did
+  not converge, 219 of them at the limit of iterations, converge; the case studies give the same
+  weights, to $10^{-13}$, in the same number of iterations and the same time.
 - **Replication.** From the published parameters, with the tilted densities and the backstop
   built by hand in the test (closed form (6.6)): both panels of [P, Table 4] and Table 5 —
   $\hat\alpha$ equal to the published two decimals for Dec 2007 and for Table 5, within 0.012 for
   Dec 2018; $\alpha^*$ within 0.005, 0.009 and 0.021 respectively; ties and zeros as published
   (methodology §10.5).
 - Cost: 0.15 ms for the eight components of Dec 2007 (11–14 iterations on 500 nodes); typically
-  5–20 iterations, at most 32 on the random designs.
+  5–20 iterations, at most 24 on the random designs of the tests; up to about 340 where copies
+  nearer than $10^{-5}$ make a face singular (the adversarial problems above).
 - A finding for §4.5: when a component's multiplier is zero — a reference that is exactly a
   mixture of the *other* components — its posterior-mode weight shrinks like $\sqrt\epsilon$, not
   like $\epsilon$ ($1.8\times10^{-4}$ at $\epsilon=10^{-8}$ in the test case). The floor (4.8)
