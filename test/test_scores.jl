@@ -110,6 +110,24 @@ end
     @test ccdf(d, cquantile(d, 1e-9)) ≈ 1e-9 rtol = 1e-7
     @test logcdf(d, -5.0) ≈ log(cdf(d, -5.0))
     @test logccdf(d, 6.0) ≈ log(ccdf(d, 6.0))
+    # Where the probabilities underflow their logarithms must not (methodology §12.4). Far out
+    # tanh is ±1, so the tilt is the baseline times a constant there.
+    @test cdf(d, -1e9) == 0 && ccdf(d, 1e9) == 0
+    @test logcdf(d, -1e9) ≈ logcdf(BASELINE, -1e9) - d.tilting[1] - d.lognorm rtol = 1e-8
+    @test logccdf(d, 1e9) ≈ logccdf(BASELINE, 1e9) + d.tilting[1] - d.lognorm rtol = 1e-8
+    # A mean tilt of the standard normal is the normal with that mean.
+    shifted = tilt(Normal(), identity => 0.5)
+    for y in (-2e5, -40.0, -20.0, 3.0)
+        @test logcdf(shifted, y) ≈ logcdf(Normal(0.5, 1), y) rtol = 1e-8
+        @test logccdf(shifted, -y) ≈ logccdf(Normal(0.5, 1), -y) rtol = 1e-8
+    end
+    # QuadGK spaces its nodes on an infinite interval a unit of the outcome apart. A tail that
+    # falls away faster than that, 2e5 scales out above or ten scales of a narrow baseline here,
+    # fell between them all, and the log tail came out −Inf.
+    narrow = tilt(Normal(0, 1e-4), identity => 0.5e-4)
+    @test logcdf(narrow, -1e-3) ≈ logcdf(Normal(0.5e-4, 1e-4), -1e-3) rtol = 1e-8
+    @test logccdf(narrow, 1e-3) ≈ logccdf(Normal(0.5e-4, 1e-4), 1e-3) rtol = 1e-8
+    @test (@elapsed logcdf(shifted, -1e4)) < 0.1                 # it used ten million evaluations
     @test quantile(d, 0) == -Inf && quantile(d, 1) == Inf && cquantile(d, 0) == Inf
     @test cdf(d, -Inf) == 0 && cdf(d, Inf) == 1 && isnan(cdf(d, NaN)) && isnan(pdf(d, NaN))
     @test_throws DomainError quantile(d, 1.2)

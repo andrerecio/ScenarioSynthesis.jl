@@ -29,6 +29,16 @@ _on_grid(d) = d isa GaussianCopulaDistribution ||
 function _grid_logdensity(d::GaussianCopulaDistribution, x::NTuple{2,Vector{Float64}})
     lf = ntuple(k -> Float64[logpdf(d.marginals[k], v) for v in x[k]], 2)
     z = ntuple(k -> Float64[_normal_score(d.marginals[k], v) for v in x[k]], 2)
+    # A score that is not finite where the density is: the marginal's log tail probability is
+    # the logarithm of a probability that rounded to 0 or 1. Its density would be taken as zero
+    # there, and an effective sample size as 0 or too high, with nothing to show for it.
+    for k in 1:2, i in eachindex(x[k])
+        isfinite(lf[k][i]) && !isfinite(z[k][i]) &&
+            throw(ArgumentError("the normal score of marginal $k, a $(nameof(typeof(d.marginals[k]))), is not " *
+                                "finite at $(x[k][i]), where its log density is $(lf[k][i]): its logcdf or " *
+                                "logccdf there is the logarithm of a probability that rounds to 0 or 1. A " *
+                                "two-variable grid needs marginals whose log tail probabilities stay accurate."))
+    end
     a11, a12, a22 = d.form[1, 1], d.form[1, 2], d.form[2, 2]
     out = Matrix{Float64}(undef, length(x[1]), length(x[2]))
     @inbounds for j in eachindex(x[2]), i in eachindex(x[1])

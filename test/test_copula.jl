@@ -170,6 +170,73 @@ end
     @test_throws ArgumentError discretize(NORMALS, GaussianCopulaDistribution[])
 end
 
+@testitem "Joint: marginals whose tail probabilities underflow" tags = [:copula, :joint, :evaluation] setup = [JointSetup] begin
+    using ScenarioSynthesis: _logccdf, _logcdf, _normal_score
+
+    # Distributions takes the upper tail of a mixture as log(1 - cdf): −Inf from about 8σ. Here
+    # the normal scores come from accurate log tails, through affine transformations too.
+    mix = MixtureModel([Normal(0, 1), Normal(3, 1)], [0.7, 0.3])
+    @test logccdf(mix, 40.0) == -Inf
+    @test _logccdf(mix, 40.0) ≈ log(0.3) + logccdf(Normal(3, 1), 40.0) rtol = 1e-12
+    @test _logcdf(mix, -40.0) ≈ log(0.7) + logcdf(Normal(), -40.0) rtol = 1e-12
+    @test _logccdf(mix + 1.5, 41.5) ≈ _logccdf(mix, 40.0) rtol = 1e-12
+    @test _logcdf(-1.0 * mix, -40.0) ≈ _logccdf(mix, 40.0) rtol = 1e-12
+    @test _logcdf(mix, 0.3) ≈ log(cdf(mix, 0.3)) rtol = 1e-12
+    @test all(isfinite, [_normal_score(m, y) for m in (mix, tilt(Normal(), 0.5 => 0.1)), y in (-40.0, 40.0)])
+
+    # At correlation 0 the effective sample size of two variables is the product of those of
+    # each, and the second is 1 here. With a mixture, a tilt on percentiles or a tilt on a score
+    # as the first marginal of the reference, the grid gave 0 for every component. For the
+    # mixture this happened as soon as the axis passed 8σ. For the tilts it happened past 38σ,
+    # where components 1.38 times as wide as the reference take the axis. A component far wider
+    # still takes it to 1e5, which a tilt on a score could not reach.
+    # (Not in the same design as the others: a far point skews their ESS, also in one variable.)
+    second = Normal()
+    for (first, parts) in ((mix, [Normal(0.5, 1.2), Normal(2, 1)]), (tilt(Normal(), 0.5 => 0.1), [Normal(0.1, 1.38)]),
+                           (tilt(Normal(), identity => 0.5), [Normal(0.6, 1.38)]),
+                           (tilt(Normal(), identity => 0.5), [Normal(0, 3e4)]))
+        design = discretize(GaussianCopulaDistribution([first, second], 0.0),
+                            [GaussianCopulaDistribution([p, second], 0.0) for p in parts])
+        @test design.converged
+        @test within(ess(design), [ess(first, p) for p in parts], 1e-8)
+        @test within(emr(design), [emr(first, p) for p in parts], 1e-8)
+    end
+    # At correlation 0.5, against draws.
+    joint = GaussianCopulaDistribution([mix, second], 0.5)
+    parts = [GaussianCopulaDistribution([p, second], 0.5) for p in (Normal(0.5, 1.2), Normal(2, 1))]
+    design = discretize(joint, parts)
+    @test design.converged
+    @test within(ess(design), ess(discretize(joint, parts, MonteCarlo(2 * 10^5; rng = StableRNG(1)))), 0.01)
+    # A component with a tilted marginal, against a reference narrower than it.
+    wide = tilt(Normal(), [0.15, 0.5, 0.85] => [-2.0, 0.0, 2.0])
+    design = discretize(GaussianCopulaDistribution([Normal(0, 0.7075), second], 0.0),
+                        [GaussianCopulaDistribution([wide, second], 0.0)])
+    @test ess(design)[1] ≈ ess(Normal(0, 0.7075), wide) rtol = 1e-8
+    # A tilt on a score as a component, next to a heavy-tailed reference that takes the axis out
+    # to 1e5: where its density underflows its normal score must still be finite.
+    event = tilt(Normal(1.5, 1.0), (y -> y > 1.0) => 0.3)
+    heavy = SkewT(0.0, 1.0, 0.0, 2.2)
+    design = discretize(GaussianCopulaDistribution([heavy, second], 0.0), [GaussianCopulaDistribution([event, second], 0.0)])
+    @test design.converged
+    @test ess(design)[1] ≈ ess(heavy, event) rtol = 1e-8
+
+    # A marginal whose log tail probabilities are the logarithms of rounded probabilities: the
+    # grid refuses it, where it took the density as zero and gave an ESS of 0 without a word.
+    struct RoundedNormal <: ContinuousUnivariateDistribution end
+    Distributions.pdf(::RoundedNormal, y::Real) = pdf(Normal(), y)
+    Distributions.logpdf(::RoundedNormal, y::Real) = logpdf(Normal(), y)
+    Distributions.cdf(::RoundedNormal, y::Real) = cdf(Normal(), y)
+    Distributions.ccdf(::RoundedNormal, y::Real) = 1 - cdf(Normal(), y)          # as for a mixture
+    Distributions.quantile(::RoundedNormal, u::Real) = quantile(Normal(), u)
+    Distributions.cquantile(::RoundedNormal, u::Real) = cquantile(Normal(), u)
+    Base.minimum(::RoundedNormal) = -Inf
+    Base.maximum(::RoundedNormal) = Inf
+    @test logccdf(RoundedNormal(), 10.0) == -Inf
+    rounded = GaussianCopulaDistribution([RoundedNormal(), second], 0.0)
+    err = try discretize(rounded, [GaussianCopulaDistribution([Normal(1, 1), second], 0.0)]) catch e; e end
+    @test err isa ArgumentError && occursin("normal score of marginal 1", err.msg)
+end
+
 @testitem "Joint: on draws, in any number of variables" tags = [:copula, :joint, :montecarlo] setup = [JointSetup] begin
     # Two variables: the sample agrees with the grid.
     δ = [0.5, -0.4]

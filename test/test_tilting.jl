@@ -49,8 +49,24 @@ end
         @test cdf(dist, y) + ccdf(dist, y) ≈ 1 atol = 1e-14
         lower = quadgk(v -> pdf(dist, v), -Inf, filter(<(y), dist.values)..., y; rtol = 1e-12)[1]
         @test cdf(dist, y) ≈ lower rtol = 1e-9
-        @test logcdf(dist, y) ≈ log(cdf(dist, y)) && logccdf(dist, y) ≈ log(ccdf(dist, y))
+        @test exp(logcdf(dist, y)) ≈ cdf(dist, y) rtol = 1e-12
+        @test exp(logccdf(dist, y)) ≈ ccdf(dist, y) rtol = 1e-12
     end
+    # Further out the probabilities underflow and their logarithms must not: the grid of two
+    # variables takes its normal scores from them (methodology §12.4). In an outer interval the
+    # tilt is the baseline times a constant; and the slope of log F is the density over F.
+    normal = tilt(Normal(), probs => values)
+    @test cdf(normal, -40.0) == 0 && ccdf(normal, 40.0) == 0
+    @test logcdf(normal, -40.0) ≈ log(normal.scale[1]) + logcdf(Normal(), -40.0) rtol = 1e-13
+    @test logccdf(normal, 40.0) ≈ log(normal.scale[end]) + logccdf(Normal(), 40.0) rtol = 1e-13
+    for y in (-40.0, -60.0)
+        slope = (logcdf(normal, y + 1e-4) - logcdf(normal, y - 1e-4)) / 2e-4
+        @test slope ≈ exp(logpdf(normal, y) - logcdf(normal, y)) rtol = 1e-6
+    end
+    @test cdf(d3, -1e9) == 0 && ccdf(d3, 1e9) == 0
+    @test logcdf(d3, -1e9) ≈ log(d3.scale[1]) + logcdf(BASELINE, -1e9) rtol = 1e-13
+    @test logccdf(d3, 1e9) ≈ log(d3.scale[end]) + logccdf(BASELINE, 1e9) rtol = 1e-13
+    @test logcdf(d3, 1e9) == 0 && logccdf(d3, -1e9) == 0
     for dist in (d, d3), u in (1e-12, 1e-6, 0.01, 0.15, 0.3, 0.5, 0.6, 0.85, 0.99, 1 - 1e-9)
         @test cdf(dist, quantile(dist, u)) ≈ u rtol = 1e-10
         @test ccdf(dist, cquantile(dist, min(u, 1 - u))) ≈ min(u, 1 - u) rtol = 1e-10

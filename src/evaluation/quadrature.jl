@@ -31,8 +31,12 @@ axis, so the marginal distribution functions are evaluated a few hundred times i
 the grid small there are at most 8 nodes on a piece, and `breakpoints` apply to both axes. The
 accuracy is that of the pieces, which are chosen for the marginals: about `1e-8` on the
 misclassification rate in the cases tested, not a tolerance that is enforced. An effective sample
-size is exactly 0 when it is for one of the two marginals. For three variables or more, and for
-other joint distributions, use [`MonteCarlo`](@ref).
+size is exactly 0 when it is for one of the two marginals. The marginals' `logcdf` and
+`logccdf` must stay finite where their densities are not zero, because the copula needs the
+normal scores far into the tails. This holds for `SkewT`, normal, tilted, mixed and shifted
+marginals. A marginal whose log tail is the logarithm of a probability that rounds to 0 is
+refused with an error. For three variables or more, and for other joint distributions, use
+[`MonteCarlo`](@ref).
 """
 struct Quadrature <: EvaluationMethod
     rtol::Float64

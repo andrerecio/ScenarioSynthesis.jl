@@ -4,6 +4,21 @@ Changes that matter to someone using the package. Versions follow
 [semantic versioning](https://semver.org); before 1.0 a change of the second number may break
 code written for the one before.
 
+## Unreleased
+
+- **The two-variable grid no longer gives an effective sample size of 0 to every component when
+  a marginal of the reference is a mixture, or a tilt that the grid follows far out.** Such
+  marginals computed their log tail probabilities as the logarithm of a probability that rounds
+  to 0. For a mixture that happens about 8 standard deviations out, which nearly every grid
+  reaches. For a tilt of a normal baseline it happens about 38 out, which a component a little
+  wider than the reference makes the grid reach. The normal score of the copula was then
+  infinite and the density taken as zero. The grid reported convergence, and every component
+  and the synthesis got an ESS of 0.
+  Tilts now have log tails that do not round, and the copula reaches through mixtures and
+  shifted marginals to them. A marginal whose log tails still round is refused with an error.
+  `logcdf` and `logccdf` of `PercentileTilt` and `ScoreTilt` are now finite in the far tails.
+  No number of either paper changes (methodology §12.4).
+
 ## 0.3.0 — 2026-12-03
 
 The vector autoregression with which the second paper prepares its inputs. Nothing computed by

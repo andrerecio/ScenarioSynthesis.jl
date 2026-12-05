@@ -649,7 +649,11 @@ joint distributions in `montecarlo.jl`, `scenario.jl`, `synthesis.jl`, `plots.jl
 - **Copula density.** $\log p(y)=\sum_k\log f_k(y_k)-\tfrac12\log|\rho|-\tfrac12z'(\rho^{-1}-I)z$
   with $z_k=\Phi^{-1}(F_k(y_k))$ formed from the logarithm of the nearer tail
   (`norminvlogcdf(logcdf)` below the median, `norminvlogccdf(logccdf)` above). No clamping: at
-  $y=\pm60$ scales the score is still exact and the density finite. $\rho^{-1}-I$, the Cholesky
+  $y=\pm60$ scales the score of a skew-$t$ is still exact and the density finite. Other
+  marginals are exact as far out only if their log tails do not round. Tilts have methods that
+  do not round, and mixtures and affine wrappers go through the internal `_logcdf` and
+  `_logccdf` (methodology §12.4). The grid refuses a score that is infinite where the density is
+  not. $\rho^{-1}-I$, the Cholesky
   factor and $\log|\rho|$ are computed once in the constructor, which refuses a matrix that is
   not a positive definite correlation matrix.
 - **Draws.** $z=L\varepsilon$, then the quantile of each marginal at $\Phi(z_k)$, from the upper
