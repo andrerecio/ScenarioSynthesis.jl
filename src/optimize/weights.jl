@@ -244,12 +244,24 @@ function _flat_untie(β::Vector{T}, M::Matrix{T}, ε::T, α::Vector{T}, g::Vecto
         _expand!(dα, d, blocks)
         tmax, blocking, kind = _longest_step(α, dα, ε, true, b, tied, atzero)
         tied[t] = true
-        predicted = tmax * dot(gr, d) + tmax^2 * dot(dα, H, dα) / 2
+        predicted = tmax * dot(gr, d) + tmax^2 * _quadratic(H, dα) / 2
         (isfinite(predicted) && predicted > _measurable(current)) || continue
         _step!(trial, α, dα, tmax, tmax, blocking, kind, b, ε)
         _objective(β, M, trial, ε) > current + _measurable(current) && return t
     end
     return 0
+end
+
+# dα' H dα over the components that move. One at zero can have an unbounded curvature (mass
+# where the reference has almost none), and infinity times its zero step is NaN: the gain
+# predicted for releasing a tie was then NaN, and a tie that costs 7.7e-11 in log π was kept.
+function _quadratic(H::Matrix{T}, dα::Vector{T}) where {T}
+    s = zero(T)
+    for k in eachindex(dα), i in eachindex(dα)
+        (dα[i] == 0 || dα[k] == 0) && continue
+        s += dα[i] * H[i, k] * dα[k]
+    end
+    return s
 end
 
 # Weight from one component alone to another, where no release above finds a gain. Such a move
@@ -429,6 +441,16 @@ function _solve_weights(β::Vector{T}, M::Matrix{T}, ε::T, modal::Bool, b::Int,
                     # A constraint met without moving was released in vain: leave it in place.
                     t == 0 && (barred[blocking] = true)
                 end
+                # Other weights can reach zero in the same step (a near copy of the one that
+                # blocks it): they are at zero too. Left free there, a component with mass where
+                # the reference underflows has an unbounded curvature, and the Newton direction
+                # was NaN from then on (converged = false, residual NaN).
+                for j in eachindex(α)
+                    if α[j] == 0 && !atzero[j] && !(modal && (j == b || tied[j]))
+                        atzero[j] = true
+                        blindsteps = 0
+                    end
+                end
                 t > 0 && fill!(barred, false)
                 continue
             end
@@ -501,7 +523,11 @@ where `π(α)` is the expected misclassification rate of the mixture ([`emr`](@r
 The problem is concave, so the solution is the global optimum; it is unique unless the result has
 `unique == false`. With `epsilon = 0`, how the weight is split between two nearly identical
 components is known only as far as the objective can tell them apart (for two normals 10⁻⁶
-apart, not at all); [`redundant`](@ref) lists such pairs. The weights measure how concordant each
+apart, not at all); [`redundant`](@ref) lists such pairs. With `epsilon = 0` and the modal
+constraint, near copies of two components (10⁻³ to 4×10⁻² apart in L1 in the cases found) can
+also stop the search short of the optimum, by up to about 3×10⁻⁸ in `log π`, with
+`converged` and `unique` true; the posterior mode with a tiny `epsilon` (10⁻¹⁵) is then higher,
+and is the way to check. The default, the posterior mode, is not affected. The weights measure how concordant each
 component is with the reference relative to the others; they are not probabilities of the
 scenarios.
 

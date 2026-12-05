@@ -945,12 +945,29 @@ separate polish.
   unties the rest, or a tie released, after which the Newton steps move the weight. The same
   review found that a release from zero was predicted for a step twice as long as the one tried:
   a release that could not succeed was made, refused, and made again sixty steps later, until
-  the limit of iterations. Both are fixed. What remains: where no gain can be measured, the
-  weights are not identified along the flat direction (at a relative perturbation of $10^{-5}$ a
-  copy can hold 0.06 of the weight at a cost of $1.3\times10^{-13}$ in $\log\pi$); and copies
-  nearer than an $L_1$ distance of about $10^{-5}$ make a face singular, where the ridge holds the
-  Newton steps back and the search stops after sixty steps without help from the objective, in
-  rare cases up to $5\times10^{-13}$ short of where hundreds more such steps go.
+  the limit of iterations. Both are fixed. A third review found that a far component and a near
+  copy of it reach zero in the same step, and only the one that stopped the step was counted at
+  zero: the other, free at zero with an unbounded curvature, made the Newton direction NaN, and
+  the search ended with `converged = false` and a residual of NaN. Every weight that a step sends
+  to zero is now at zero; and the gain predicted for releasing a tie leaves out the components
+  that do not move, whose unbounded curvature times a zero step was NaN (a tie costing
+  $7.7\times10^{-11}$ in $\log\pi$ was kept). What remains, all with $\epsilon=0$ only (the
+  posterior mode is not affected):
+  - where no gain can be measured, the weights are not identified along the flat direction (at a
+    relative perturbation of $10^{-5}$ a copy can hold 0.06 of the weight at a cost of
+    $1.3\times10^{-13}$ in $\log\pi$);
+  - copies nearer than an $L_1$ distance of about $10^{-5}$ make a face singular, where the ridge
+    holds the Newton steps back and the search stops after sixty steps without help from the
+    objective, in rare cases up to $5\times10^{-13}$ short of where hundreds more such steps go;
+  - with the modal constraint, a configuration that only moves on two pairs of near copies at
+    once can undo: each move on one pair alone gains too little to be measured, or its release is
+    refused. The third review found it with copies $10^{-3}$ to $4\times10^{-2}$ apart in $L_1$,
+    in 51 of 5,440 constrained problems with three to six copies and 72 of 1,780 with a copy of
+    each of four normals: up to $3.3\times10^{-8}$ below the optimum in $\log\pi$, with weights up
+    to 0.19 off, and `converged` and `unique` true. The same happens at v0.3.0. Any such result is
+    below the posterior mode with $\epsilon=10^{-15}$, which is a feasible point: comparing the
+    two shows it. A Newton step with the component at zero set free would make both moves; it
+    is not done, as it adds a rule to the search for a case the default does not meet.
 - **Verification.** On 150 random designs in the test suite (and 9,000 more, including duplicated
   and nearly duplicated components, during development) the result satisfies the first-order
   conditions computed independently of the solver, with a weight at zero within the release

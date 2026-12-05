@@ -30,8 +30,9 @@
     # zero and above it for a weight held at the baseline's; the excess of the latter is what the
     # baseline's own gradient falls short by. `worst` is the largest violation, `zero` the largest
     # for a weight at zero (the solver tries to release one beyond 1e-9, and leaves it at zero
-    # only where no move gains measurably: the sharp bend below), `identity` the error in
-    # ν = Σ α_j g_j + K ε.
+    # where none of its moves gains measurably: the sharp bend below, a component with mass only
+    # where the reference has almost none, near copies that only move two at a time; implementation
+    # §4.5), `identity` the error in ν = Σ α_j g_j + K ε.
     function first_order(design, r)
         β, M, α = design.β, design.M, r.weights
         F = M * α
@@ -304,6 +305,41 @@ end
             @test within(w.weights, optimum, 1e-6)
         end
     end
+
+    # A far component and a near copy of it (1e-6 apart in location and scale): the first Newton
+    # step sends both to zero at once. Only the one that stopped the step was counted at zero; the
+    # other, held there but free, has an unbounded curvature at zero, and the Newton direction,
+    # the multiplier and the residual were NaN for the rest of the search (converged = false,
+    # residual NaN).
+    mixed = MixtureModel([Normal(0.3, 1), Normal(-0.5, 1)], [0.6, 0.4])
+    for side in (1, -1)
+        pair = with_logger(NullLogger()) do
+            discretize(mixed, [Normal(0.3, 1), Normal(-0.5, 1), Normal(side * 42.0, 1),
+                               Normal(side * 42.0 + 1e-6, 1 - 1e-6)])
+        end
+        for (modal, base) in ((true, 1), (true, 2), (false, 1))
+            w = synthesis_weights(pair; epsilon = 0, modal_baseline = modal, baseline = base)
+            @test w.converged
+            @test isfinite(w.residual)
+            @test within(w.weights, modal && base == 2 ? [0.5, 0.5, 0.0, 0.0] : [0.6, 0.4, 0.0, 0.0], 1e-9)
+            @test w.zero == [false, false, true, true]
+        end
+    end
+
+    # Two near copies far out, both at zero with an unbounded curvature there, made the gain
+    # predicted for releasing a tie NaN (infinity times their zero step), so a tie was kept that
+    # costs 7.7e-11 in log π. The baseline is component 6, a near copy of the fifth (1.2e-7
+    # apart in L1); the fifth was tied with it. The posterior mode with epsilon = 1e-15 is a
+    # feasible point, and its log π a lower bound on the optimum.
+    copies = with_logger(NullLogger()) do
+        discretize(mixed, [Normal(-0.5, 1), Normal(-0.4999165571473465, 0.999914482277993),
+                           Normal(-40.66135202371547, 1.0002545713471647), Normal(-40.66133272695728, 1.0),
+                           Normal(0.3, 1.0), Normal(0.29999999359902085, 0.9999998781438534)])
+    end
+    untied = with_logger(() -> synthesis_weights(copies; epsilon = 0, baseline = 6), NullLogger())
+    lower = synthesis_weights(copies; epsilon = 1e-15, baseline = 6)
+    @test untied.converged
+    @test log(untied.emr) >= log(lower.emr) - 1e-12
 
     # One node where the reference and every component have subnormal mass changes nothing.
     rng = StableRNG(41)
