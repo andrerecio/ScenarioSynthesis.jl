@@ -212,20 +212,86 @@ function _tilt_mass(baseline, scores::Vector{Any}, τ::Vector{Float64}, lognorm:
 end
 
 # Effective sample size of the tilt relative to its baseline: 1 / ∫ p_j² / p_0, zero when the
-# integral is infinite.
+# integral is infinite. That is decided by the tail test on 2τ, as for the tilt itself, and by
+# the decay of the integrand where its stretched tail ends; never by a quadrature that misses its
+# tolerance, whose result is returned with a warning.
 function _tilt_ess(baseline, scores::Vector{Any}, τ::Vector{Float64}, lognorm::Float64, cuts::Vector{Float64})
     _integrable(baseline, scores, 2 .* τ, cuts) || return 0.0
-    value, err = try
-        quadgk(cuts...; rtol = 1.0e-10, maxevals = _TILT_MAXEVALS) do y
-            lp = logpdf(baseline, y)
-            lp == -Inf ? 0.0 : exp(2 * (_score_exponent(scores, τ, y) - lognorm) + lp)
-        end
-    catch e
-        e isa DomainError || rethrow()
-        return 0.0
+    function logintegrand(y)
+        lp = logpdf(baseline, y)
+        return lp == -Inf ? lp : 2 * (_score_exponent(scores, τ, y) - lognorm) + lp
     end
-    (isfinite(value) && err <= 1.0e-6 * value) || return 0.0
-    return min(inv(value), 1.0)
+    logvalue, relerr = _log_stretched_integral(logintegrand, cuts)
+    relerr <= 1.0e-6 ||
+        @warn "The effective sample size of a tilt relative to its baseline is known only to a relative accuracy of $relerr: the integral of the squared density ratio did not reach its tolerance."
+    return min(exp(-logvalue), 1.0)
+end
+
+# Logarithm of the integral of exp(logf(y)) over the pieces between `cuts`, the outer ones
+# possibly infinite, and its relative error estimate.
+#
+# Beyond the last finite cut on an infinite side the outcome is written as edge ± width (exp(u) −
+# 1) and the integral taken over u, as in `_expectation`: an integrand that falls like a small
+# power of the outcome falls exponentially in u, where quadrature in the outcome itself misses its
+# tolerance. What lies beyond the largest outcome used is added from the rate of decay there; an
+# integrand that does not decay there has an infinite integral.
+#
+# The integrand is taken relative to the largest value it has been seen to take, at first at the
+# cuts: for a tilt far from its baseline ∫ p_j² / p_0 is too large for a number, and it peaks
+# beyond the cuts (at twice the distance, for a normal tilted on its mean) or, for a narrow tilt,
+# between two of them. A pass that saw a value too large relative to that is done again.
+const _HEADROOM = 600.0
+
+function _log_stretched_integral(logf, cuts::Vector{Float64})
+    inner = filter(isfinite, cuts)
+    width = inner[end] > inner[1] ? inner[end] - inner[1] : 1.0
+    sides = Tuple{Float64,Float64,Float64}[]          # edge, direction, last u of each stretched tail
+    for (edge, direction, open) in ((inner[1], -1.0, cuts[1] == -Inf), (inner[end], 1.0, cuts[end] == Inf))
+        reach = log(_LARGEST_OUTCOME / (width + abs(edge)))
+        open && reach > 0 && push!(sides, (edge, direction, reach))
+    end
+    # The cuts but not the ends of a bounded support, where a density may be infinite.
+    shift = mapreduce(y -> (l = logf(y); isfinite(l) ? l : -Inf), max, cuts[2:(end - 1)]; init = -Inf)
+    isfinite(shift) || (shift = 0.0)
+    for attempt in 1:4
+        logvalue, relerr, peak = _stretched_pass(logf, inner, width, sides, shift)
+        peak <= shift + _HEADROOM && return logvalue, relerr
+        shift = peak
+    end
+    return error("an integral of a tilt could not be scaled to the range of floating-point numbers")
+end
+
+_stretched_log(logf, u::Float64, edge::Float64, direction::Float64, width::Float64) =
+    logf(edge + direction * width * expm1(u)) + log(width) + u
+
+# One pass of `_log_stretched_integral` relative to exp(shift); also returns the largest
+# logarithm of the integrand met.
+function _stretched_pass(logf, inner::Vector{Float64}, width::Float64,
+                         sides::Vector{Tuple{Float64,Float64,Float64}}, shift::Float64)
+    peak = Ref(-Inf)
+    function relative(l)
+        (isnan(l) || l == -Inf) && return 0.0
+        l > peak[] && (peak[] = l)
+        return exp(min(l - shift, _HEADROOM))
+    end
+    value, err = length(inner) >= 2 ?
+                 quadgk(y -> relative(logf(y)), inner...; rtol = 1.0e-10, maxevals = _TILT_MAXEVALS) :
+                 (0.0, 0.0)
+    for (edge, direction, reach) in sides
+        at(u) = relative(_stretched_log(logf, u, edge, direction, width))
+        stops = [filter(<(reach), [0.0, 1.0, 10.0, 100.0]); reach]
+        tail, tail_err = quadgk(at, stops...; rtol = 1.0e-10, maxevals = _TILT_MAXEVALS)
+        back = min(10.0, reach / 2)
+        last, before = at(reach), at(reach - back)
+        if last > 0 && before > 0
+            rate = log(before / last) / back
+            rate > 0 || return Inf, 0.0, -Inf
+            tail += last / rate
+        end
+        value += tail
+        err += tail_err
+    end
+    return shift + log(value), err / value, peak[]
 end
 
 function _score_tilt(baseline::ContinuousUnivariateDistribution, @nospecialize(functions),

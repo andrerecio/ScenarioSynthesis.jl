@@ -166,6 +166,35 @@ end
     @test sampled.M[:, 2] ≈ w ./ sum(w)
 end
 
+@testitem "Tilting on scores: the effective sample size near the edge of its existence" tags = [:tilting, :scores] setup = [ScoresSetup] begin
+    # A log score on a Student-t baseline with five degrees of freedom: exp(τ log(1 + y²)) p0
+    # falls like |y|^(2τ - 6), so the tilt exists for τ < 2.5 and its effective sample size, from
+    # ∫ p_j² / p0, for τ < 1.25. Near that edge the integrand falls like a small power of y, on
+    # which quadrature in y misses its tolerance; the effective sample size came out 0.
+    L(y) = log1p(y^2)
+    t5 = TDist(5)
+    # Integrals in v = asinh(y), where a power of y is an exponential in v; beyond |v| = 340 what
+    # is left is added from the rate of decay.
+    function integral(f)
+        g(v) = (y = sinh(v); f(y) * cosh(v))
+        main = quadgk(g, -340, -20, 0, 20, 340; rtol = 1e-13)[1]
+        g(340.0) > 0 || return main
+        return main + 2 * g(340.0) * 10 / log(g(330.0) / g(340.0))
+    end
+    for τ in (1.2, 1.24, 1.3)
+        Z = integral(y -> exp(τ * L(y) + logpdf(t5, y)))
+        d = tilt(t5, L => integral(y -> L(y) * exp(τ * L(y) + logpdf(t5, y))) / Z)
+        @test d.tilting[1] ≈ τ rtol = 1e-9
+        if τ < 1.25
+            exact = Z^2 / integral(y -> exp(2τ * L(y) + logpdf(t5, y)))
+            @test tilting_ess(d) ≈ exact rtol = 1e-8
+            @test tilting_ess(d) ≈ ess(t5, d) rtol = 1e-8
+        else
+            @test tilting_ess(d) == 0
+        end
+    end
+end
+
 @testitem "Tilting on scores: when there is no tilt" tags = [:tilting, :scores] setup = [ScoresSetup] begin
     message(f) = try f(); "" catch e; e isa ArgumentError ? e.msg : rethrow() end
 

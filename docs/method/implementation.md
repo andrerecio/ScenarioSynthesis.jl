@@ -353,6 +353,14 @@ constraint on/off cost nothing once the masses exist.
   heavy for the score, no finite variance under the baseline, target at or beyond the edge of the
   score's range, target more than 500 nats from the baseline. There is no option to force a tilt
   that does not exist; truncating the baseline is the way to ask for one that does.
+- **Effective sample size** relative to the baseline, $1/\int p_j^2/p_0$. It is 0 when the tail
+  test refuses $2\tau$, or when the integrand does not fall where its tail is cut ($10^{140}$),
+  and only then. Beyond the outer knots the integral is taken in the logarithm of the distance,
+  as for the moments: near the edge of existence the integrand falls like a small power of $y$,
+  and quadrature in $y$ missed its tolerance. A log score on a Student-$t$ baseline with five
+  degrees of freedom, $\tau=1.2$, had 0 in place of 0.0370. The integrand is scaled by the
+  largest value met, so a tilt far from its baseline gives a number that underflows, not an
+  overflow. A result short of its tolerance comes with a warning.
 - Distribution function and quantiles: the mass of each piece between knots is tabulated from
   both ends, so $F$ and $1-F$ keep their relative accuracy ($10^{-9}$ quantiles agree with the
   normal ones to $10^{-8}$); a value needs one short integral, a quantile a bracketed Newton
