@@ -67,10 +67,10 @@ end
 
 # The pieces of one axis: those of the quadrature of the marginals that hold a share of the mass
 # of a density or of an integral ∫ p_j² / p that is finite. Returned with the components whose
-# integral is not.
+# integral is not. The breakpoints are those of both axes: each axis takes those in its range.
 function _axis_pieces(reference, components, method::Quadrature)
     K = length(components)
-    acc = _quadrature(reference, components, method; keep = true)
+    acc = _quadrature(reference, components, method; keep = true, clip = true)
     divergent = [!isfinite(acc.C[j, j]) for j in 1:K]
     pieces = NTuple{2,Float64}[]
     for P in acc.panels

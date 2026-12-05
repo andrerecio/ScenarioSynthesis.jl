@@ -12,12 +12,18 @@ mass of each density, the expected misclassification rate of each component and 
 behind the effective sample size — change by less than `rtol` relative to their totals. The tails
 are then extended outwards until they contribute less than `rtol`. There is no sampling noise.
 
+Beyond the outermost cuts of each density the pieces grow geometrically, as in the tails: the
+integral behind an effective sample size can lie there, outside every density, and a single
+piece reaching to a far breakpoint, or across a much wider density, would place all its nodes
+beyond it.
+
 # Keywords
 
 - `rtol`: relative tolerance, between `1e-13` and `1e-2`.
 - `order`: number of Gauss–Legendre nodes on each piece.
 - `breakpoints`: extra points at which to cut, for densities with jumps or kinks at known places.
-  Jumps elsewhere are still found by the halving, at the cost of more nodes.
+  Jumps elsewhere are still found by the halving, at the cost of more nodes. A breakpoint far
+  from the densities costs a few pieces, not accuracy.
 
 The densities need `logpdf`, `quantile`, `minimum` and `maximum`. A density may be unbounded at
 an end of its support. Away from 0 what lies within one unit in the last place of such an end
@@ -30,7 +36,9 @@ Joint distributions of two variables built from marginals and a Gaussian copula
 is cut as described above for the marginals of that variable, tails included, and the nodes are
 all the pairs. On such a grid a joint density is a product of quantities computed once on each
 axis, so the marginal distribution functions are evaluated a few hundred times in all. To keep
-the grid small there are at most 8 nodes on a piece, and `breakpoints` apply to both axes. The
+the grid small there are at most 8 nodes on a piece. Each axis takes the `breakpoints` that fall
+within the range of its own cuts: a breakpoint meant for one variable does not cut the other far
+out, where it would only add pieces. The
 accuracy is that of the pieces, which are chosen for the marginals: about `1e-8` on the
 misclassification rate in the cases tested, not a tolerance that is enforced. An effective sample
 size is exactly 0 when it is for one of the two marginals. The marginals' `logcdf` and
@@ -411,6 +419,84 @@ function _extend!(acc::_Accumulator, ctx::_QuadContext, edge::Float64, width::Fl
     return acc
 end
 
+# Where each density has its mass: the interval between its quantiles at the smallest level of the
+# mesh, for each part of a mixture separately. These are the cores from which pieces are graded.
+function _cores!(cores::Vector{NTuple{2,Float64}}, d, u::Float64)
+    push!(cores, (Float64(quantile(d, u)), Float64(cquantile(d, u))))
+    return cores
+end
+
+function _cores!(cores::Vector{NTuple{2,Float64}}, d::Distributions.AbstractMixtureModel, u::Float64)
+    foreach(part -> _cores!(cores, part, u), Distributions.components(d))
+    return cores
+end
+
+function _cores!(cores::Vector{NTuple{2,Float64}}, d::Distributions.AffineDistribution, u::Float64)
+    for (lo, hi) in _cores!(NTuple{2,Float64}[], d.ρ, u)
+        a, b = d.μ + d.σ * lo, d.μ + d.σ * hi
+        push!(cores, (min(a, b), max(a, b)))
+    end
+    return cores
+end
+
+# Beyond the core of a density, no piece is more than this many times as wide as its distance from
+# the core plus a first step, an eighth of the core.
+const _GRADE = 8
+
+# A piece far wider than its distance from a core, a far breakpoint say, has its 12 nodes so far
+# out that an integral ∫ p_j² / p that dies out near the core falls before the first of them,
+# and the piece and its halves agree on zero. Such a piece is cut where the tail extension would
+# cut it: at the core's edge plus steps that double, one eighth of the core first.
+function _grade!(points::Vector{Float64}, cores::Vector{NTuple{2,Float64}})
+    extra = Float64[]
+    for (lo, hi) in cores
+        (isfinite(lo) && isfinite(hi) && lo < hi) || continue
+        step = (hi - lo) / 8
+        for i in 1:(length(points) - 1)
+            a, b = points[i], points[i + 1]
+            c = max(a, hi)                                     # beyond the core, to the right
+            if b - c > _GRADE * (c - hi + step)
+                c > a && push!(extra, c)
+                w = step
+                s = hi + w
+                while s < b
+                    s > c && push!(extra, s)
+                    w *= 2
+                    s += w
+                end
+            end
+            c = min(b, lo)                                     # and to the left
+            if c - a > _GRADE * (lo - c + step)
+                c < b && push!(extra, c)
+                w = step
+                s = lo - w
+                while s > a
+                    s < c && push!(extra, s)
+                    w *= 2
+                    s -= w
+                end
+            end
+        end
+    end
+    isempty(extra) && return points
+    append!(points, extra)
+    return unique!(sort!(points))
+end
+
+# Width of the first piece of a tail: an eighth of the mesh, but no wider than `_grade!` allows a
+# piece at the edge to be. Far points widen the mesh, and the tail on the other side would
+# otherwise start with a piece as wide as they are far.
+function _tail_width(points::Vector{Float64}, cores::Vector{NTuple{2,Float64}}, dir::Int)
+    width = (points[end] - points[1]) / 8
+    edge = dir > 0 ? points[end] : points[1]
+    for (lo, hi) in cores
+        (isfinite(lo) && isfinite(hi) && lo < hi) || continue
+        distance = max(dir > 0 ? edge - hi : lo - edge, 0.0)
+        width = min(width, _GRADE * (distance + (hi - lo) / 8))
+    end
+    return width
+end
+
 discretize(reference, components) = discretize(reference, components, Quadrature())
 
 function discretize(reference::ContinuousUnivariateDistribution,
@@ -433,12 +519,26 @@ function discretize(reference::ContinuousUnivariateDistribution,
 end
 
 # The integrals of one variable: every piece refined, both tails extended. With `keep` the
-# accumulator also holds the pieces.
-function _quadrature(reference, components, method::Quadrature; keep::Bool = false)
+# accumulator also holds the pieces. With `clip` a breakpoint outside the range of the mesh is
+# left out: for an axis of the grid, which shares its breakpoints with the other axis.
+function _quadrature(reference, components, method::Quadrature; keep::Bool = false, clip::Bool = false)
     K = length(components)
     gx, gw = gauss(method.order)
     ctx = _QuadContext(reference, components, gx, gw, method.rtol)
-    points = _mesh(reference, components, method)
+    if clip && !isempty(method.breakpoints)
+        points = _mesh(reference, components, Quadrature(; rtol = method.rtol, order = method.order))
+        lo, hi = points[1], points[end]
+        append!(points, filter(x -> lo < x < hi, method.breakpoints))
+        unique!(sort!(points))
+    else
+        points = _mesh(reference, components, method)
+    end
+    # Pieces graded away from where each density has its mass (methodology §8.3).
+    cores = NTuple{2,Float64}[]
+    u = last(_mesh_levels(method.rtol))
+    _cores!(cores, reference, u)
+    foreach(d -> _cores!(cores, d, u), components)
+    _grade!(points, cores)
 
     # First pass for the totals that the tolerance is relative to, then the refinement.
     panels = [_panel(ctx, points[i], points[i + 1]) for i in 1:(length(points) - 1)]
@@ -447,9 +547,8 @@ function _quadrature(reference, components, method::Quadrature; keep::Bool = fal
     acc = _Accumulator(K, keep)
     foreach(P -> _refine!(acc, ctx, P, scale, 0), panels)
 
-    width = (points[end] - points[1]) / 8
-    _extend!(acc, ctx, points[1], width, -1)
-    _extend!(acc, ctx, points[end], width, +1)
+    _extend!(acc, ctx, points[1], _tail_width(points, cores, -1), -1)
+    _extend!(acc, ctx, points[end], _tail_width(points, cores, +1), +1)
 
     C = acc.C
     for k in 1:K, j in 1:(k - 1)

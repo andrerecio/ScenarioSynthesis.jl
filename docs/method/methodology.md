@@ -861,6 +861,11 @@ from $p$ (Monte Carlo: that mass is not seen at all). Two ways to build the desi
   deterministic ([§10.5](#105-check-of-table-4-by-deterministic-quadrature)). $C$ is accumulated in
   logs, $\Delta_i\exp\{\log p_j+\log p_k-\log p\}$, over a range that extends beyond the nodes kept
   for the EMR: the integrand of $C$ can be far from negligible where all three densities underflow.
+  For the same reason no piece beyond a density is much wider than its distance from where that
+  density has its mass: the pieces there grow geometrically, as in the tails. *(Own check.)* For
+  $p=N(0,1)$ and $p_j=N(0,1.41421^2)$ the integrand of $C_{jj}$ is a Gaussian kernel with standard
+  deviation 446. A single piece from the last cut, at 9.5, to a breakpoint at $10^6$ has its
+  first node 9,200 out: it missed 98% of $C_{jj}$, and the ESS came out 0.264 instead of 0.00449.
 
 ---
 

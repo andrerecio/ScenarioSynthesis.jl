@@ -507,6 +507,17 @@ $\beta_i$, mass matrix $M$; $\pi_{pf}(\alpha)=\sum_i\beta_iF_i/(\beta_i+F_i)$ wi
   it has not died out after 120 doublings, the rest is summed as a geometric series if its ratio is
   below one and set to infinity otherwise. This is what returns ESS $=0$ for a divergent $\int
   p_j^2/p$ and the right value just short of divergence.
+- **Grading.** Beyond the outermost cuts of each density, and of each part of a mixture, no
+  piece is more than 8 times as wide as its distance from them plus an eighth of the range
+  between them. A wider piece is cut where the tail extension would cut: one, three, seven, …
+  eighths of that range beyond the outermost cut. The first piece of each tail is bounded in the
+  same way. Without this, a far breakpoint or a much wider component left one piece whose 12
+  nodes all lay beyond where $\int p_j^2/p$ had died out, and the piece and its halves agreed on
+  nothing: the ESS of $N(0,1.41421^2)$ against $N(0,1)$ came out 0.264 instead of 0.00449, with
+  `converged = true`, and one component's ESS depended on the others in the design. Of the
+  designs of the two papers one changes: in December 2018 against the Outlook-at-Risk reference,
+  a piece of the reference's tail just beyond the components is cut in three. Its results move
+  by $10^{-14}$. The cost is two quantiles of each density, about 2% of a design.
 - **Logs.** $C$ is accumulated as $\Delta\exp(\log p_j+\log p_k-\log p)$, on pieces whose nodes are
   not kept when they carry no mass: its integrand can peak where the densities underflow. The
   rounding error of that expression ($\epsilon_{\text{mach}}$ times the size of the logs) is used as
@@ -775,6 +786,10 @@ joint distributions in `montecarlo.jl`, `scenario.jl`, `synthesis.jl`, `plots.jl
   effective sample size of a component 2.5 standard deviations from the reference was wrong in
   the fifth digit, because $\int p_j^2/p$ lives beyond where either density has mass. The design
   is refused above $6\times10^7$ entries (nodes times densities) with a pointer to `MonteCarlo`.
+  Each axis takes only the breakpoints within the range of its own cuts. Applied to both, a
+  breakpoint at 50 meant for growth in percent cut the axis of an interest rate in decimals 5000
+  standard deviations out, and widened the first piece of both its tails: the effective sample
+  size came out 0.5% too large (1.9% with breakpoints at $\pm10^4$), and the design was flagged.
 - **What the grid does not guarantee.** The pieces are chosen for the marginals. `converged` is
   false, with a warning, when a density does not integrate to one within $10^{-6}$ or the
   outermost pieces hold more than that share of an integral. It is not an adaptive rule in two

@@ -20,6 +20,9 @@
 
     # ESS of N(0, σ²) under N(0, 1): finite only for σ² < 2.
     gaussian_scale_ess(σ) = (c = 1 / σ^2 - 1 / 2; c > 0 ? σ^2 * sqrt(2c) : 0.0)
+    # ESS of N(μ, σ²) under N(0, 1), for σ² < 2. The integrand of ∫ f² / p peaks at 2μ / (2 − σ²):
+    # at 50 for μ = 1 and σ = 1.4, where neither density has any mass.
+    normal_ess(μ, σ) = σ * sqrt(2 - σ^2) * exp(-μ^2 / (2 - σ^2))
 end
 
 @testitem "Evaluation: identical densities and the Gaussian example" tags = [:evaluation] setup = [EvaluationSetup] begin
@@ -84,6 +87,42 @@ end
     # The EMR is defined whatever the tails.
     @test emr(Normal(), Cauchy()) ≈ emr_direct(Normal(), Cauchy(), 0.0) atol = 1e-9
     @test emr(TDist(50), TDist(3)) ≈ emr_direct(TDist(50), TDist(3), 0.0) atol = 1e-9
+end
+
+@testitem "Evaluation: a far point in the mesh" tags = [:evaluation] setup = [EvaluationSetup] begin
+    # A breakpoint far out, or a component with a very wide support, left one piece between the
+    # last cut of the densities and that point. Its nodes lay beyond where ∫ f² / p dies out, the
+    # piece and its halves agreed on nothing, and the tail extension started beyond the far
+    # point, on both sides. The effective sample size came out up to 59 times too large, with
+    # `converged = true`, and one component's depended on the others. The pieces beyond each
+    # density are now graded from it, as the tails are.
+    for σ in (1.3, 1.4, 1.41421)
+        exact = gaussian_scale_ess(σ)
+        alone = discretize(Normal(), [Normal(0, σ)])
+        @test ess(alone, 1) ≈ exact rtol = 1e-8
+        for points in ([-1e6, 1e6], [1e4], [-50.0])
+            design = discretize(Normal(), [Normal(0, σ)], Quadrature(; breakpoints = points))
+            @test design.converged
+            @test ess(design, 1) ≈ exact rtol = 1e-8
+        end
+        for wide in (Uniform(-1e6, 1e6), Normal(0, 1e4), MixtureModel([Normal(), Normal(0, 1e4)], [0.99, 0.01]))
+            design = discretize(Normal(), Any[Normal(0, σ), wide])
+            @test design.converged
+            @test ess(design, 1) ≈ exact rtol = 1e-8
+            @test emr(design, 1) ≈ emr(alone, 1) rtol = 1e-12
+            @test captured_mass(design)[1] ≈ 1 atol = 1e-10
+        end
+    end
+    # A component away from the reference: the integral peaks at 50, beyond all the cuts. A far
+    # breakpoint made the effective sample size 10⁸ times too large.
+    @test ess(discretize(Normal(), [Normal(1, 1.4)], Quadrature(; breakpoints = [1e5])), 1) ≈ normal_ess(1, 1.4) rtol = 1e-8
+    # The densities of [P], December 2018: reference and baseline.
+    reference, baseline = SkewT(2.1, 1.1, 0.5, 50.0), SkewT(1.2, 1.9, 2.1, 50.0)
+    @test ess(discretize(reference, [baseline], Quadrature(; breakpoints = [5000.0])), 1) ≈
+          ess(reference, baseline) rtol = 1e-12
+    # A score tilt with a far breakpoint of its own: the breakpoint is one of its knots.
+    shifted = tilt(Normal(0, 1.3), identity => 0.5; breakpoints = [1e4])
+    @test ess(Normal(), shifted) ≈ normal_ess(0.5, 1.3) rtol = 1e-8
 end
 
 @testitem "Evaluation: supports that differ" tags = [:evaluation] setup = [EvaluationSetup] begin

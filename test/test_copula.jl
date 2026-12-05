@@ -170,6 +170,25 @@ end
     @test_throws ArgumentError discretize(NORMALS, GaussianCopulaDistribution[])
 end
 
+@testitem "Joint: a breakpoint for one axis" tags = [:copula, :joint, :evaluation] setup = [JointSetup] begin
+    # Growth in percent and an interest rate in decimals, independent, so that each quantity is
+    # the product of those of the two variables. A breakpoint meant for growth applied to the
+    # rate's axis as well, 5000 of its standard deviations out: the axis lost both tails of
+    # ∫ p_j² / p, the effective sample size came out up to 2 percent too large, and the design
+    # was flagged. An axis now takes only the breakpoints in its range.
+    growth, rate = (Normal(2, 1.5), Normal(1.5, 2.0)), (Normal(0.02, 0.01), Normal(0.025, 0.013))
+    reference = GaussianCopulaDistribution([growth[1], rate[1]], 0.0)
+    component = GaussianCopulaDistribution([growth[2], rate[2]], 0.0)
+    for points in (Float64[], [50.0], [-1e4, 1e4])
+        design = discretize(reference, [component], Quadrature(; breakpoints = points))
+        @test design.converged
+        @test ess(design, 1) ≈ ess(growth...) * ess(rate...) rtol = 1e-8
+    end
+    # Where a breakpoint is in the range of an axis, the axis takes it.
+    @test length(discretize(reference, [component], Quadrature(; breakpoints = [2.5])).β) >
+          length(discretize(reference, [component]).β)
+end
+
 @testitem "Joint: marginals whose tail probabilities underflow" tags = [:copula, :joint, :evaluation] setup = [JointSetup] begin
     using ScenarioSynthesis: _logccdf, _logcdf, _normal_score
 
@@ -190,11 +209,9 @@ end
     # mixture this happened as soon as the axis passed 8σ. For the tilts it happened past 38σ,
     # where components 1.38 times as wide as the reference take the axis. A component far wider
     # still takes it to 1e5, which a tilt on a score could not reach.
-    # (Not in the same design as the others: a far point skews their ESS, also in one variable.)
     second = Normal()
     for (first, parts) in ((mix, [Normal(0.5, 1.2), Normal(2, 1)]), (tilt(Normal(), 0.5 => 0.1), [Normal(0.1, 1.38)]),
-                           (tilt(Normal(), identity => 0.5), [Normal(0.6, 1.38)]),
-                           (tilt(Normal(), identity => 0.5), [Normal(0, 3e4)]))
+                           (tilt(Normal(), identity => 0.5), [Normal(0.6, 1.38), Normal(0, 3e4)]))
         design = discretize(GaussianCopulaDistribution([first, second], 0.0),
                             [GaussianCopulaDistribution([p, second], 0.0) for p in parts])
         @test design.converged
