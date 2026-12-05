@@ -15,9 +15,10 @@
 # Gauss–Legendre nodes on each piece of each axis, at most.
 const _GRID_ORDER = 8
 # A piece of an axis is used if it holds more than this share of one of the integrals of the
-# marginals, a node of the grid if it holds more than `_GRID_DROP_SHARE` of the mass of a density.
+# marginals. The nodes of a cell of the grid are kept if the cell holds more than
+# `_GRID_DROP_SHARE` times the tolerance of the mass of a density or of a misclassification rate.
 const _GRID_PIECE_SHARE = 1.0e-15
-const _GRID_DROP_SHARE = 1.0e-17
+const _GRID_DROP_SHARE = 1.0e-5
 # The design is flagged when a density does not integrate to one within this, or when the
 # outermost pieces hold more than this share of an integral.
 const _GRID_TOLERANCE = 1.0e-6
@@ -282,7 +283,8 @@ mutable struct _GridAccumulator
     q::Vector{Float64}                 # totals of the integrals of a cell's q
     far::Vector{Float64}               # of which on the outermost pieces
     C::Matrix{Float64}                 # ∫ p_j p_k / p, upper triangle
-    floor::Vector{Float64}             # log mass of a density below which a node is not kept
+    keep::Vector{Float64}              # what a cell must hold of an integral of q for its nodes to be kept
+    dropped::Vector{Float64}           # the integrals of q on the cells whose nodes were not kept
     nodecount::Int                     # nodes of the cells stored and of those still to store
     maxnodes::Int
     converged::Bool
@@ -305,9 +307,16 @@ function _grid_store!(acc::_GridAccumulator, cell::_GridCell)
         end
         acc.C[j, k] += total
     end
+    # The nodes are kept or dropped with their cell, on what it holds of the masses and of the
+    # misclassification rates. A rule on the mass at each node dropped the cells cut along the
+    # band where two densities cross: each cut leaves a node a quarter of its mass, and a rate of
+    # 1e-17 lives where no node holds 1e-17 of a mass.
+    if !any(m -> cell.q[m] > acc.keep[m], eachindex(cell.q))
+        acc.dropped .+= cell.q
+        return acc
+    end
     n1 = length(cell.p1.x)
     @inbounds for i in eachindex(lp)
-        any(c -> L[c][i] > acc.floor[c], 1:(K + 1)) || continue
         push!(acc.nodes, [cell.p1.x[(i - 1) % n1 + 1], cell.p2.x[(i - 1) ÷ n1 + 1]])
         push!(acc.β, exp(lp[i]))
         for j in 1:K
@@ -384,12 +393,20 @@ function discretize(reference::ContinuousMultivariateDistribution,
              for i in 1:m1, j in 1:m2]
     scale = zeros(3K + 2)
     foreach(cell -> scale .+= cell.q, cells)
+    # Masses and misclassification rates decide which nodes are kept; ∫ p_j² / p is summed over
+    # all of them (`C`).
+    keep = [1 + 2K < m < 3K + 2 ? Inf : _GRID_DROP_SHARE * method.rtol * scale[m] for m in eachindex(scale)]
     acc = _GridAccumulator(Vector{Float64}[], Float64[], Float64[], zeros(3K + 2), zeros(3K + 2), zeros(K, K),
-                           log.(_GRID_DROP_SHARE .* scale[1:(K + 1)]), n1 * n2, _GRID_MAX_ENTRIES ÷ (K + 1), true)
+                           keep, zeros(3K + 2), n1 * n2, _GRID_MAX_ENTRIES ÷ (K + 1), true)
     foreach(cell -> _grid_refine!(acc, ctx, cell, scale, 0), cells)
 
     totals, C = acc.q[1:(K + 1)], acc.C
     all(>(0), totals) || throw(ArgumentError("a density has no mass on the grid"))
+    # The nodes kept must hold the masses and the misclassification rates that the refinement
+    # judged, to the tolerance: they are what `emr` and the weights see.
+    for m in eachindex(acc.q)
+        isfinite(keep[m]) && acc.dropped[m] > method.rtol * acc.q[m] && (acc.converged = false)
+    end
     # The share of each integral on the outermost pieces says whether the grid reaches far enough:
     # the masses, the misclassification rates and the integrals ∫ p_j² / p that are finite. Those
     # of two variables can reach further out than those of each variable, for which the axes are
@@ -412,6 +429,6 @@ function discretize(reference::ContinuousMultivariateDistribution,
 
     converged &= acc.converged && all(t -> abs(t - 1) <= _GRID_TOLERANCE, totals) && edge <= _GRID_TOLERANCE
     converged ||
-        @warn "Quadrature in two variables did not reach its accuracy: a cell could not be refined further, a density does not integrate to one on the grid, or the outermost pieces still matter. The design is returned with `converged = false`." masses = totals outermost = edge
+        @warn "Quadrature in two variables did not reach its accuracy: a cell could not be refined further, the nodes kept miss part of a mass or a misclassification rate, a density does not integrate to one on the grid, or the outermost pieces still matter. The design is returned with `converged = false`." masses = totals outermost = edge
     return EvaluationDesign(acc.nodes, acc.β, M, mass, copy(mass), totals[1], C, converged)
 end

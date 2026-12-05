@@ -174,10 +174,11 @@ end
     using Logging
 
     # At correlation 0.99 two normal distributions a shift apart differ along a band about
-    # 1/|Σ⁻¹δ| wide, 0.024 for the first shift here, and the cells of the grid, cut for each
-    # variable alone, are many times wider. The grid had the misclassification rate 1.7 percent
-    # too low for the first shift, 4 percent for the second and 1.1 percent at 0.95, all with
-    # `converged = true`. Each cell is now compared with its four quarters and cut until they agree.
+    # 1/|Σ⁻¹δ| wide, 0.040 for the first shift here, and the cells of the grid, cut for each
+    # variable alone, are many times wider. The grid had the misclassification rate 0.45 percent
+    # too high for the first shift, 0.15 percent for the second and 2e-6 at 0.95, all with
+    # `converged = true` (with unit standard deviations: 1.7 percent, 4 percent and 1.1 percent).
+    # Each cell is now compared with its four quarters and cut until they agree.
     for (ρ, δ) in ((0.99, [0.3, -0.3]), (0.99, [0.5, -0.5]), (0.99, [0.3, 0.0]), (0.95, [1.0, -1.0]),
                    (-0.99, [0.3, 0.3]))
         reference = GaussianCopulaDistribution([Normal(0, 1), Normal(0, 2)], ρ)
@@ -206,6 +207,29 @@ end
         discretize(independent, [ridge])
     end
     @test !design.converged
+end
+
+@testitem "Joint: misclassification rates far below the masses" tags = [:copula, :joint, :evaluation] setup = [JointSetup] begin
+    using QuadGK
+
+    # The rate of two normal distributions of one variable Δ apart, by direct integration around
+    # the point where they cross: the integrand is φ(x) / (1 + exp(Δ²/2 − Δx)).
+    function normal_emr(Δ)
+        c = Δ / 2
+        f(x) = (t = Δ^2 / 2 - Δ * x; exp(logpdf(Normal(), x) - (t > 0 ? t + log1p(exp(-t)) : log1p(exp(t)))))
+        return quadgk(f, c - 60, c - 5, c - 1, c, c + 1, c + 5, c + 60; rtol = 1e-13)[1]
+    end
+    # At a strong correlation the rate of two shifted densities lives along the band where they
+    # cross, where the cells are cut, and a node of a cell cut d times holds 4⁻ᵈ of its mass. A rule
+    # on the mass at each node dropped them: rates of 1e-12, 5e-14 and 4e-17 came out 0.6 percent,
+    # 33 percent and 99.9 percent low, with `converged = true`, and a smaller `rtol` made it worse.
+    # The nodes are now kept with their cell, on the rates it holds as well as the masses.
+    for (ρ, δ) in ((0.99, [2.0, 0.0]), (0.995, [1.0, -1.0]), (0.999, [0.5, -0.5])), rtol in (1e-10, 1e-13)
+        reference = GaussianCopulaDistribution([Normal(0, 1), Normal(0, 2)], ρ)
+        design = discretize(reference, [location_shift(reference, δ)], Quadrature(; rtol))
+        @test design.converged
+        @test emr(design, 1) ≈ normal_emr(mahalanobis(δ, [1.0 2ρ; 2ρ 4.0])) rtol = 1e-8
+    end
 end
 
 @testitem "Joint: a breakpoint for one axis" tags = [:copula, :joint, :evaluation] setup = [JointSetup] begin

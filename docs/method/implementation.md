@@ -907,19 +907,30 @@ joint distributions in `montecarlo.jl`, `scenario.jl`, `synthesis.jl`, `plots.jl
   four quarters on the integrals of one variable (`_tracked`: masses, misclassification rates,
   $\int p_j^2/p$, the rate of the equal-weight mixture) and cuts it in four where they disagree
   by more than `rtol` of the total of an integral, eight times at most, within the limit of
-  $6\times10^7$ entries. Without this, at $\rho=0.99$ a shifted normal distribution had its
-  misclassification rate 1.7–4% too low and the design `converged = true`: the two densities
-  differ along a band about $1/|\Sigma^{-1}\delta|$ wide, 0.024 there, much narrower than the
-  pieces. Now it is within $10^{-9}$. Halves of a piece are computed once and shared by the
-  cells along it, the quarters are summed without being stored and built only when a cell is
-  cut, and marginals that several densities share have their terms computed once. Above the
-  median the normal score is taken from the upper tail directly (`_normal_score` computes the
-  lower one first). On the joint panel of [P2] no cell is cut, and 6,244 of 7,800 are
-  compared: the design takes 0.32 s instead of 0.14 s, the synthesis 1.5 s instead of 1.3 s;
-  results move by $10^{-13}$.
+  $6\times10^7$ entries. Without this, at $\rho=0.99$ a shifted normal distribution with unit
+  standard deviations had its misclassification rate 1.7–4% too high and the design
+  `converged = true`: the two densities differ along a band about $1/|\Sigma^{-1}\delta|$ wide,
+  0.024 there, much narrower than the pieces. Now it is within $10^{-9}$. Halves of a piece are
+  computed once and shared by the cells along it, the quarters are summed without being stored
+  and built only when a cell is cut, and marginals that several densities share have their
+  terms computed once. Above the median the normal score is taken from the upper tail directly
+  (`_normal_score` computes the lower one first). On the joint panel of [P2] no cell is cut, and
+  6,244 of 7,800 are compared: the design takes 0.32 s instead of 0.14 s, the synthesis 1.5 s
+  instead of 1.3 s; results move by $10^{-13}$.
+- **Nodes kept.** The cross moments are summed over all nodes; the nodes themselves, which are
+  what `emr` and the weights see, are kept with their cell if it holds more than $10^{-5}$
+  times `rtol` of a mass or of a misclassification rate. The first version of the cells kept a
+  node if it held $10^{-17}$ of a mass. Along the band the cells are cut, each cut leaves a
+  node a quarter of its mass, and when the two densities are far apart the rate lives where no
+  node holds that much: rates of $10^{-12}$, $5\times10^{-14}$ and $4\times10^{-17}$ ($\rho$
+  of 0.99, 0.995 and 0.999) came out 0.6%, 33% and 99.9% low with `converged = true`, and a
+  smaller `rtol` made it worse. The effective sample sizes and the weights did not move.
+  `converged` is now also false when the cells dropped hold more than `rtol` of a mass or a
+  rate.
 - **What the grid does not guarantee.** The axes reach as far as the integrals of the marginals
   need. `converged` is false, with a warning, when a cell still disagrees with its quarters
-  after eight cuts or the limit is reached, when a density does not integrate to one within
+  after eight cuts or the limit is reached, when the cells dropped hold more than `rtol` of a
+  mass or a misclassification rate, when a density does not integrate to one within
   $10^{-6}$, or when the outermost pieces hold more than that share of a mass, a
   misclassification rate or a finite $\int p_j^2/p$. The grid is not extended beyond the axes:
   a component at correlation 0.99 against independent variables has $\int p_j^2/p$ along the

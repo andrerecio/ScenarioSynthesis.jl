@@ -1522,17 +1522,20 @@ designs of one variable.
   the integrals $\int p_{j,k}^2/p_k$ of the marginals have converged, and extended into the
   tails as far as those integrals need. The nodes are the pairs of Gauss–Legendre points of the
   pieces, at most 8 a piece.
-- **Cross moments.** $C_{jk}=\int p_jp_k/p$ is summed in logs over all nodes, before those with
-  no mass are dropped.
+- **Cross moments.** $C_{jk}=\int p_jp_k/p$ is summed in logs over all nodes. The nodes of a
+  cell (below) are then kept only if it holds more than $10^{-5}$ times the tolerance of the
+  mass of a density or of a misclassification rate. The rate counts: when two densities are far
+  apart it lives along the band where they cross, in cells cut several times, and no node there
+  holds a measurable share of any mass.
 - **Divergence.** $1+\chi^2(p_j\,\|\,p)=\int p_j^2/p$ cannot decrease when a variable is added
   (data-processing inequality for the $\chi^2$ divergence). If the integral for one marginal is
   infinite, the joint one is, and $C_{jj}$ is set to infinity: an effective sample size of
   exactly 0, as in one variable.
 - **Cells.** The pieces are chosen for the marginals, and the joint densities can change much
   faster than those. Two normal distributions with correlation $\rho$ and a shift $\delta$
-  between them differ along a band about $1/|\Sigma^{-1}\delta|$ wide: 0.024 for
-  $\rho=0.99$, standard deviations 1 and 2 and $\delta=(0.3,-0.3)$, many times narrower than
-  the pieces. Each cell of the grid, a piece of each axis, is therefore compared with its four
+  between them differ along a band about $1/|\Sigma^{-1}\delta|$ wide: 0.040 for
+  $\rho=0.99$, standard deviations 1 and 2 and $\delta=(0.3,-0.3)$ (0.024 with unit standard
+  deviations), many times narrower than the pieces. Each cell of the grid, a piece of each axis, is therefore compared with its four
   quarters on the same integrals as a piece in one variable (masses, misclassification rates,
   $\int p_j^2/p$, the misclassification rate of the equal-weight mixture) and cut in four
   until the two agree within the tolerance relative to the total of each integral, eight times
@@ -1544,17 +1547,22 @@ designs of one variable.
   either marginal integral has died out. The design is flagged as not converged, not extended,
   when a density does not integrate to one on the grid within $10^{-6}$, when the outermost
   pieces hold more than that share of a mass, a misclassification rate or a finite
-  $\int p_j^2/p$, or when a cell still disagrees with its quarters after eight cuts.
+  $\int p_j^2/p$, when a cell still disagrees with its quarters after eight cuts, or when the
+  cells whose nodes are dropped hold more than the tolerance of a mass or a misclassification
+  rate.
 
 *(Own check.)* For two normal distributions with common covariance and Mahalanobis distance
 $\Delta$ the effective sample size is $e^{-\Delta^2}$ and the misclassification rate that of
-$N(0,1)$ against $N(\Delta,1)$. At $\rho=0.5$ the grid gives both to $10^{-14}$. At
-$\rho=0.99$ without the cells it had the misclassification rate 1.7% too low for the shift
-above and 4% for $\delta=(0.5,-0.5)$, 1.1% at $\rho=0.95$ for $\delta=(1,-1)$, all flagged as
-converged. With them, both quantities are within $10^{-8}$ for these shifts and others up to
-$\rho=0.9999$; there $\delta=(0.3,-0.3)$ puts the densities 32 standard deviations apart, a
-misclassification rate of $10^{-58}$ that eight cuts do not resolve, and the design is
-flagged. For the table of [§13.4](#134-published-results) 6,244 of the 7,800 cells are
+$N(0,1)$ against $N(\Delta,1)$. At $\rho=0.5$ the grid gives both to $10^{-14}$. Without the
+cells, at $\rho=0.99$ and with unit standard deviations, it had the misclassification rate
+1.7% too high for $\delta=(0.3,-0.3)$ and 4% for $\delta=(0.5,-0.5)$, 1.1% at $\rho=0.95$ for
+$\delta=(1,-1)$, all reported as converged (with standard deviations 1 and 2: 0.45%, 0.15% and
+$2\times10^{-6}$). With them, both quantities are within $10^{-8}$ for these shifts and others
+up to $\rho=0.999$, down to a misclassification rate of $3\times10^{-63}$ for
+$\delta=(1,-1)$. At $\rho=0.9999$ each density lies along a ridge 0.014 wide in the normal
+scores, which eight cuts do not resolve: the masses are $2\times10^{-10}$ off and the design is
+flagged. There $\delta=(0.3,-0.3)$ puts the densities 32 standard deviations apart, and their
+misclassification rate of $4\times10^{-57}$ still comes out within $2\times10^{-8}$. For the table of [§13.4](#134-published-results) 6,244 of the 7,800 cells are
 compared and none is cut: the grid has 443,000 nodes, takes a third of a second, and its
 results move by $10^{-13}$.
 

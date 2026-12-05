@@ -52,8 +52,10 @@ the grid is therefore compared with its four quarters, on the masses, the miscla
 rates, the integrals ``∫ p_j² / p`` and the misclassification rate of the equal-weight mixture,
 and cut in four until the two agree within `rtol` of the total of each (eight times at most).
 At correlation 0.99 this takes the misclassification rate of a shifted normal distribution
-from 1–4% off to `1e-9`. `converged` is false, with a warning, when a cell still disagrees
-after eight cuts, when a density does not integrate to one within `1e-6`, or when the
+from 1–4% off to `1e-9`. The nodes of a cell are kept if it holds more than `1e-5 * rtol` of
+a mass or of a misclassification rate. `converged` is false, with a warning, when a cell still
+disagrees after eight cuts, when the cells dropped hold more than `rtol` of a mass or a
+misclassification rate, when a density does not integrate to one within `1e-6`, or when the
 outermost pieces hold more than that share of a mass, a misclassification rate or a finite
 ``∫ p_j² / p``: such an integral can reach much further out in two variables than in either
 alone (a component at correlation 0.99 against independent variables), and the grid does not
