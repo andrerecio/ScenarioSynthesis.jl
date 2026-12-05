@@ -354,7 +354,10 @@ end
     @test size(result.published) == size(result.exact) == (rows, 3)
     @test size(result.sampled) == (rows, 3, runs)
     @test result.names[[1, 3, rows]] == ["Baseline", "Credit crunch", "Synthesis"]
-    @test result.sampled[:, :, 1] != result.sampled[:, :, 2]            # two different samples
+    # Two different samples. Not `!=`: the synthesis has no weight (NaN), and NaN != NaN, so
+    # `!=` would hold for two identical tables. `isequal` takes NaN as equal to NaN.
+    @test !isequal(result.sampled[:, :, 1], result.sampled[:, :, 2])
+    @test result.sampled[:, 1:2, 1] != result.sampled[:, 1:2, 2]        # no blanks there
     @test result.residual ≈ 0.5 - result.exact[rows, 2]
     @test sum(result.mle) ≈ 1
 

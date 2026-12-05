@@ -255,7 +255,10 @@ end
     @test size(result.published) == size(result.exact) == size(result.sampled) == (rows, 8)
     @test size(result.authors) == (rows, 8, runs)
     @test result.names[[1, K, rows]] == ["Baseline", "Backstop", "Synthesis (posterior mode)"]
-    @test result.authors[:, :, 1] != result.authors[:, :, 2]            # two different samples
+    # Two different samples. Not `!=`: the tables have blanks (NaN), and NaN != NaN, so `!=`
+    # would hold for two identical tables. `isequal` takes NaN as equal to NaN.
+    @test !isequal(result.authors[:, :, 1], result.authors[:, :, 2])
+    @test result.authors[1:K, :, 1] != result.authors[1:K, :, 2]        # no blanks there
 
     # Tolerances by column: percentiles, ET%, IS%, EMR and the two sets of weights. They are
     # several times the largest error seen over thirty runs of this size.
