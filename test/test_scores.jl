@@ -92,6 +92,47 @@ end
     @test tilting_ess(recession) ≈ tilting_ess(tilt(BASELINE, 0.8 => 0.0)) rtol = 1e-9
 end
 
+@testitem "Tilting on scores: indicators of narrow intervals" tags = [:tilting, :scores] setup = [ScoresSetup] begin
+    # The tilt on the indicator of (a, b] is the tilt on two percentiles, in closed form.
+    function exact_band(baseline, a, b, m)
+        P = cdf(baseline, b) - cdf(baseline, a)
+        below = cdf(baseline, a) * (1 - m) / (1 - P)
+        return tilt(baseline, [below, below + m] => [a, b])
+    end
+
+    # Both ends within one eighth of a gap between two knots: neither was found, and the
+    # distribution function was wrong by 0.12 and not monotone.
+    d = tilt(BASELINE, (y -> 1.62 < y <= 1.72) => 0.15)
+    exact = exact_band(BASELINE, 1.62, 1.72, 0.15)
+    @test 1.62 in d.knots && 1.72 in d.knots
+    ys = 1.0:0.01:3.0
+    @test within([cdf(d, y) for y in ys], [cdf(exact, y) for y in ys], 1e-10)
+    narrow = tilt(Normal(), (y -> 0.2 < y <= 0.25) => 0.051)
+    @test cdf(narrow, quantile(narrow, 0.75)) ≈ 0.75 atol = 1e-10
+    band = tilt(Normal(), (y -> 0.3 < y <= 0.35) => 0.0946)
+    @test mean(band) ≈ mean(exact_band(Normal(), 0.3, 0.35, 0.0946)) atol = 1e-9
+    @test emr(Normal(), band) ≈ emr(Normal(), exact_band(Normal(), 0.3, 0.35, 0.0946)) atol = 1e-9
+    # An interval that starts at a knot, the median of the baseline, and ends within one step.
+    atknot = tilt(Normal(), (y -> 0.0 < y <= 0.01) => 0.05)
+    @test 0.01 in atknot.knots
+    @test cdf(atknot, 0.01001) ≈ cdf(exact_band(Normal(), 0.0, 0.01, 0.05), 0.01001) atol = 1e-10
+
+    # Intervals at many places, some narrower than the steps of the search for jumps: the tilt is
+    # right, or it is refused with the reason; never wrong without a word.
+    for baseline in (Normal(), BASELINE), w in (0.05, 0.02, 0.003), c in range(-1.5, 2.5; length = 17)
+        outcome = try
+            d = tilt(baseline, (y -> c < y <= c + w) => 0.05)
+            exact = exact_band(baseline, c, c + w, 0.05)
+            ys = [collect(range(c - 2, c + w + 2; length = 201)); c - 1e-5; c + 1e-5; c + w - 1e-5; c + w + 1e-5]
+            within([cdf(d, y) for y in ys], [cdf(exact, y) for y in ys], 1e-9) ? :right : :wrong
+        catch e
+            e isa ArgumentError || e isa ErrorException || rethrow()
+            :refused
+        end
+        @test outcome in (:right, :refused)
+    end
+end
+
 @testitem "Tilting on scores: the tilted distribution" tags = [:tilting, :scores] setup = [ScoresSetup] begin
     using StableRNGs
 

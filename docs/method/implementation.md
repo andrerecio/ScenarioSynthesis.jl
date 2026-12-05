@@ -344,9 +344,23 @@ constraint on/off cost nothing once the masses exist.
   the scores' standard deviations, so linear dependence is a test on correlations.
 - **Jumps are found, not asked for.** An adaptive rule does not see a jump that falls between its
   nodes close to an end of a piece: the median of a tilt on an indicator came out wrong by
-  $2\times10^{-4}$ before this. Every eighth of a gap between two knots across which a score
-  changes is halved down to two neighbouring numbers; a change that has not shrunk is a jump.
-  `breakpoints` remains for kinks and for two jumps closer than that.
+  $2\times10^{-4}$ before this. Each gap between two knots is looked at in 64 steps, from just
+  inside its ends. A stretch across which a score changes is halved down to two neighbouring
+  numbers; a change that has not shrunk is a jump. The stretches halved are the eighths of the
+  gap (one jump each, however small next to a smooth change) and the steps whose change is more
+  than four times a neighbour's (the jumps that stand out, one in each step). With eighths alone,
+  the two ends of an interval in one eighth (0.13 baseline scales) went unseen, and the
+  distribution function was wrong by 0.12. Over 574 intervals of widths 0.001–0.1 on a normal and
+  on the Dec-2007 baseline, 61 came out wrong without a word before this, 1 after (narrower than
+  a step, 0.016 scales, and starting $2\times10^{-15}$ above a knot); the others are right or
+  refused. The search costs 0.02–0.16 ms a tilt.
+- **What the search misses is looked for.** Each finite piece between knots is integrated in one
+  and in eighths, and the two must agree to $10^{-8}$; the total must also be 1 to $10^{-6}$, as
+  integrated in the search for $\tau$. Two jumps in one step leave a stretch that quadrature sees
+  or misses depending on where its nodes fall, and a disagreement refuses the tilt with an error
+  that asks for `breakpoints`. Most intervals narrower than a step are refused anyway, as a score
+  that is constant under the baseline. `breakpoints` remains for kinks and for two jumps in one
+  step.
 - **Existence** (methodology §6.3). A candidate step is accepted only where the integral is
   finite, decided by the tail of the log integrand at distances $10^{50}$ and $10^{100}$ baseline
   spreads (nearer if the scores cannot be evaluated there). Refusals carry the reason: tails too

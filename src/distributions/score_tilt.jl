@@ -113,32 +113,63 @@ function _integrable(baseline, scores::Vector{Any}, τ::Vector{Float64}, cuts::V
            (cuts[end] < Inf || _integrable_end(baseline, scores, τ, centre, spread, 1))
 end
 
-# Points between the knots at which a score jumps. Wherever a score changes across a stretch, the
-# stretch is halved, keeping the half with the larger change, down to two neighbouring numbers: a
-# change that has not shrunk with the stretch is a jump. One jump is found in each eighth of the
-# gap between two knots; others need `breakpoints`.
+# Points between the knots at which a score jumps. Each gap between two knots is looked at in
+# `_JUMP_STEPS` even steps. A stretch across which a score changes is halved, keeping the half
+# with the larger change, down to two neighbouring numbers: a change that has not shrunk with the
+# stretch is a jump, and one that has shrunk a millionfold is not. The stretches halved are
+#
+# - each eighth of the gap: one jump in each, however small next to the change of a smooth score
+#   across the eighth;
+# - each step whose change is more than four times that of one of its neighbours: the jumps that
+#   stand out of the smooth part of a score, such as the two ends of an interval, down to one in
+#   each step.
+#
+# The ends of a gap are looked at just inside it: what a score does at a knot itself does not
+# matter, and an interval that starts at a knot is seen there. Two jumps in one step, such as the
+# ends of an interval narrower than it, are not found; the tabulation of the tilt checks for what
+# they leave behind (`_tabulate`), and `breakpoints` are the way to point them out. With eighths
+# alone, an interval 0.13 baseline scales wide could go unseen, and the distribution function
+# came out wrong by 0.12.
+const _JUMP_STEPS = 64
+
 function _jumps(scores::Vector{Any}, knots::Vector{Float64})
     found = Float64[]
+    points = zeros(_JUMP_STEPS + 1)
+    values = zeros(_JUMP_STEPS + 1)
     for s in scores, i in 1:(length(knots) - 1)
-        grid = range(knots[i], knots[i + 1]; length = 9)
-        for j in 1:8
-            lo, hi = grid[j], grid[j + 1]
-            flo, fhi = _score(s, lo), _score(s, hi)
-            change = abs(fhi - flo)
-            (isfinite(change) && change > 0) || continue
-            while true
-                mid = (lo + hi) / 2
-                lo < mid < hi || break
-                fmid = _score(s, mid)
-                if abs(fmid - flo) >= abs(fhi - fmid)
-                    hi, fhi = mid, fmid
-                else
-                    lo, flo = mid, fmid
-                end
-            end
-            abs(fhi - flo) > 1.0e-6 * change && push!(found, lo)
+        nextfloat(knots[i]) < prevfloat(knots[i + 1]) || continue
+        points .= range(knots[i], knots[i + 1]; length = _JUMP_STEPS + 1)
+        points[1], points[end] = nextfloat(knots[i]), prevfloat(knots[i + 1])
+        for j in eachindex(values)
+            values[j] = _score(s, points[j])
+        end
+        eighth = _JUMP_STEPS ÷ 8
+        for j in 1:eighth:(_JUMP_STEPS - eighth + 1)
+            _bisect_jump!(found, s, points[j], points[j + eighth], values[j], values[j + eighth])
+        end
+        change(j) = 1 <= j <= _JUMP_STEPS ? abs(values[j + 1] - values[j]) : 0.0
+        for j in 1:_JUMP_STEPS
+            change(j) > 4 * min(change(j - 1), change(j + 1)) &&
+                _bisect_jump!(found, s, points[j], points[j + 1], values[j], values[j + 1])
         end
     end
+    return found
+end
+
+function _bisect_jump!(found::Vector{Float64}, s, lo::Float64, hi::Float64, flo::Float64, fhi::Float64)
+    change = abs(fhi - flo)
+    (isfinite(change) && change > 0) || return found
+    while abs(fhi - flo) > 1.0e-6 * change
+        mid = (lo + hi) / 2
+        lo < mid < hi || break
+        fmid = _score(s, mid)
+        if abs(fmid - flo) >= abs(fhi - fmid)
+            hi, fhi = mid, fmid
+        else
+            lo, flo = mid, fmid
+        end
+    end
+    abs(fhi - flo) > 1.0e-6 * change && push!(found, lo)
     return found
 end
 
@@ -202,15 +233,18 @@ function _solve_tilt(baseline, scores::Vector{Any}, m::Vector{Float64}, cuts::Ve
     return _no_tilt("the search for the tilting vector did not converge in $_TILT_MAXITER iterations; the targets are probably out of reach")
 end
 
-# Mass of the tilt on (a, b): the baseline density times exp(τ's − log normaliser).
-function _tilt_mass(baseline, scores::Vector{Any}, τ::Vector{Float64}, lognorm::Float64, a::Float64, b::Float64)
-    a < b || return 0.0
-    value, _ = quadgk(a, b; rtol = 1.0e-10) do y
+# Mass of the tilt on (a, b): the baseline density times exp(τ's − log normaliser); with its
+# error estimate in `_tilt_piece`.
+function _tilt_piece(baseline, scores::Vector{Any}, τ::Vector{Float64}, lognorm::Float64, a::Float64, b::Float64)
+    a < b || return 0.0, 0.0
+    return quadgk(a, b; rtol = 1.0e-10) do y
         lp = logpdf(baseline, y)
         lp == -Inf ? 0.0 : exp(_score_exponent(scores, τ, y) - lognorm + lp)
     end
-    return value
 end
+
+_tilt_mass(baseline, scores::Vector{Any}, τ::Vector{Float64}, lognorm::Float64, a::Float64, b::Float64) =
+    first(_tilt_piece(baseline, scores, τ, lognorm, a, b))
 
 # Effective sample size of the tilt relative to its baseline: 1 / ∫ p_j² / p_0, zero when the
 # integral is infinite. That is decided by the tail test on 2τ, as for the tilt itself, and by
@@ -337,10 +371,29 @@ end
 
 # The tilt with the mass of each piece between `knots` tabulated from both ends; its effective
 # sample size is left out.
+#
+# Each finite piece is integrated in one and in eighths, and the two must agree. A score that
+# jumps twice within one step of `_jumps` leaves a stretch that quadrature sees or misses
+# depending on where its nodes fall; the distribution function, which cuts the piece anywhere,
+# may then miss it, without a sign. The disagreement is that sign.
 function _tabulate(baseline, scores::Vector{Any}, targets::Vector{Float64}, τ::Vector{Float64},
                    lognorm::Float64, knots::Vector{Float64})
     cuts = [Float64(minimum(baseline)); knots; Float64(maximum(baseline))]
-    mass = [_tilt_mass(baseline, scores, τ, lognorm, cuts[i], cuts[i + 1]) for i in 1:(length(cuts) - 1)]
+    mass = zeros(length(cuts) - 1)
+    for i in eachindex(mass)
+        a, b = cuts[i], cuts[i + 1]
+        mass[i], err = _tilt_piece(baseline, scores, τ, lognorm, a, b)
+        (isfinite(a) && isfinite(b)) || continue
+        steps = range(a, b; length = 9)
+        parts, parts_err = 0.0, 0.0
+        for j in 1:8
+            value, e = _tilt_piece(baseline, scores, τ, lognorm, steps[j], steps[j + 1])
+            parts += value
+            parts_err += e
+        end
+        abs(mass[i] - parts) <= 1.0e-8 * max(mass[i], parts) + 10 * (err + parts_err) ||
+            error("the tilted density integrates to $(mass[i]) between $a and $b in one piece and to $parts in eighths: a score has jumps or spikes that were not found, such as the two ends of an interval too narrow to be seen between the knots. Give them as `breakpoints`")
+    end
     total = sum(mass)
     abs(total - 1) <= 1.0e-6 ||
         error("the tilted density integrates to $total instead of 1; the scores may have jumps or spikes that were not found and need `breakpoints`")
