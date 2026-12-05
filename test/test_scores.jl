@@ -571,7 +571,14 @@ end
     # gave 0 for every tilt of these baselines.
     for (baseline, c) in ((Uniform(1e5, 1e5 + 1), 1e5 + 0.5), (1000 + 0.01 * Beta(2.0, 2.0), 1000.005),
                           (truncated(Normal(1e4, 0.01), 1e4 - 0.03, 1e4 + 0.03), 1e4 + 0.005))
-        @test tilting_ess(tilt(baseline, (y -> y > c) => 0.3)) ≈ indicator_ess(baseline, c, 0.3) rtol = 1e-8
+        @test tilting_ess(tilt(baseline, (y -> y > c) => 0.3)) ≈ indicator_ess(baseline, c, 0.3) rtol = 1e-9
+    end
+    # Narrow as well: what lies within 2^20 units in the last place of the end (1.5e-5 here) was
+    # taken as a power of the distance from it, 9% short for a density that is finite at the end,
+    # and the effective sample size came out up to 2e-3 too large.
+    narrow = truncated(Normal(1e5, 1e-3), 1e5 - 3e-3, 1e5 + 3e-3)
+    for (c, p) in ((1e5, 0.3), (1e5 - 2.7e-3, 0.5))
+        @test tilting_ess(tilt(narrow, (y -> y > c) => p)) ≈ indicator_ess(narrow, c, p) rtol = 1e-9
     end
     # A jump of the score between the two points of that test, close to the end: it read as a rise
     # towards the end, and gave 0. Next to the end of Beta(0.8, 0.8) at 1, where its density is

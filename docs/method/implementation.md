@@ -460,9 +460,13 @@ constraint on/off cost nothing once the masses exist.
   density is infinite, and where an eighth
   cannot be integrated: next to the end at 1 of Beta(1/2, 1/2) a piece is a hundred units wide,
   QuadGK met the infinite density in its eighths, and the tilt stopped with a `DomainError`, on
-  bounded scores too. There the piece itself, in the outcome, comes out 3% short ($4\times10^{-9}$),
-  and the tilt is good to a few times $10^{-9}$. `breakpoints` remains for kinks and for jumps the
-  search does not find.
+  bounded scores too. The piece itself is integrated in the logarithm of the distance to the end
+  (below). In the outcome it came out 3% short ($4\times10^{-9}$), and the tilt of Beta(1/2, 1/2)
+  to a mean of 0.95 had a total mass of $1+1.6\times10^{-8}$; it is 1 to $10^{-11}$ now. The
+  search for $\tau$ still integrates in the outcome up to such an end, so the targets are met
+  less closely there: to $3\times10^{-9}$ for an indicator or a mean on Beta(1/2, 1/2), to
+  $4\times10^{-7}$ for an indicator of the last $10^{-9}$ below 1 on Beta(0.8, 0.8).
+  `breakpoints` remains for kinks and for jumps the search does not find.
 - **Existence** (methodology §6.3). A candidate step is accepted only where the integral is
   finite, decided by the tail of the log integrand at distances $10^{50}$ and $10^{100}$ baseline
   spreads (nearer if the scores cannot be evaluated there). Refusals carry the reason: tails too
@@ -480,9 +484,19 @@ constraint on/off cost nothing once the masses exist.
 - **Effective sample size** relative to the baseline, $1/\int p_j^2/p_0$. It is 0 when the tail
   test refuses $2\tau$; when the same test refuses it at a finite end of the support, where the
   logarithm of the integrand plus that of the distance from the end must fall towards the end,
-  by a margin (between $10^{-50}$ and $10^{-100}$ spreads from an end at 0, as close as the
-  numbers allow elsewhere); or when the integrand does not fall where its tail is cut
-  ($10^{140}$); and only then. Without the test at a finite end, a gamma baseline tilted on
+  by a margin; or when the integrand does not fall where its tail is cut ($10^{140}$, or where
+  outcomes are no longer told apart next to a finite end); and only then. The test at a finite
+  end looks between the end and the knot nearest to it, on the scale of that end: as close to
+  the end as outcomes are told apart there, or $10^{-100}$ of the way to the knot, and halfway
+  from there to the knot in the logarithm of the distance; where the knot is too close to the
+  end for that, the integral decides. Placed on the span of all the knots, it gave 0 for every
+  tilt of a baseline far from 0 relative to its width (Uniform($10^5$, $10^5+1$), a truncated
+  normal at $10^4$), for a gamma moved to 1000 with a breakpoint at $10^6$ (0.087), and for an
+  indicator of the last $10^{-8}$ below 1, whose jump fell between its two points. Shifted by
+  $10^5$ or $-10^4$, scaled by $10^{-3}$ or $10^3$, uniform, Beta(2, 2), gamma, exponential and
+  truncated normal baselines now keep the effective sample size of an indicator tilt to
+  $10^{-10}$, and gamma and Beta(2, 3) baselines that of a mean tilt. Without the test at a
+  finite end, a gamma baseline tilted on
   $\log y$ to half its shape or less, where $\int p_j^2/p_0$ is infinite at 0, had 1, or a
   number between $10^{-195}$ and $5\times10^{-4}$, with no more than a warning. Beyond the outer
   knots the integral is taken in the logarithm of the distance, as for the moments: near the
@@ -491,7 +505,11 @@ constraint on/off cost nothing once the masses exist.
   had 0 in place of 0.0370. Towards a finite end it is taken in the logarithm of the distance
   from the end, down to where outcomes are told apart to six digits ($10^{-300}$ from 0,
   $2\times10^{-10}$ from 1, $10^{-7}$ from 1000); what lies beyond is added from the rate of decay
-  there, and knots closer to the end are left out. At an end at 1000 the piece below a tilt's
+  there where the integrand grows towards the end, and integrated in the outcome where it stays
+  bounded; knots closer to the end are left out. Taken from the rate of decay, as a power of the
+  distance, that last piece was 9% short for a truncated normal of width 0.001 at $10^5$, whose
+  density changes over the $1.5\times10^{-5}$ it spans, and its effective sample size came out up
+  to $2\times10^{-3}$ too large. At an end at 1000 the piece below a tilt's
   $10^{-11}$ quantile, $4\times10^{-8}$ from the end and integrated in the outcome, had the
   effective sample size near its edge 5% off; it is now within $2\times10^{-6}$. The integrand
   is scaled by the largest value met, so a tilt far from its baseline gives a number that
@@ -518,7 +536,9 @@ constraint on/off cost nothing once the masses exist.
   inside the knot. A power tail is a straight line there. Counted from the knot, the error was
   relative to the probability beyond the knot, and quantiles below $10^{-18}$ were arbitrary.
   Searched over $y$, they took the error of $F$ (below), and towards an end at 0 the search
-  stopped at $4\times10^{-132}$.
+  stopped at $4\times10^{-132}$. Towards a finite end it goes no closer than $10^{-300}$ to an
+  end at 0 and two units in the last place to any other, and extrapolates along the line from
+  there; a quantile closer to the end rounds to it, or to a subnormal number.
 - Beyond the outermost knot towards an infinite end, the tail is $\log p(y)+\log\int p/p(y)$,
   whatever its size: over the distance from $y$ in units of the length over which the density
   falls by a factor $e$ there, or over the logarithm of that distance for a tail that falls like
@@ -528,11 +548,32 @@ constraint on/off cost nothing once the masses exist.
   the $10^{-200}$ quantile of a tilt on tanh of it was $1.2\times10^{54}$ for
   $3.3\times10^{66}$. $F$ also underflowed where $\log F$ did not (0 for
   $1.1\times10^{-270}$, a log score on a Student-$t$ with five degrees of freedom).
+- Beyond the outermost knot towards a finite end where the baseline density is infinite
+  (Beta(1/2, 1/2), Arcsine, a gamma of shape below 1), the probability is integrated in the
+  logarithm of the distance to the end, down to where outcomes are told apart to six digits
+  ($10^{-300}$ from 0, $2\times10^{-10}$ from 1), with what lies beyond added from the rate of
+  decay; closer to the end than that, it follows the power of the distance the density follows
+  there. So is the mass of the outermost piece. In the outcome, QuadGK met the end itself:
+  `cquantile` of an indicator tilt on Beta(1/2, 1/2) or Arcsine from $10^{-9}$ down, `cdf`
+  within $10^{-14}$ of 1, and so `discretize`, `emr` and `synthesize` with such a tilt, stopped
+  with a `DomainError`, and so did the quantiles of a mean tilt of Gamma(0.3) from $10^{-97}$
+  down and its `cdf` at $5\times10^{-324}$; $F$ of that tilt was $8\times10^{-8}$ off at
+  $10^{-300}$ and 6% off at $10^{-320}$. Towards other finite ends the probability is integrated
+  in the outcome, and next to an end at 1 it loses relative accuracy: for an indicator tilt on
+  Beta(1/2, 2), whose density falls to 0 at 1, $3\times10^{-5}$ at $10^{-13}$ from 1, 1% at
+  $10^{-15}$ and 10% at the last number below 1. So does a probability between the two
+  outermost knots, also integrated in the outcome: for an indicator tilt on Beta(1/2, 1/2),
+  $10^{-6}$ at $10^{-12}$ from 1 and $10^{-5}$ at $10^{-13}$ (1.4% before, with the outermost
+  piece 3% short).
 - Against exact answers in the far tails (tilts on tanh of Student-$t$ baselines with three and
   five degrees of freedom, which beyond $|y|=20$ are the baseline times a constant; mean tilts
-  of an exponential and of gammas, which are exponentials and gammas), $F$ and the quantiles
-  agree to $10^{-9}$ down to $u=10^{-300}$, or round to the end of the support where the exact
-  ones do. Not handled: outcomes beyond those at which the baseline's density is a number
+  of an exponential and of gammas of shape 0.3 to 2, which are exponentials and gammas), $F$
+  and the quantiles agree to $10^{-9}$ down to $u=10^{-300}$, or round to the end of the support
+  where the exact ones do; among the subnormal numbers a quantile is within one of them of the
+  exact one, and $\log F$ is good to $10^{-10}$ down to $5\times10^{-324}$. Indicator tilts on
+  Beta(1/2, 1/2) and Arcsine agree to $10^{-8}$, the accuracy of the tilt itself there, except
+  between the two outermost knots next to 1 (above); their quantiles towards 1 round to 1 from
+  $10^{-9}$. Not handled: outcomes beyond those at which the baseline's density is a number
   ($1.3\times10^{154}$ for a Student-$t$). A Cauchy baseline loses $7\times10^{-5}$ of its tail
   at $10^{150}$, and its quantiles below about $10^{-153}$ come out short, none beyond
   $1.3\times10^{154}$. At the outermost knot $F$
@@ -547,9 +588,13 @@ constraint on/off cost nothing once the masses exist.
   ms on a Student-$t$ baseline with three degrees of freedom (0.6–0.9); 1.6–4.3 ms on a
   skew-$t$ baseline with 2.05 or three degrees of freedom and for a log score on a Student-$t$
   with five (1.3–2.8), most of the difference in the quantiles of the tilt added as knots and
-  the rest in the check in eighths; 7–8 ms on a Cauchy baseline (6.5–8.8). On a skew-$t$
-  baseline a distribution-function value beyond the outermost knot takes about 0.013 ms, and a
-  quantile 0.02–0.1 ms, down to $10^{-300}$ (up to 0.7 s there before). The Dec-2007 synthesis
+  the rest in the check in eighths; 7–8 ms on a Cauchy baseline (6.5–8.8). A
+  distribution-function value beyond the outermost knot takes about 0.015 ms on the Dec-2007
+  baseline. A far quantile, from $10^{-20}$ down to $10^{-300}$, takes 0.07–0.12 ms there,
+  0.15–0.3 ms on skew-$t$ baselines with 2.05 or three degrees of freedom, and 0.03–0.16 ms for
+  a gamma of shape 1/2 tilted to a mean; in version 0.3.0 they took about 0.05 ms and were
+  wrong (a tanh tilt on a Student-$t$ with three degrees of freedom gave
+  $-1.1\times10^{7}$ for $-3.3\times10^{66}$ at $10^{-200}$). The Dec-2007 synthesis
   with one such scenario added takes 0.015 s, against 0.012 s without it (the densities fitted
   beforehand).
 - In the evaluators: the quadrature mesh takes the tilt's knots and quantiles; the Monte Carlo
@@ -558,7 +603,12 @@ constraint on/off cost nothing once the masses exist.
   mean and variance on a normal baseline, also when the tilt is a hundred times narrower than the
   baseline or thirty standard deviations away, the gamma and Laplace families. The effective
   sample size at a finite end: gamma and beta baselines tilted on $\log y$ or $\log(1-y)$ to
-  $10^{-8}$, and exactly 0 where it is; Beta(1/2, 1/2) tilted on its mean to $10^{-7}$.
+  $10^{-8}$, and exactly 0 where it is; Beta(1/2, 1/2) tilted on its mean to $10^{-7}$;
+  indicators on Uniform($10^5$, $10^5+1$), on $1000+0.01\,$Beta(2, 2), on truncated normals of
+  width 0.01 at $10^4$ and 0.001 at $10^5$, and of the last $10^{-8}$ or $10^{-7}$ below 1 on
+  Uniform(0, 1), to $10^{-9}$;
+  Gamma(3, 0.1) moved to 1000 and tilted on $\log(y-1000)$ to shape 1.6, with a breakpoint at
+  $10^6$ or not, to $2\times10^{-6}$.
 - Not done: scores of several variables (M9); a starting point other than $\tau=0$, needed only
   when the scores have no variance under the baseline but the tilt exists.
 

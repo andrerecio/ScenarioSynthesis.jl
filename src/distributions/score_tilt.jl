@@ -410,7 +410,8 @@ end
 # quadrature cannot get close enough to the end to converge. Near an end at 1 numbers are 1e-16
 # apart, and of ∫ (1 − y)^(−0.8) a part of 6e-4 lies closer than that. The stretch ends where
 # outcomes are no longer told apart to six digits (`_closest`), and what lies beyond is added
-# from the rate of decay there. It starts at the outermost knot at least e times that far from
+# from the rate of decay there, or integrated in the outcome where the integrand stays bounded
+# (`_bounded_towards`). It starts at the outermost knot at least e times that far from
 # the end; knots closer to it are left out. An end at 1000 is 1.2e-7 from where the stretch must
 # end, and a tilt's quantile of 1e-11 was 3.9e-8 from it: the piece in between, in the outcome,
 # had the effective sample size wrong by 5%.
@@ -479,17 +480,37 @@ function _stretched_pass(logf, inner::Vector{Float64}, width::Float64, sides::Ve
         at(u) = relative(_stretched_log(logf, u, knot, finish, width))
         stops = [filter(<(reach), [0.0, 1.0, 10.0, 100.0]); reach]
         tail, tail_err = quadgk(at, stops...; rtol = 1.0e-10, maxevals = _TILT_MAXEVALS)
-        back = min(10.0, reach / 2)
-        last, before = at(reach), at(reach - back)
-        if last > 0 && before > 0
-            rate = log(before / last) / back
-            rate > 0 || return Inf, 0.0, -Inf
-            tail += last / rate
+        edge = isfinite(finish) ? finish + (knot - finish) * exp(-reach) : finish
+        if isfinite(finish) && _bounded_towards(logf, finish, edge)
+            rest, rest_err = quadgk(y -> relative(logf(y)), minmax(finish, edge)...; rtol = 1.0e-10, maxevals = 10^3)
+            tail += rest
+            tail_err += rest_err
+        else
+            back = min(10.0, reach / 2)
+            last, before = at(reach), at(reach - back)
+            if last > 0 && before > 0
+                rate = log(before / last) / back
+                rate > 0 || return Inf, 0.0, -Inf
+                tail += last / rate
+            end
         end
         value += tail
         err += tail_err
     end
     return shift + log(value), err / value, peak[]
+end
+
+# Whether an integrand stays bounded between a finite end of the support and `edge`, where a
+# stretch towards it stops. What lies beyond the stretch is then integrated in the outcome:
+# taken from the rate of decay, as a power of the distance, it was 9% short for a density that
+# is finite at the end but changes over that distance, 2e-5 from an end at 1e5, and the
+# effective sample size of a truncated normal of width 0.001 there was 2e-3 too large. A power
+# of the distance below −0.045 grows by more than 0.5 over the 2^16 that the test spans (from
+# 2^20 to 16 units in the last place of an end away from 0), where the outcome loses digits; a
+# density that changes by that much over the distance is not resolved by the numbers there.
+function _bounded_towards(logf, finish::Float64, edge::Float64)
+    inner, near = logf(edge), logf(finish + (edge - finish) / 65536)
+    return !isnan(inner) && !isnan(near) && (near == -Inf || near <= inner + 0.5)
 end
 
 function _score_tilt(baseline::ContinuousUnivariateDistribution, @nospecialize(functions),

@@ -1487,8 +1487,10 @@ presents it as a workaround, the reference ideally being a joint assessment in t
   These marginals therefore get their log tails in a form that cannot round:
   - a tilt on percentiles: the baseline's log tail plus the logarithm of the constant of its
     outer interval;
-  - a tilt on scores, beyond its outer knots: $\log p(y)+\log\int p/p(y)$, whatever the size
-    of the probability. The integral runs over the distance from $y$ in units of the length
+  - a tilt on scores, beyond its outer knots towards an infinite end:
+    $\log p(y)+\log\int p/p(y)$, whatever the size of the probability (towards a finite end
+    where the baseline density is infinite, the logarithm of an integral over the logarithm of
+    the distance to that end). The integral runs over the distance from $y$ in units of the length
     over which the density falls by a factor $e$ there, or over the logarithm of that distance
     when the tail falls like a power of $y$. QuadGK spaces its nodes on an infinite interval
     one unit of the outcome apart, so a tail that falls faster (a narrow baseline, or a normal
