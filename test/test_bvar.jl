@@ -573,11 +573,26 @@ end
     @test_throws ArgumentError fit_bvar(DATA; lags = 2, stationary = [4])
     @test_throws ArgumentError fit_bvar(DATA; lags = 2, stationary = [1, 1])
     @test_throws ArgumentError fit_bvar(DATA; lags = 2, constant_variance = 0)
+    # Refused at once, with a reason; they failed later ("not finite at the starting point", an
+    # InexactError, an UndefKeywordError).
+    @test_throws "positive and finite" fit_bvar(DATA; lags = 2, constant_variance = Inf)
+    @test_throws "whole numbers" fit_bvar(DATA; lags = 2, stationary = [1.5])
+    @test fit_bvar(DATA; lags = 1, stationary = 1, estimate_psi = false).mode ==
+          fit_bvar(DATA; lags = 1, stationary = [1], estimate_psi = false).mode
     broken = copy(DATA)
     broken[10, 2] = NaN
     @test_throws ArgumentError fit_bvar(broken; lags = 2)
     @test_throws ArgumentError fit_bvar(hcat(DATA, ones(size(DATA, 1))); lags = 2)   # a constant column
     @test_throws UndefKeywordError fit_bvar(DATA)                                   # the lags are not guessed
+
+    # The arguments of the sampler are checked before the arrays for the draws are made: a
+    # negative number gave "invalid Array dimensions", and a bad `scale` with many draws ran
+    # out of memory first.
+    small = fit_bvar(DATA; lags = 1, estimate_psi = false)
+    @test_throws "number of draws must be positive" bvar_draws(small, -1)
+    @test_throws "`scale` must be positive" bvar_draws(small, 10^12; scale = 0)
+    @test_throws "`burnin` cannot be negative" bvar_draws(small, 10^12; burnin = -1)
+    @test_throws "`scale` must be positive" bvar_forecast(small, 4; draws = 10, scale = Inf)
 
     # Integers and views are data too.
     whole = round.(Int, 10 .* DATA)

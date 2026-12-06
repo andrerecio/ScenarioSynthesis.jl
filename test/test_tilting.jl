@@ -167,6 +167,19 @@ end
     @test_throws ArgumentError tilt(BASELINE, Float64[] => Float64[])
     @test_throws DimensionMismatch tilt(BASELINE, [0.2, 0.5] => [1.0])
     @test_throws ArgumentError tilt(Uniform(0, 1), 0.5 => 2.0)                     # no baseline mass above 2
+
+    # A number on one side and a vector on the other is one percentile. `collect` made the number
+    # a 0-dimensional array, which passed the length checks and failed inside, with a MethodError.
+    for pair in ([0.5] => 1.0, 0.5 => [1.0], (0.5,) => 1.0)
+        @test median(tilt(BASELINE, pair)) == 1.0
+        @test Scenario("x"; percentiles = pair).spec.values == [1.0]
+    end
+    @test Scenario("x"; percentiles = 0.5 => 1.0).spec.probs == [0.5]
+
+    # A mass that is positive but too small to scale: 2.9e-316 above 38 standard deviations of a
+    # normal. The scale was Inf, and the density, the distribution function and the draws with it.
+    @test_throws "too small to scale" tilt(Normal(), 0.5 => 38.0)
+    @test_throws ArgumentError tilt(Normal(), 0.5 => 38.5)                         # a mass of 0
 end
 
 @testitem "Tilting and synthesis with Float32 parameters" tags = [:tilting, :synthesis, :shift] setup = [TiltingSetup] begin

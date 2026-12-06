@@ -354,6 +354,17 @@ end
 
     @test_throws ArgumentError synthesize(reference, BASELINE07, Scenario[])                # backstop of nothing
     @test synthesize(reference, BASELINE07, Scenario[]; backstop = false).mode.weights == [1.0]
+    # A backstop given as a distribution needs no scenario: it is the same mixture as with that
+    # distribution as the one scenario. It was refused ("a backstop needs at least one scenario").
+    lone = synthesize(reference, BASELINE07, Scenario[]; backstop = Normal(1.3, 3.0))
+    @test lone.names == ["Baseline", "Backstop"]
+    @test lone.mode.weights == synthesize(reference, BASELINE07, [Normal(1.3, 3.0)]; backstop = false).mode.weights
+
+    # Two percentile columns of one name are refused before anything is computed: the table and
+    # the display of the result threw afterwards ("duplicate field name in NamedTuple").
+    @test_throws "P50" synthesize(reference, BASELINE07, scenarios; probs = (0.15, 0.5, 0.5))
+    @test_throws "same name" synthesize(reference, BASELINE07, scenarios; probs = (1e-9, 2e-9))   # both P0
+    @test keys(summary_table(synthesize(reference, BASELINE07, scenarios; probs = 0.5)))[2] == :P50
     @test_throws ArgumentError synthesize(reference, BASELINE07, scenarios; probs = (0.5, 1.0))
     @test_throws ArgumentError synthesize(reference, BASELINE07, [1.0, 2.0])
     @test_throws ArgumentError synthesize(reference, BASELINE07, scenarios; epsilon = -1)

@@ -84,6 +84,8 @@ function discretize(reference::ContinuousUnivariateDistribution,
                     components::Union{AbstractVector,Tuple}, method::MonteCarlo)
     K = length(components)
     K >= 1 || throw(ArgumentError("at least one component is needed"))
+    all(d -> d isa ContinuousUnivariateDistribution, components) ||
+        throw(ArgumentError("the components must be continuous univariate distributions, as the reference is"))
     n = method.n
     y = convert(Vector{Float64}, rand(method.rng, reference, n))
     cache = IdDict{Any,Vector{Float64}}()

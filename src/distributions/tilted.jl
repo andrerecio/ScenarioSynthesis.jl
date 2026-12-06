@@ -90,19 +90,22 @@ function tilt(baseline::ContinuousUnivariateDistribution, @nospecialize(targets:
               breakpoints = Float64[])
     what, values = targets
     several = what isa Union{AbstractVector,Tuple}
-    if several && all(x -> x isa Real, what)
+    if what isa Real || (several && all(x -> x isa Real, what))
         isempty(breakpoints) ||
             throw(ArgumentError("`breakpoints` are for tilting on scores; percentiles need none"))
         return _percentile_tilt(baseline, targets)
     end
     scores = several ? collect(Any, what) : Any[what]
-    return _score_tilt(baseline, scores, values isa Real ? [Float64(values)] : collect(Float64, values),
+    return _score_tilt(baseline, scores, _float_vector(values),
                        breakpoints)
 end
 
+# A number or a collection of numbers as a vector: `collect` makes a number a 0-dimensional array.
+_float_vector(x) = x isa Real ? [Float64(x)] : collect(Float64, x)
+
 function _percentile_tilt(baseline::ContinuousUnivariateDistribution, targets::Pair)
-    probs = collect(Float64, first(targets))
-    values = collect(Float64, last(targets))
+    probs = _float_vector(first(targets))
+    values = _float_vector(last(targets))
     m = length(probs)
     m >= 1 || throw(ArgumentError("at least one percentile is needed"))
     length(values) == m ||
@@ -118,7 +121,11 @@ function _percentile_tilt(baseline::ContinuousUnivariateDistribution, targets::P
     target = diff([0.0; probs; 1.0])
     all(>(0), mass) ||
         throw(ArgumentError("the baseline gives no probability to one of the intervals cut by $values: no tilt has these percentiles"))
-    return PercentileTilt(baseline, probs, values, target ./ mass, mass, target)
+    scale = target ./ mass
+    # A mass below about 1e-308 is positive, but the scale it needs is not a number.
+    all(isfinite, scale) ||
+        throw(ArgumentError("the baseline gives one of the intervals cut by $values a probability too small to scale (masses $mass): no tilt of it has these percentiles in floating point"))
+    return PercentileTilt(baseline, probs, values, scale, mass, target)
 end
 
 """

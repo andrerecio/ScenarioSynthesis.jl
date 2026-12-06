@@ -66,10 +66,14 @@ function _bvar_model(data::AbstractMatrix{<:Real}; lags::Integer, sum_of_coeffic
     all(isfinite, data) || throw(ArgumentError("the data have missing or infinite values"))
     total - lags >= 4 ||
         throw(ArgumentError("$total observations are too few for $lags lags: at least $(lags + 4) are needed"))
-    stationary = sort!(collect(Int, stationary))
+    stationary isa Real && (stationary = [stationary])
+    all(x -> x isa Real && isinteger(x), stationary) ||
+        throw(ArgumentError("`stationary` must hold positions of variables, as whole numbers; got $stationary"))
+    stationary = sort!(Int[x for x in stationary])
     all(in(1:n), stationary) && allunique(stationary) ||
         throw(ArgumentError("`stationary` must hold distinct positions of variables, between 1 and $n"))
-    constant_variance > 0 || throw(ArgumentError("`constant_variance` must be positive"))
+    (isfinite(constant_variance) && constant_variance > 0) ||
+        throw(ArgumentError("`constant_variance` must be positive and finite; got $constant_variance"))
     data = Matrix{Float64}(data)
     Y = data[(lags + 1):end, :]
     b = zeros(1 + n * lags, n)
@@ -625,12 +629,17 @@ function _draw_coefficients!(B, Σ, rng::AbstractRNG, posterior, wishart)
     return nothing
 end
 
+function _check_sampling(draws::Integer, burnin::Integer, scale::Real)
+    draws >= 1 || throw(ArgumentError("the number of draws must be positive; got $draws"))
+    burnin >= 0 || throw(ArgumentError("`burnin` cannot be negative; got $burnin"))
+    (isfinite(scale) && scale > 0) || throw(ArgumentError("`scale` must be positive and finite; got $scale"))
+    return nothing
+end
+
 # Runs the sampler and calls `visit(m, B, Σ, γ)` on each of the `draws` retained iterations.
 # Returns the acceptance rate over them.
 function _sample(visit, rng::AbstractRNG, fit::BVARFit, draws::Integer, burnin::Integer, scale::Real)
-    draws >= 1 || throw(ArgumentError("the number of draws must be positive"))
-    burnin >= 0 || throw(ArgumentError("`burnin` cannot be negative"))
-    scale > 0 || throw(ArgumentError("`scale` must be positive"))
+    _check_sampling(draws, burnin, scale)
     m = fit.model
     lower, upper = _bounds(m)
     # The step of a random-walk Metropolis algorithm that is efficient on a normal target:
@@ -723,6 +732,7 @@ forecasts without keeping them, call [`bvar_forecast`](@ref) on `fit`.
 """
 function bvar_draws(fit::BVARFit, draws::Integer; burnin::Integer = draws ÷ 4, scale::Real = 1,
                     rng::AbstractRNG = default_rng())
+    _check_sampling(draws, burnin, scale)            # before the arrays for the draws are made
     m = fit.model
     n, k = _nvariables(m), size(m.X, 2)
     coefficients = Array{Float64,3}(undef, k, n, draws)
@@ -944,7 +954,7 @@ end
 
 function bvar_forecast(fit::BVARFit, horizon::Integer; draws::Integer = 20_000, burnin::Integer = draws ÷ 4,
                        scale::Real = 1, condition = nothing, rng::AbstractRNG = default_rng())
-    draws >= 1 || throw(ArgumentError("the number of draws must be positive"))
+    _check_sampling(draws, burnin, scale)
     return _forecast(fit.model, horizon, draws, rng, condition) do visit
         _sample(rng, fit, draws, burnin, scale) do i, B, Σ, γ
             visit(i, B, Σ)

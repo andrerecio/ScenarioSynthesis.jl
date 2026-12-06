@@ -136,7 +136,7 @@ backstop(baseline, scenarios; probs = (0.15, 0.5, 0.85))
 Scenario(name; mean = m)                            # point forecast as mean    -> entropic tilt by Newton
 Scenario(name; score, target, breakpoints = [])     # expected values of functions of the outcome
 tilt(baseline, score => target; breakpoints = [])   # -> ScoreTilt: pdf, cdf, quantile, rand; also scores => targets
-redundant(baseline, scenarios; atol = 1e-6)         # diagnostic: reports pairs (first, second, emr), never drops
+redundant(baseline, scenarios; atol = 1e-6, method = Quadrature())  # diagnostic: reports pairs (first, second, emr), never drops
 redundant(result; atol);  redundant(design; atol)   # the same for a finished synthesis or a design
 
 # C5–C6  evaluation, concordance                    (built, M2 and M6)
@@ -1046,6 +1046,12 @@ separate polish.
   $\hat\alpha$ equal to the published two decimals for Dec 2007 and for Table 5, within 0.012 for
   Dec 2018; $\alpha^*$ within 0.005, 0.009 and 0.021 respectively; ties and zeros as published
   (methodology §10.5).
+- **Precision.** The tolerances of the search are constants set for `Float64` (a relative step
+  of $10^{-10}$, a gain of $10^{-12}$, a residual of $10^{-8}$), below what a `Float32` resolves:
+  on a `Float32` design the search ran to `maxiter` with weights up to $4\times10^{-4}$ off. A
+  design in a precision below `Float64` is therefore solved in `Float64` and the weights rounded
+  back to its type; they are then within $10^{-8}$ of those of the `Float64` design it was
+  rounded from. `BigFloat` designs are solved in their own type.
 - Cost: 0.15 ms for the eight components of Dec 2007 (11–14 iterations on 500 nodes); typically
   5–20 iterations, at most 24 on the random designs of the tests; up to about 340 where copies
   nearer than $10^{-5}$ make a face singular (the adversarial problems above).

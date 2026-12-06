@@ -105,8 +105,8 @@ function _synthesis_joint(result::SynthesisResult; limits = nothing, npoints::In
     marginals = [[_marginal(x, k) for x in drawn] for k in 1:d]
     any(m -> any(isnothing, m), marginals) &&
         throw(ArgumentError("the marginals of these distributions are not known to the package: draw them with `plot_contours` and `limits`"))
-    (limits === nothing || length(limits) == d) ||
-        throw(ArgumentError("`limits` must have a range (low, high) for each of the $d variables"))
+    (limits === nothing || (length(limits) == d && all(l -> length(l) == 2, limits))) ||
+        throw(ArgumentError("`limits` must have a range (low, high) for each of the $d variables; got $limits"))
     span = [_plot_limits(marginals[k][1:3], limits === nothing ? nothing : limits[k]) for k in 1:d]
     grid = max(10, npoints ÷ 2)
     # The default range holds the regions of highest density whole: widened where it cuts one,

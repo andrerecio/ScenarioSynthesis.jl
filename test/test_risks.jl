@@ -173,6 +173,11 @@ end
     @test values == h.edges
     @test first(RU.histogram_percentiles([0.0, 1.0], [0, 40, 60])) == [0.4]          # an empty bin below, too
     @test first(RU.histogram_percentiles([0.0, 1.0], [10, 30, 60.2])) ≈ [10, 40] ./ 100.2   # rounded percentages
+    # An empty bin between two others: its edges have one probability, and become one percentile
+    # at their middle. Both were kept, and `fit_skewt` refused the repeated probability.
+    @test RU.histogram_percentiles([0, 1, 2, 3], [5, 40, 0, 40, 15]) == ([0.05, 0.45, 0.85] => [0.0, 1.5, 3.0])
+    @test RU.histogram_percentiles([0, 1, 2, 3, 4], [5, 40, 0, 0, 40, 15]) == ([0.05, 0.45, 0.85] => [0.0, 2.0, 4.0])
+    @test fit_skewt(RU.histogram_percentiles([0, 1, 2, 3], [5, 40, 0, 40, 15]); fixed = (dof = 50,)).rmse < 0.5
     @test_throws DimensionMismatch RU.histogram_percentiles(h.edges, h.spf[1:9])
     @test_throws ArgumentError RU.histogram_percentiles([0.0, 0.0], [10, 30, 60])
     @test_throws ArgumentError RU.histogram_percentiles([0.0, 1.0], [0.1, 0.3, 0.6])       # not in percent

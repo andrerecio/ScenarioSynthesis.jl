@@ -83,6 +83,8 @@ A histogram as percentiles, `probs => values`, the form
 bin, in percent, the first bin being everything below `edges[1]` and the last everything above
 `edges[end]`, so that there is one more bin than edges. The value at each edge is the probability of being below
 it. Edges where that is 0 or 1 say nothing about a continuous distribution and are left out.
+An empty bin between two others gives its two edges the same probability: they become one
+percentile, at their midpoint (the middle of the run if several bins in a row are empty).
 
 # Examples
 
@@ -100,7 +102,20 @@ function histogram_percentiles(edges::AbstractVector{<:Real}, percent::AbstractV
         throw(ArgumentError("the probabilities are in percent and must add to 100; they add to $(sum(percent))"))
     below = cumsum(percent)[1:(end - 1)] ./ sum(percent)
     keep = findall(p -> 1.0e-9 < p < 1 - 1.0e-9, below)
-    return below[keep] => collect(Float64, edges[keep])
+    # An empty bin between two others gives its two edges the same probability; a run of such
+    # edges becomes one percentile, at the middle of the run.
+    probs, values = Float64[], Float64[]
+    i = 1
+    while i <= length(keep)
+        j = i
+        while j < length(keep) && below[keep[j + 1]] == below[keep[i]]
+            j += 1
+        end
+        push!(probs, below[keep[i]])
+        push!(values, (edges[keep[i]] + edges[keep[j]]) / 2)
+        i = j + 1
+    end
+    return probs => values
 end
 
 """

@@ -87,7 +87,7 @@ function Scenario(name::AbstractString; median::Union{Nothing,Real,AbstractVecto
         (median !== nothing && band === nothing && percentiles === nothing && mean === nothing &&
          score === nothing && target === nothing && isempty(breakpoints)) ||
             throw(ArgumentError("a scenario built by moving the baseline (`method = :shift`) takes a `median` and nothing else"))
-        values = median isa Real ? [Float64(median)] : collect(Float64, median)
+        values = _float_vector(median)
         !isempty(values) && all(isfinite, values) ||
             throw(ArgumentError("the median must be finite; got $median"))
         return Scenario{_LocationShift}(String(name), _LocationShift(values))
@@ -105,19 +105,19 @@ function Scenario(name::AbstractString; median::Union{Nothing,Real,AbstractVecto
         (score !== nothing && target !== nothing) ||
             throw(ArgumentError("`score` and `target` go together"))
         scores = score isa Union{AbstractVector,Tuple} ? Tuple(score) : (score,)
-        targets = target isa Real ? [Float64(target)] : collect(Float64, target)
+        targets = _float_vector(target)
         length(scores) == length(targets) ||
             throw(DimensionMismatch("$(length(scores)) scores but $(length(targets)) targets"))
         all(isfinite, targets) || throw(ArgumentError("targets must be finite; got $targets"))
-        spec = _ScoreTargets(scores, targets, collect(Float64, breakpoints))
+        spec = _ScoreTargets(scores, targets, _float_vector(breakpoints))
         return Scenario{typeof(spec)}(String(name), spec)
     end
     isempty(breakpoints) || throw(ArgumentError("`breakpoints` are for a scenario given by scores"))
     if percentiles !== nothing
         percentiles isa Pair ||
             throw(ArgumentError("`percentiles` must be given as probabilities => values"))
-        probs = collect(Float64, first(percentiles))
-        values = collect(Float64, last(percentiles))
+        probs = _float_vector(first(percentiles))
+        values = _float_vector(last(percentiles))
         length(probs) == length(values) ||
             throw(DimensionMismatch("$(length(probs)) probabilities but $(length(values)) values"))
         return Scenario{_PercentileTargets}(String(name), _PercentileTargets(probs, values))
@@ -246,7 +246,7 @@ _build_backstop(baseline::ContinuousMultivariateDistribution, scenarios, probs) 
 function _build_backstop(baseline::ContinuousUnivariateDistribution, scenarios, probs)
     densities = [_as_density(baseline, s) for s in scenarios]
     isempty(densities) && throw(ArgumentError("a backstop needs at least one scenario"))
-    levels = collect(Float64, probs)
+    levels = _float_vector(probs)
     values = map(levels) do p
         q = Float64[quantile(d, p) for d in densities]
         p < 0.5 ? minimum(q) : p > 0.5 ? maximum(q) : _middle(q)

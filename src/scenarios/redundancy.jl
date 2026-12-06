@@ -24,7 +24,7 @@ function _redundant(design::EvaluationDesign, labels::AbstractVector, atol::Real
 end
 
 """
-    redundant(baseline, scenarios; atol = 1e-6, baseline_name = "Baseline")
+    redundant(baseline, scenarios; atol = 1e-6, baseline_name = "Baseline", method = Quadrature())
     redundant(result; atol = 1e-6)
     redundant(design; atol = 1e-6)
 
@@ -40,7 +40,10 @@ Returns a vector of `(first, second, emr)`, most alike first, and empty when no 
 close. The components are named by the scenarios' names, or numbered for a design.
 
 - `redundant(baseline, scenarios)`: before a synthesis, the baseline and the scenarios (as for
-  [`synthesize`](@ref)) compared pair by pair.
+  [`synthesize`](@ref)) compared pair by pair, against their equal-weight mixture. `method` is
+  as for `synthesize`: quadrature for one variable and for two on Gaussian copulas,
+  [`MonteCarlo`](@ref) for anything else. On draws two identical densities still give 0.5,
+  to rounding; other pairs are estimates.
 - `redundant(result)`: the components of a [`SynthesisResult`](@ref), backstop included.
 - `redundant(design)`: the components of an [`EvaluationDesign`](@ref).
 
@@ -72,7 +75,8 @@ function redundant(design::EvaluationDesign; atol::Real = 1.0e-6)
 end
 
 function redundant(baseline::_Density, scenarios; atol::Real = 1.0e-6,
-                   baseline_name::AbstractString = "Baseline")
+                   baseline_name::AbstractString = "Baseline",
+                   method::EvaluationMethod = Quadrature())
     names = String[baseline_name]
     densities = _Density[baseline]
     for (j, s) in enumerate(scenarios)
@@ -81,6 +85,6 @@ function redundant(baseline::_Density, scenarios; atol::Real = 1.0e-6,
     end
     densities = [d for d in densities]                 # narrowed to the type they share
     # Against their equal-weight mixture, which covers every one of them.
-    design = discretize(MixtureModel(densities), densities, Quadrature())
+    design = discretize(MixtureModel(densities), densities, method)
     return _redundant(design, names, atol)
 end

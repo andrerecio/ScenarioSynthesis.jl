@@ -388,6 +388,8 @@ function discretize(reference::ContinuousMultivariateDistribution,
     d = length(reference)
     all(c -> c isa ContinuousMultivariateDistribution && length(c) == d, components) ||
         throw(ArgumentError("the components must be continuous distributions of the same $d variables as the reference"))
+    d == 1 &&
+        throw(ArgumentError("quadrature is for one variable as a univariate distribution: for a joint distribution of one variable, pass its marginal (`d.marginals[1]` of a GaussianCopulaDistribution), or use `MonteCarlo`"))
     d == 2 ||
         throw(ArgumentError("quadrature is for one or two variables; for $d use `MonteCarlo`, which works in any dimension"))
     (_on_grid(reference) && all(_on_grid, components)) ||
