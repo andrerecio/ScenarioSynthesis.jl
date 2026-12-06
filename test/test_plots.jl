@@ -18,6 +18,37 @@
     @test isempty(_jump_points(Gamma(2, 1)))
     # A tilt on scores finds the jump of its score, to the neighbouring number.
     @test any(x -> abs(x + 0.35) < 1e-14, _jump_points(tilt(baseline, (y -> y < -0.35) => 0.5)))
+    # Through Distributions' wrappers: a tilt moved (as `location_shift` moves it), scaled by −1,
+    # truncated. A bound inside the support of the untruncated density is a jump too; an end of
+    # that support is not.
+    @test only(_jump_points(location_shift(crunch, 1.0))) ≈ 1.0 atol = 1e-15
+    @test _jump_points(-1.0 * crunch) == [0.35]
+    @test sort(_jump_points(truncated(wide; lower = -3.0, upper = 2.0))) == [-3.0, -1.0, 1.3, 2.0]
+    @test _jump_points(truncated(Gamma(0.5, 1.0); lower = 0.0, upper = 2.0)) == [2.0]
+    @test isempty(_jump_points(location_shift(Gamma(0.5, 1.0), 2.0)))
+    # The step is drawn at the moved jump, with the two sides of the density next to it.
+    moved = location_shift(crunch, 1.0)
+    jump = only(_jump_points(moved))
+    xs, ys = _curve(pdf, moved, -5.0, 7.0, 15)
+    left, right = findfirst(==(prevfloat(jump)), xs), findfirst(==(nextfloat(jump)), xs)
+    F = cdf(baseline, -0.35)
+    @test ys[left] ≈ pdf(baseline, -0.35) * 0.5 / F rtol = 1e-10
+    @test ys[right] ≈ pdf(baseline, -0.35) * 0.5 / (1 - F) rtol = 1e-10
+    # The wrapper evaluates the tilt at (x − μ)/σ, which rounds: moved by 1, the jump of a tilt at
+    # −1.6 lies between −0.6 and the next number, not at 1 + (−1.6). Each point is moved onto its
+    # jump, so that the numbers next to it carry the two limits of the tilt there, scaled. Before,
+    # 7 of these 24 points missed, and the step was drawn as a slope a grid step wide.
+    three = tilt(baseline, [0.15, 0.5, 0.85] => [-1.6, -0.35, 0.9])
+    function sides(f, x, v, σ)
+        a, b = pdf(three, prevfloat(v)) / abs(σ), pdf(three, nextfloat(v)) / abs(σ)
+        σ < 0 && ((a, b) = (b, a))
+        return isapprox(pdf(f, prevfloat(x)), a; rtol = 1e-10) && isapprox(pdf(f, nextfloat(x)), b; rtol = 1e-10)
+    end
+    for (μ, σ) in ((1.0, 1.0), (1.7, 1.0), (2.0, -3.0), (0.1, 1 / 3), (-0.7, 0.123456789), (1e3, 7.1),
+                   (0.3, -0.37), (-2.3, 2.9))
+        @test [sides(μ + σ * three, x, v, σ) for (x, v) in zip(_jump_points(μ + σ * three), three.values)] == trues(3)
+    end
+    @test _jump_points(location_shift(three, 0.65)) == [-0.6, 0.65, 1.9]
 
     # The grid, plus the two neighbours of each jump inside the range — and only those.
     xs = _curve_points(crunch, -6.0, 8.0, 15)
@@ -64,8 +95,8 @@ end
 
 @testitem "Plots: regions of highest density" tags = [:plots, :copula] begin
     using Distributions
-    using ScenarioSynthesis: _contour_data, _density_grid, _joint_limits, _labelled_joint,
-                             _region_levels, _variable_label
+    using ScenarioSynthesis: _contour_data, _contour_limits, _density_grid, _joint_limits,
+                             _labelled_joint, _region_levels, _variable_label
 
     # Two independent standard normal variables: the region of highest density that holds the
     # probability p is a disc, on whose edge the density is (1 − p) / 2π.
@@ -82,15 +113,51 @@ end
           [pdf(MvNormal(zeros(2), [1.0 1.0; 1.0 4.0]), [x, 0.5]) for x in [0.3, -1.0], _ in 1:1] rtol = 1e-10
 
     # Levels from a table of densities: the cells are taken from the highest down.
-    table = [4.0 1.0; 3.0 2.0]
+    pad(t) = [zeros(1, size(t, 2) + 2); zeros(size(t, 1)) t zeros(size(t, 1)); zeros(1, size(t, 2) + 2)]
+    table = pad([4.0 1.0; 3.0 2.0])
     @test _region_levels(table, 0.1, (0.4, 0.7, 0.95)) == [4.0, 3.0, 1.0]
-    @test _region_levels([4.0 NaN; 3.0 Inf], 0.1, (0.4,)) == [4.0]
+    @test _region_levels(pad([4.0 NaN; 3.0 Inf]), 0.1, (0.4,)) == [4.0]
     @test_throws ArgumentError _region_levels(table, 0.05, (0.9,))        # the table holds half
     @test_throws ArgumentError _region_levels(table, 0.1, (1.0,))
+    # A region that reaches the edge of the table goes on beyond it: refused, though the table
+    # holds the probability.
+    edge = pad([4.0 0.0; 3.0 2.0])
+    edge[1, 2] = 1.0
+    @test _region_levels(edge, 0.1, (0.7,)) == [3.0]
+    @test_throws ArgumentError _region_levels(edge, 0.1, (0.95,))
+    # Cells that add up to more than the whole distribution, or to less than the range holds for
+    # certain (the fourth argument), do not resolve the density: refused, whatever the levels.
+    err = try _region_levels(table, 0.11, (0.4,)) catch e; e end
+    @test err isa ArgumentError && occursin("too coarse", err.msg)
+    @test _region_levels(table, 0.1, (0.4,), 0.99) == [4.0]
+    err = try _region_levels(table, 0.05, (0.9,), 0.9) catch e; e end
+    @test err isa ArgumentError && occursin("too coarse", err.msg) && !occursin("range of the plot holds", err.msg)
     # A range too narrow for the region asked for says so.
     err = try _contour_data(normal, ((-1.0, 1.0), (-1.0, 1.0)), (0.9,), 100) catch e; e end
     @test err isa ArgumentError && occursin("widen `limits`", err.msg)
     @test_throws ArgumentError _contour_data(normal, ((-6.0, 6.0), (-6.0, 6.0)), (0.5,), 5)
+    # So is a range that holds more than the probability but cuts the region: 93 percent of
+    # this distribution, and a level 47 percent too low for the region of 90 percent.
+    shifted = GaussianCopulaDistribution([Normal(0, 1), Normal(1, 2)], 0.0)
+    err = try _contour_data(shifted, ((-1.5, 8.0), (-15.0, 17.0)), (0.9,), 200) catch e; e end
+    @test err isa ArgumentError && occursin("widen `limits`", err.msg)
+    # The default range runs from the 1st to the 99th percentile, ±2.33 standard deviations, and
+    # the region of 95 percent of a normal reaches 2.45: that range is widened until it fits,
+    # with as many more points as it is wider, and the level is then right.
+    @test_throws ArgumentError _contour_data(normal, _joint_limits([normal], nothing), (0.95,), 200)
+    span, n = _contour_limits([normal], nothing, (0.95,), 200)
+    @test span[1][1] < -2.45 && span[1][2] > 2.45 && span[2][1] < -2.45 && span[2][2] > 2.45
+    @test n == 300                                                       # 1.5 times as wide
+    @test only(_contour_data(normal, span, (0.95,), n)[4]) ≈ 0.05 / (2π) rtol = 0.01
+    @test _contour_limits([normal], nothing, (0.5, 0.9), 200) == (_joint_limits([normal], nothing), 200)
+    # Only the sides that cut a region move: here the upper end of the second variable.
+    skewed = GaussianCopulaDistribution([SkewT(0.0, 1.0, 0.0, 3.0), SkewT(0.0, 1.0, -2.0, 3.0)], 0.4)
+    default = _joint_limits([skewed], nothing)
+    widened, n = _contour_limits([skewed], nothing, (0.9,), 200)
+    @test widened[1] == default[1] && widened[2][1] == default[2][1] && widened[2][2] > default[2][2]
+    @test length(_contour_data(skewed, widened, (0.9,), n)[4]) == 1
+    # Given ranges are kept as they are, and refused when drawn if they cut a region.
+    @test _contour_limits([normal], ((-1, 2), (0, 3)), (0.9,), 200) === (((-1.0, 2.0), (0.0, 3.0)), 200)
 
     # Ranges: given, or from the marginals.
     wide = GaussianCopulaDistribution([Normal(0, 1), Normal(10, 2)], 0.3)
@@ -111,6 +178,162 @@ end
     @test_throws ArgumentError _labelled_joint(Normal())
     @test _variable_label("2") == "Variable 2"
     @test _variable_label("GDP growth") == "GDP growth"
+end
+
+@testitem "Plots: regions of highest density, heavy tails and coarse grids" tags = [:plots, :copula] begin
+    using Distributions, StableRNGs
+    using ScenarioSynthesis: _contour_data, _contour_limits, _joint_limits, _MAX_POINTS, _WIDEN_MAX
+
+    # The probability of the region above `level`, on draws.
+    function held(d, level, draws)
+        x = rand(StableRNG(1), d, draws)
+        return count(i -> pdf(d, x[:, i]) >= level, axes(x, 2)) / size(x, 2)
+    end
+    width(span, k) = span[k][2] - span[k][1]
+    heavy(ν, ρ) = GaussianCopulaDistribution([SkewT(0.0, 1.0, 0.0, ν), SkewT(0.0, 1.0, 3.0, ν)], ρ)
+
+    # Cauchy marginals: the region of 99 percent reaches hundreds of scales out. The default
+    # range was widened to ±161 on 200 points, cells of 1.6 over a peak of width 1, and the level
+    # drawn was 900 times too high: an outline that held 82 percent. The range is now widened
+    # with as many more points as it is wider, to ten times the default width, and refused
+    # beyond.
+    cauchy = heavy(1.0, 0.0)
+    err = try _contour_limits([cauchy], nothing, (0.99,), 200) catch e; e end
+    @test err isa ArgumentError && occursin("10 times as wide", err.msg)
+    # That range given is refused. On 200 points its cells add up to 117 percent of the
+    # distribution and the region covers 32 of them; on the 1225 points that such a region now
+    # gets, it reaches the edge of the range. On 400 points the cells miss the peak and find 97
+    # percent where the range holds more than 99; the error says so, not that the range holds 97
+    # percent.
+    wide = ((-161.1, 161.1), (-130.9, 191.3))
+    err = try _contour_data(cauchy, wide, (0.99,), 200) catch e; e end
+    @test err isa ArgumentError && occursin("edge of the range", err.msg)
+    err = try _contour_data(cauchy, wide, (0.99,), 400) catch e; e end
+    @test err isa ArgumentError && occursin("too coarse", err.msg)
+    @test !occursin("range of the plot holds", err.msg)
+    # The same for a grid of 200 points on ±1200 that finds 3 percent of a distribution.
+    err = try _contour_data(heavy(1.5, 0.3), ((-1200.0, 1200.0), (-1200.0, 1200.0)), (0.995,), 200) catch e; e end
+    @test err isa ArgumentError && occursin("too coarse", err.msg)
+
+    # Where the regions fit, they are drawn right, on cells no larger than those of the default
+    # range. A range of at most four times the default width refused the last three; widened on
+    # 200 points, it had drawn the first two of them right and the third at 98.65 percent. They
+    # take 1261, 1890 and 1051 points.
+    for (ν, ρ, p, draws, tol) in ((1.0, 0.3, 0.95, 100_000, 0.002), (2.0, 0.3, 0.99, 100_000, 0.002),
+                                  (3.0, 0.3, 0.999, 10_000, 4 * sqrt(0.999 * 0.001 / 10_000)),
+                                  (2.5, 0.3, 0.999, 10_000, 4 * sqrt(0.999 * 0.001 / 10_000)),
+                                  (1.5, 0.0, 0.99, 20_000, 4 * sqrt(0.99 * 0.01 / 20_000)))
+        joint = heavy(ν, ρ)
+        default = _joint_limits([joint], nothing)
+        widened, points = _contour_limits([joint], nothing, (p,), 200)
+        @test 200 < points <= _MAX_POINTS
+        @test all(k -> width(widened, k) / (points - 1) <= width(default, k) / 199 * (1 + 1e-12), 1:2)
+        @test all(k -> width(widened, k) <= _WIDEN_MAX * width(default, k) * (1 + 1e-12), 1:2)
+        @test held(joint, only(_contour_data(joint, widened, (p,), points)[4]), draws) ≈ p atol = tol
+    end
+    # Asked for more than 200 points, the range grows as far as for 200, on no more than 2000
+    # points: it took 3997 points for the region of 2 degrees of freedom at 99 percent with
+    # 1000 asked for.
+    span2, n2 = _contour_limits([heavy(2.0, 0.3)], nothing, (0.99,), 1000)
+    @test n2 == _MAX_POINTS
+    @test all(k -> width(span2, k) <= _WIDEN_MAX * width(_joint_limits([heavy(2.0, 0.3)], nothing), k), 1:2)
+end
+
+@testitem "Plots: regions of highest density, marginals with jumps" tags = [:plots, :copula] begin
+    using Distributions, QuadGK, StableRNGs
+    using ScenarioSynthesis: _contour_data, _contour_grid, _contour_limits, _grid_axis, _jump_points
+
+    # A marginal with jumps (a tilt, the end of a bounded support) and a standard normal, with no
+    # correlation: the region above the level ℓ holds ∫ f(x) P(φ(Y) ≥ ℓ / f(x)) dx, where
+    # P(φ(Y) ≥ c) = 2Φ(√(−2 log(c √(2π)))) − 1.
+    function held(m, level)
+        inner(x) = (f = pdf(m, x); c = level / f * sqrt(2π); f > 0 && c < 1 ? f * (2 * cdf(Normal(), sqrt(-2 * log(c))) - 1) : 0.0)
+        knots = filter(isfinite, vcat(_jump_points(m), minimum(m), maximum(m), quantile(m, 1e-12), quantile(m, 1 - 1e-12)))
+        return quadgk(inner, sort!(unique!(knots))...; rtol = 1e-10)[1]
+    end
+
+    # An even grid took the density at a node for the whole of its cell, also where a jump cut
+    # the cell: half a cell times the jump in each such cell. For the credit crunch as a marginal
+    # the region of 95 percent held 94.1 and that of 99.9 held 99.0; for a half-normal that of 99.9
+    # held 99.5. The grid now has a point on each side of every jump, and each node stands for the
+    # part of the outcome nearer to it, on its side.
+    crunch = tilt(SkewT(1.3, 1.146, 0.0, 50.0), 0.5 => -0.35)
+    for m in (crunch, Exponential(1.0), truncated(Normal(), 0.0, Inf))
+        joint = GaussianCopulaDistribution([m, Normal()], 0.0)
+        for probs in ((0.5, 0.9), (0.95,), (0.999,))
+            span, n = _contour_limits([joint], nothing, probs, 200)
+            for (p, level) in zip(sort(collect(probs); rev = true), _contour_data(joint, span, probs, n)[4])
+                @test held(m, level) ≈ p atol = min(0.002, 0.2 * (1 - p))
+            end
+        end
+    end
+
+    # The points of an axis: a thousandth of a step on each side of a jump. Once for the bound of
+    # a truncated normal, which is a jump and an end of its support; none next to a density
+    # unbounded at a point, as a gamma with shape 1/2 is at 0.
+    h = 4 / 199
+    xs = _grid_axis(truncated(Normal(), 0.0, Inf), -1.0, 3.0, 200)
+    @test length(xs) == 202 && -h / 1000 in xs && h / 1000 in xs
+    @test _grid_axis(Gamma(0.5), -1.0, 3.0, 200) == collect(range(-1.0, 3.0; length = 200))
+    @test _grid_axis(nothing, -1.0, 3.0, 200) == collect(range(-1.0, 3.0; length = 200))
+    # Each node of the grid stands for the cell around it: the areas add up to the range and half
+    # a step beyond it on every side.
+    _, _, _, area = _contour_grid(GaussianCopulaDistribution([crunch, Normal()], 0.0), ((-4.0, 5.5), (-3.5, 3.5)), 300)
+    @test size(area) == (302, 300)
+    @test sum(area) ≈ (9.5 + 9.5 / 299) * (7 + 7 / 299) rtol = 1e-12
+
+    # A range given from the end of a support: its first node has the density 0 and stood for
+    # half a cell inside. The cells of an exponential from 0 added up to 98.0 percent and the
+    # grid was refused; 0.3.0 drew regions of 50 and 90 percent that held 51.6 and 92.0. There is
+    # now the point inside there too.
+    @test _grid_axis(Exponential(1.0), 0.0, 8.0, 200) == sort!(vcat(range(0.0, 8.0; length = 200), 8 / 199 / 1000))
+    for (m, box) in ((Exponential(1.0), ((0.0, 8.0), (-4.0, 4.0))), (truncated(Normal(), 0.0, Inf), ((0.0, 4.0), (-4.0, 4.0))))
+        from_end = _contour_data(GaussianCopulaDistribution([m, Normal()], 0.0), box, (0.5, 0.9), 200)[4]
+        @test held(m, from_end[1]) ≈ 0.9 atol = 0.002
+        @test held(m, from_end[2]) ≈ 0.5 atol = 0.002
+    end
+
+    # With correlation 0.3 the region of 90 percent of an exponential and a normal runs along the
+    # end of the support, down towards −∞, in a spike of no mass. The point next to the jump sees
+    # it, and a range that it reaches is refused; an even grid missed it, and its outlines held
+    # 48.7 and 88.6 percent. Half a unit lower the range is drawn right.
+    spike = GaussianCopulaDistribution([Exponential(1.0), Normal()], 0.3)
+    w = 7 / 199
+    err = try _contour_data(spike, ((-1.0 + w / 2, 6.0 + w / 2), (-3.5, 3.5)), (0.5, 0.9), 200) catch e; e end
+    @test err isa ArgumentError && occursin("edge of the range", err.msg)
+    spike_levels = _contour_data(spike, ((-1.0 + w / 2, 6.0 + w / 2), (-4.0, 3.5)), (0.5, 0.9), 200)[4]
+    draws = rand(StableRNG(1), spike, 100_000)
+    on_draws = [pdf(spike, draws[:, i]) for i in axes(draws, 2)]
+    @test count(>=(spike_levels[1]), on_draws) / length(on_draws) ≈ 0.9 atol = 0.003
+    @test count(>=(spike_levels[2]), on_draws) / length(on_draws) ≈ 0.5 atol = 0.005
+end
+
+@testitem "Plots: regions of highest density, a narrow density next to a wide one" tags = [:plots, :copula] begin
+    using Distributions
+    using ScenarioSynthesis: _contour_data, _contour_limits
+
+    # Drawn together, distributions share a range, and a narrow one gets the cells of the range
+    # of a wide one. On 200 points the regions of half and of 90 percent of a normal ten times
+    # narrower held 50.7 and 89.9 percent, of one twenty times narrower 49.0 and 88.4, of one
+    # fifty times narrower 57.8 and 93.6; the sums of the cells were right. Its grid now gets as
+    # many more points as give every region 1000 cells, up to 2000 in each direction, and is
+    # refused beyond. For a bivariate normal the region above ℓ holds 1 − 2πσ₁σ₂√(1 − ρ²) ℓ.
+    wide = GaussianCopulaDistribution([Normal(0.0, 5.0), Normal(0.0, 5.0)], 0.0)
+    for σ in (0.5, 0.25)
+        narrow = GaussianCopulaDistribution([Normal(1.0, σ), Normal(-1.0, σ)], 0.3)
+        span, n = _contour_limits([wide, narrow], nothing, (0.5, 0.9), 200)
+        @test n == 200
+        xs, _, _, levels = _contour_data(narrow, span, (0.5, 0.9), n)
+        @test length(xs) > 200
+        @test 1 - 2π * σ^2 * sqrt(1 - 0.3^2) * levels[1] ≈ 0.9 atol = 0.0025
+        @test 1 - 2π * σ^2 * sqrt(1 - 0.3^2) * levels[2] ≈ 0.5 atol = 0.0025
+    end
+    tiny = GaussianCopulaDistribution([Normal(1.0, 0.1), Normal(-1.0, 0.1)], 0.3)
+    shared, points = _contour_limits([wide, tiny], nothing, (0.5, 0.9), 200)
+    err = try _contour_data(tiny, shared, (0.5, 0.9), points) catch e; e end
+    @test err isa ArgumentError && occursin("cells", err.msg)
+    # The wide one keeps its 200 points.
+    @test length(_contour_data(wide, shared, (0.5, 0.9), points)[1]) == 200
 end
 
 @testitem "Plots: the Makie extension" tags = [:plots] begin
@@ -229,10 +452,19 @@ end
     @test renders(fig)
     # Any joint distribution with a density, given the range.
     @test renders(plot_contours(MvTDist(4.0, zeros(2), [1.0 0.3; 0.3 1.0]); limits = ((-4, 4), (-4, 4))))
+    # A region of 95 percent reaches beyond the 1st and 99th percentiles of the marginals: the
+    # range chosen by itself is widened to hold it, and the same range given is refused.
+    fig = plot_contours(baseline; probs = (0.5, 0.95))
+    ax = only(axes_of(fig))
+    @test ax.limits[][1][1] < 2 - 2.45 && ax.limits[][1][2] > 2 + 2.45
+    @test ax.limits[][2][1] < 2 - 2.45 * 0.7 && ax.limits[][2][2] > 2 + 2.45 * 0.7
+    @test renders(fig)
+    default = ((2 - 2.33, 2 + 2.33), (2 - 2.33 * 0.7, 2 + 2.33 * 0.7))
+    @test_throws ArgumentError plot_contours(baseline; probs = (0.5, 0.95), limits = default)
     # Into an axis of one's own.
     fig = Figure()
     ax = Axis(fig[1, 1])
-    drawn = plot_contours!(ax, reference, baseline; limits = ((-3, 7), (0, 4)))
+    drawn = plot_contours!(ax, reference, baseline; limits = ((-3, 7), (0, 4.5)))
     @test length(drawn) == 2 && all(p -> p isa Contour, drawn)
     @test_throws ArgumentError plot_contours()
     @test_throws ArgumentError plot_contours(Normal())
@@ -253,6 +485,11 @@ end
     # A range that does not hold the regions asked for is refused, not drawn wrong.
     @test_throws ArgumentError plot_synthesis(result; limits = ((1, 3), (1.5, 2.5)))
     @test_throws ArgumentError plot_synthesis(result; limits = (-4, 7, 1))
+    # The range chosen by itself holds them: wider for a region of 95 percent, in the joint
+    # panel and in those of each variable.
+    narrow, wide = axes_of(plot_synthesis(result)), axes_of(plot_synthesis(result; probs = (0.5, 0.95)))
+    @test wide[3].limits[][1][1] < narrow[3].limits[][1][1] && wide[1].limits[][1] == wide[3].limits[][1]
+    @test renders(plot_scenarios(result; probs = (0.95,)))
 
     # The scenarios over the baseline, each headed by its weight.
     fig = plot_scenarios(result; ncols = 3)
@@ -305,10 +542,22 @@ end
     # scripts/risks_figures.jl redraws the figures of the case study of the second paper. Like
     # the script for the first, it is loaded into a module of its own and run.
     using CairoMakie
+    using Distributions
     script = joinpath(pkgdir(ScenarioSynthesis), "scripts", "risks_figures.jl")
     @test isfile(script)
     paper = Module(:RisksFigures)
     Base.include(paper, script)
+
+    # The synthesis is drawn with the maximum-likelihood weights, as in the paper's figures
+    # (methodology §14, item 13). Against the Tealbook reference of 2018 they are all on the
+    # baseline, and the synthesis drawn in Figure 6 is the baseline.
+    d = Core.eval(paper, :(densities_2018()))
+    result = synthesize(d.tealbook, d.baseline, ScenarioSynthesis.RisksAndUncertainty.dec2018.scenarios;
+                        backstop = false)
+    drawn = Core.eval(paper, :synthesis_density)(result)
+    @test probs(drawn) == result.mle.weights
+    @test result.mle.weights[1] == 1
+    @test probs(drawn) != result.mode.weights
 
     directory = mktempdir()
     output = IOBuffer()

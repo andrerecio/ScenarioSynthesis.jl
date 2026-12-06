@@ -49,7 +49,7 @@ makedocs(;
     modules = [ScenarioSynthesis],
     format = Documenter.HTML(; canonical = "https://andrerecio.github.io/ScenarioSynthesis.jl",
                              edit_link = "main", prettyurls = get(ENV, "CI", "false") == "true",
-                             size_threshold_ignore = ["methodology.md"]),
+                             size_threshold_ignore = ["methodology.md", "api.md"]),
     pages = ["Home" => "index.md",
              "The case study of the paper" => "case_study.md",
              "A new forecast round: November 2019" => "tealbook_2019.md",

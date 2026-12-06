@@ -49,8 +49,11 @@ Two datasets, each a `NamedTuple`.
 - `cpi_projection`: the Tealbook's projection of CPI inflation, which centres the conversion.
 - `correlation`: the correlation of the Gaussian copula between growth and core inflation, from
   the same vector autoregression.
-- `tealbook_risk_dof`, `inflation_dof`: degrees of freedom at which the authors' fits of two of
-  the references stopped. They are weakly identified and are needed to reproduce the tables.
+- `tealbook_risk_dof`, `inflation_dof`: the degrees of freedom of two of the references, which
+  their percentiles identify weakly (the Tealbook's not at all: a free fit runs to the bound).
+  For the Tealbook's assessment, 30.8, as printed in the paper;
+  the authors' code refits it at 30. For core PCE inflation, 30; the authors' joint script fits
+  it freely and stops near 31.2. The tables are reproduced with them (methodology §13.2, §13.3).
 - `published`: the skew-t parameters as printed in the paper.
 
 # Examples

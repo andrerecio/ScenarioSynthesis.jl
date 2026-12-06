@@ -68,8 +68,9 @@ density, in which case their weights would mean nothing separately.
 redundant(baseline, tb.scenarios)
 ```
 
-None are identical. With a looser tolerance, about that of the authors' rule of thumb, one pair
-appears:
+None are identical. With a looser tolerance one pair appears. For a scenario against the
+baseline, `1e-3` is about the authors' rule of thumb; for two scenarios, how far apart it lets
+their forecasts be depends on where they are (see [`redundant`](@ref)).
 
 ```@example y2019
 redundant(baseline, tb.scenarios; atol = 1e-3)

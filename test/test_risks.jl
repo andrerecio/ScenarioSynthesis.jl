@@ -114,10 +114,17 @@ end
     # The references of December 2018 for growth, fitted from the percentiles.
     oar = fit_skewt(RU.dec2018.outlook_at_risk).distribution
     @test within(collect(params(oar)), collect(params(RU.dec2018.published.outlook_at_risk)), 0.05)
-    # The Tealbook's own assessment: with the degrees of freedom of the paper the rest agrees
-    # with the printed parameters; left free, they run to the bound.
+    # The Tealbook's own assessment. With the 30.8 degrees of freedom the paper prints, scale and
+    # shape agree with the printed parameters, and the location, 2.147, is printed as 2.2. The
+    # authors' code refits at 30 (MATLAB R2026b, methodology §13.2), where location, scale and
+    # shape round to the printed ones. Left free, the degrees of freedom run to the bound.
+    printed = collect(params(RU.dec2018.published.tealbook_risk))
     tvmr = fit_skewt(RU.dec2018.tealbook_risk; fixed = (dof = RU.dec2018.tealbook_risk_dof,)).distribution
-    @test within(collect(params(tvmr)), collect(params(RU.dec2018.published.tealbook_risk)), 0.06)
+    @test within(collect(params(tvmr))[2:4], printed[2:4], 0.05)
+    @test params(tvmr)[1] ≈ 2.1466 atol = 1e-4
+    refit = fit_skewt(RU.dec2018.tealbook_risk; fixed = (dof = 30.0,)).distribution
+    @test within(collect(params(refit))[1:3], [2.150385, 1.114335, 0.382388], 1e-4)
+    @test within(collect(params(refit))[1:3], printed[1:3], 0.05)
     @test dof(fit_skewt(RU.dec2018.tealbook_risk).distribution) == 50.0
 
     # From CPI to core PCE inflation: the median stays, the range shrinks by the ratio of the
@@ -347,7 +354,10 @@ end
     @test size(result.published) == size(result.exact) == (rows, 3)
     @test size(result.sampled) == (rows, 3, runs)
     @test result.names[[1, 3, rows]] == ["Baseline", "Credit crunch", "Synthesis"]
-    @test result.sampled[:, :, 1] != result.sampled[:, :, 2]            # two different samples
+    # Two different samples. Not `!=`: the synthesis has no weight (NaN), and NaN != NaN, so
+    # `!=` would hold for two identical tables. `isequal` takes NaN as equal to NaN.
+    @test !isequal(result.sampled[:, :, 1], result.sampled[:, :, 2])
+    @test result.sampled[:, 1:2, 1] != result.sampled[:, 1:2, 2]        # no blanks there
     @test result.residual ≈ 0.5 - result.exact[rows, 2]
     @test sum(result.mle) ≈ 1
 

@@ -43,8 +43,11 @@ baseline  = fit_skewt(tb.baseline; fixed = (dof = 50,)).distribution # from the 
 result = synthesize(reference, baseline, tb.scenarios)
 ```
 
-This is Table 4 of the paper, to the last digit it prints. The `Mode` column is the answer: the
-weights that make the mixture of baseline and scenarios closest to the reference. The large weight
+This is Table 4 of the paper. Of its 74 numbers, 67 are here to the printed digit, 6 within one
+unit of the last digit, and one, the backstop's IS% (67.07 against 67.2), is 1.3 units away,
+within the sampling error of the authors' simulation ([method](methodology.md), section 10.5).
+The `Mode` column is the answer: the weights that make the mixture of baseline and scenarios
+closest to the reference. The large weight
 on the backstop — a synthetic, over-dispersed scenario added by the method — and the 28.8% in the
 last lines say that the scenarios of December 2007 left almost 30% of the risks in the reference
 uncovered.

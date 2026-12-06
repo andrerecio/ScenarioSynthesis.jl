@@ -255,7 +255,10 @@ end
     @test size(result.published) == size(result.exact) == size(result.sampled) == (rows, 8)
     @test size(result.authors) == (rows, 8, runs)
     @test result.names[[1, K, rows]] == ["Baseline", "Backstop", "Synthesis (posterior mode)"]
-    @test result.authors[:, :, 1] != result.authors[:, :, 2]            # two different samples
+    # Two different samples. Not `!=`: the tables have blanks (NaN), and NaN != NaN, so `!=`
+    # would hold for two identical tables. `isequal` takes NaN as equal to NaN.
+    @test !isequal(result.authors[:, :, 1], result.authors[:, :, 2])
+    @test result.authors[1:K, :, 1] != result.authors[1:K, :, 2]        # no blanks there
 
     # Tolerances by column: percentiles, ET%, IS%, EMR and the two sets of weights. They are
     # several times the largest error seen over thirty runs of this size.
@@ -288,6 +291,14 @@ end
                                        for case in cases()]))
     @test counts == [[67, 6, 1], [47, 8, 3], [46, 6, 6], [66, 6, 2]]
     @test sum(counts) == [226, 26, 12]
+    # The README and the home page of the documentation print the first panel and state its counts.
+    squash(text) = replace(text, r"\s+" => " ")
+    same, close, far = counts[1]
+    for page in ("README.md", joinpath("docs", "src", "index.md"))
+        words = squash(read(joinpath(pkgdir(ScenarioSynthesis), page), String))
+        @test occursin("Of its $(same + close + far) numbers, $same are here to the printed digit, " *
+                       "$close within one unit of the last digit, and one", words)
+    end
     @test Core.eval(replication, :(agreement([0.4 1.3 2.5 28.7 62.6 0.41 0.31 0.27],
                                              [0.35 1.36 2.61 28.7 62.6 0.41 0.31 0.27]))) == [6, 1, 1]
 end

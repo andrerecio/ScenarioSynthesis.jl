@@ -93,8 +93,11 @@ Scenario-set incompleteness (100 − IS% of the synthesis, posterior mode): 28.8
 Held at the weight of the baseline: With better export performance, Backstop
 ```
 
-This is Table 4 of the paper, to the last digit it prints. The `Mode` column is the answer: the
-weights that make the mixture of baseline and scenarios closest to the reference. The large weight
+This is Table 4 of the paper. Of its 74 numbers, 67 are here to the printed digit, 6 within one
+unit of the last digit, and one, the backstop's IS% (67.07 against 67.2), is 1.3 units away,
+within the sampling error of the authors' simulation (see the methodology, §10.5). The `Mode`
+column is the answer: the weights that make the mixture of baseline and scenarios closest to the
+reference. The large weight
 on the backstop — a synthetic, over-dispersed scenario — and the 28.8% say that the scenarios of
 December 2007 left almost 30% of the risks in the reference uncovered.
 
@@ -212,8 +215,10 @@ tilt(baseline, identity => 0.5)                      # error: no such tilt exist
 
 The last line fails on purpose. A tilt on the mean needs a baseline with light tails; for one with
 Student-$t$ tails, like the baselines of the paper, the tilted density cannot be normalised, and a
-number computed from a sample would be an artefact of its largest draws. Bounded scores —
-percentiles, probabilities — always work.
+number computed from a sample would be an artefact of its largest draws. Percentiles always
+work. Other bounded scores, such as probabilities, always have a tilt, though quadrature cannot
+always reach it (targets very far from what the baseline gives, some baselines whose density is
+infinite at an end of their support), and the tilt is then refused.
 
 **Redundant scenarios.** Two scenarios with the same point forecast, or a scenario whose forecast
 is the baseline's, have the same density, and their weights are not separately meaningful.

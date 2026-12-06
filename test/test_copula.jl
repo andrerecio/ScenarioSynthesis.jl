@@ -170,6 +170,87 @@ end
     @test_throws ArgumentError discretize(NORMALS, GaussianCopulaDistribution[])
 end
 
+@testitem "Joint: strong correlation" tags = [:copula, :joint, :evaluation] setup = [JointSetup] begin
+    using Logging
+
+    # At correlation 0.99 two normal distributions a shift apart differ along a band about
+    # 1/|Σ⁻¹δ| wide, 0.040 for the first shift here, and the cells of the grid, cut for each
+    # variable alone, are many times wider. The grid had the misclassification rate 0.45 percent
+    # too high for the first shift and 0.15 percent for the second, 2e-6 too low at 0.95, all
+    # with `converged = true` (with unit standard deviations: 1.7, 4 and 1.1 percent too high).
+    # Each cell is now compared with its four quarters and cut until they agree.
+    for (ρ, δ) in ((0.99, [0.3, -0.3]), (0.99, [0.5, -0.5]), (0.99, [0.3, 0.0]), (0.95, [1.0, -1.0]),
+                   (-0.99, [0.3, 0.3]))
+        reference = GaussianCopulaDistribution([Normal(0, 1), Normal(0, 2)], ρ)
+        Δ = mahalanobis(δ, [1.0 2ρ; 2ρ 4.0])
+        design = discretize(reference, [location_shift(reference, δ)])
+        @test design.converged
+        @test emr(design, 1) ≈ emr(Normal(), Normal(Δ, 1)) rtol = 1e-8
+        @test ess(design, 1) ≈ exp(-Δ^2) rtol = 1e-8
+    end
+    # Two shifts in opposite directions, mixed: along the line through them it is a problem of
+    # one variable.
+    reference = GaussianCopulaDistribution([Normal(0, 1), Normal(0, 2)], 0.99)
+    δ = [0.3, -0.3]
+    Δ = mahalanobis(δ, [1.0 1.98; 1.98 4.0])
+    design = discretize(reference, [location_shift(reference, δ), location_shift(reference, -δ)])
+    @test design.converged
+    for w in (0.5, 0.2)
+        @test emr(design, [w, 1 - w]) ≈ emr(Normal(), MixtureModel([Normal(Δ, 1), Normal(-Δ, 1)], [w, 1 - w])) rtol = 1e-8
+    end
+    # A component at correlation 0.99 against independent variables: ∫ p_j² / p runs out along
+    # the diagonal, far beyond where the axes are cut for each variable alone. The grid does not
+    # follow it there, and says so (the effective sample size is 2.5 times the exact 0.0113).
+    independent = GaussianCopulaDistribution([Normal(), Normal()], 0.0)
+    ridge = GaussianCopulaDistribution([Normal(0.3, 1), Normal(-0.2, 1)], 0.99)
+    design = with_logger(NullLogger()) do
+        discretize(independent, [ridge])
+    end
+    @test !design.converged
+end
+
+@testitem "Joint: misclassification rates far below the masses" tags = [:copula, :joint, :evaluation] setup = [JointSetup] begin
+    using QuadGK
+
+    # The rate of two normal distributions of one variable Δ apart, by direct integration around
+    # the point where they cross: the integrand is φ(x) / (1 + exp(Δ²/2 − Δx)).
+    function normal_emr(Δ)
+        c = Δ / 2
+        f(x) = (t = Δ^2 / 2 - Δ * x; exp(logpdf(Normal(), x) - (t > 0 ? t + log1p(exp(-t)) : log1p(exp(t)))))
+        return quadgk(f, c - 60, c - 5, c - 1, c, c + 1, c + 5, c + 60; rtol = 1e-13)[1]
+    end
+    # At a strong correlation the rate of two shifted densities lives along the band where they
+    # cross, where the cells are cut, and a node of a cell cut d times holds 4⁻ᵈ of its mass. A rule
+    # on the mass at each node dropped them: rates of 1e-12, 5e-14 and 4e-17 came out 0.6 percent,
+    # 33 percent and 99.9 percent low, with `converged = true`, and a smaller `rtol` made it worse.
+    # The nodes are now kept with their cell, on the rates it holds as well as the masses.
+    for (ρ, δ) in ((0.99, [2.0, 0.0]), (0.995, [1.0, -1.0]), (0.999, [0.5, -0.5])), rtol in (1e-10, 1e-13)
+        reference = GaussianCopulaDistribution([Normal(0, 1), Normal(0, 2)], ρ)
+        design = discretize(reference, [location_shift(reference, δ)], Quadrature(; rtol))
+        @test design.converged
+        @test emr(design, 1) ≈ normal_emr(mahalanobis(δ, [1.0 2ρ; 2ρ 4.0])) rtol = 1e-8
+    end
+end
+
+@testitem "Joint: a breakpoint for one axis" tags = [:copula, :joint, :evaluation] setup = [JointSetup] begin
+    # Growth in percent and an interest rate in decimals, independent, so that each quantity is
+    # the product of those of the two variables. A breakpoint meant for growth applied to the
+    # rate's axis as well, 5000 of its standard deviations out: the axis lost both tails of
+    # ∫ p_j² / p, the effective sample size came out up to 2 percent too large, and the design
+    # was flagged. An axis now takes only the breakpoints in its range.
+    growth, rate = (Normal(2, 1.5), Normal(1.5, 2.0)), (Normal(0.02, 0.01), Normal(0.025, 0.013))
+    reference = GaussianCopulaDistribution([growth[1], rate[1]], 0.0)
+    component = GaussianCopulaDistribution([growth[2], rate[2]], 0.0)
+    for points in (Float64[], [50.0], [-1e4, 1e4])
+        design = discretize(reference, [component], Quadrature(; breakpoints = points))
+        @test design.converged
+        @test ess(design, 1) ≈ ess(growth...) * ess(rate...) rtol = 1e-8
+    end
+    # Where a breakpoint is in the range of an axis, the axis takes it.
+    @test length(discretize(reference, [component], Quadrature(; breakpoints = [2.5])).β) >
+          length(discretize(reference, [component]).β)
+end
+
 @testitem "Joint: marginals whose tail probabilities underflow" tags = [:copula, :joint, :evaluation] setup = [JointSetup] begin
     using ScenarioSynthesis: _logccdf, _logcdf, _normal_score
 
@@ -190,11 +271,9 @@ end
     # mixture this happened as soon as the axis passed 8σ. For the tilts it happened past 38σ,
     # where components 1.38 times as wide as the reference take the axis. A component far wider
     # still takes it to 1e5, which a tilt on a score could not reach.
-    # (Not in the same design as the others: a far point skews their ESS, also in one variable.)
     second = Normal()
     for (first, parts) in ((mix, [Normal(0.5, 1.2), Normal(2, 1)]), (tilt(Normal(), 0.5 => 0.1), [Normal(0.1, 1.38)]),
-                           (tilt(Normal(), identity => 0.5), [Normal(0.6, 1.38)]),
-                           (tilt(Normal(), identity => 0.5), [Normal(0, 3e4)]))
+                           (tilt(Normal(), identity => 0.5), [Normal(0.6, 1.38), Normal(0, 3e4)]))
         design = discretize(GaussianCopulaDistribution([first, second], 0.0),
                             [GaussianCopulaDistribution([p, second], 0.0) for p in parts])
         @test design.converged
@@ -235,6 +314,64 @@ end
     rounded = GaussianCopulaDistribution([RoundedNormal(), second], 0.0)
     err = try discretize(rounded, [GaussianCopulaDistribution([Normal(1, 1), second], 0.0)]) catch e; e end
     @test err isa ArgumentError && occursin("normal score of marginal 1", err.msg)
+    # Within 1e-8 interquartile ranges of a finite end a tail of -Inf is taken from the density
+    # ("Joint: a node on the end of a marginal's support"); further from it the marginal is
+    # still refused. Truncated at 10, the rounded normal has an upper tail of -Inf from 8.3 on,
+    # where ∫ p_j² / p of this component is largest.
+    cut = GaussianCopulaDistribution([truncated(RoundedNormal(); upper = 10.0), second], 0.0)
+    err = try discretize(cut, [GaussianCopulaDistribution([Normal(3, 1.2), second], 0.0)]) catch e; e end
+    @test err isa ArgumentError && occursin("upper tail probability there is -Inf", err.msg)
+    # A log tail that is finite but below -9.7e89, too small for the normal quantile function:
+    # a normal 1.4e45 standard deviations out, where a Pareto with index 0.05 puts nodes. The
+    # message says so, and no longer that the probability rounds to 0.
+    err = try discretize(GaussianCopulaDistribution([Normal(), second], 0.0),
+                         [GaussianCopulaDistribution([Pareto(0.05), second], 0.0)]) catch e; e end
+    @test err isa ArgumentError && occursin("too small for the normal quantile function", err.msg)
+end
+
+@testitem "Joint: a node on the end of a marginal's support" tags = [:copula, :joint, :evaluation] setup = [JointSetup] begin
+    using Logging
+    quiet(f) = with_logger(f, NullLogger())
+
+    # Beta(2, 0.6) is unbounded at 1, and the pieces of its axis go down to a unit in the last
+    # place there, with nodes that round onto 1. The uniform reference has a density of 1 at 1
+    # and a normal score of +Inf: at the end of its support that node has density 0. Before, the
+    # grid refused it, as if its tail probabilities had underflowed.
+    b = 0.6
+    reference, component = Uniform(0, 1), Beta(2, b)
+    second = Normal()
+    # At correlation 0 the second variable drops out. In one variable as in two, the last unit
+    # below 1 holds 9e-4 of ∫ p_j² / p, and the design says it has not converged.
+    one = quiet(() -> discretize(reference, [component]))
+    two = quiet(() -> discretize(GaussianCopulaDistribution([reference, second], 0.0),
+                                 [GaussianCopulaDistribution([component, second], 0.0)]))
+    @test !two.converged
+    @test emr(two, 1) ≈ emr(one, 1) atol = 1e-10
+    c = 2b - 1
+    @test ess(two, 1) ≈ c * (c + 1) * (c + 2) / (2 * (b * (1 + b))^2) rtol = 2e-3
+    @test captured_mass(two)[1] ≈ 1 atol = 1e-9
+    # At correlation 0.5, against draws.
+    joint = GaussianCopulaDistribution([reference, second], 0.5)
+    parts = [GaussianCopulaDistribution([component, second], 0.5)]
+    design = quiet(() -> discretize(joint, parts))
+    @test captured_mass(design)[1] ≈ 1 atol = 1e-9
+    @test emr(design, 1) ≈ emr(discretize(joint, parts, MonteCarlo(2 * 10^5; rng = StableRNG(1))), 1) atol = 3e-3
+
+    # Moved onto 0, or truncated there, a marginal has a log tail of -Inf just inside its end too:
+    # on the numbers that round onto the end of the distribution moved (5.6e-17 below 0 for
+    # Beta(1, 1) - 1), or at which the two c.d.f.s whose difference is the tail are the same
+    # number. Beta(2, 0.6) - 1, unbounded at 0, puts nodes there, and the grid refused them. The
+    # tail there is now the density times the distance to the end: at correlation 0 the grid
+    # gives what one variable gives. Density 0 would have given the uniform component, whose tail
+    # does not round, an effective sample size of 0.
+    beside = [Uniform(-1, 0), Beta(2, 0.6) - 1.0]
+    for r in (Beta(1, 1) - 1.0, truncated(Normal(); upper = 0.0))
+        flat = quiet(() -> discretize(r, beside))
+        grid = quiet(() -> discretize(GaussianCopulaDistribution([r, second], 0.0),
+                                      [GaussianCopulaDistribution([p, second], 0.0) for p in beside]))
+        @test within(emr(grid), emr(flat), 1e-10)
+        @test ess(grid, 1) ≈ ess(flat, 1) rtol = 1e-8
+    end
 end
 
 @testitem "Joint: on draws, in any number of variables" tags = [:copula, :joint, :montecarlo] setup = [JointSetup] begin

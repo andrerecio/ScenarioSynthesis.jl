@@ -12,6 +12,11 @@
 #
 # Figures 1 and 2 of the paper are reproductions of Federal Reserve exhibits and are not redrawn.
 #
+# The synthesis drawn is the mixture with the maximum-likelihood weights, as in the paper's
+# figures; its tables report the posterior mode (methodology §14, item 13). Against the Tealbook
+# reference of 2018 the maximum-likelihood weights are all on the baseline, so in Figure 6 the
+# synthesis is the baseline.
+#
 # The curves are exact densities. For two variables the lines are the outlines of the regions of
 # highest density that hold 5, 25, 50, 75 and 95 percent of the probability, as in the paper,
 # which shades the regions of the reference; here they are outlined, in dashes. Figure 8 marks
@@ -61,6 +66,9 @@ function densities_2018()
                                                         data.correlation))
 end
 
+# The synthesis the paper's figures draw: the maximum-likelihood mixture.
+synthesis_density(result) = mixture(result; weights = :mle)
+
 # One panel of reference, baseline and scenario densities.
 function inputs_panel!(ax, reference, baseline, scenarios; limits)
     plot_densities!(ax, "Reference" => reference; limits, color = INK)
@@ -95,7 +103,7 @@ function synthesis_figure(references, baseline, scenarios; limits, xlabel)
         ax = Axis(fig[1, column]; title, xlabel, ylabel = column == 1 ? "Density" : "")
         plot_densities!(ax, "Reference" => reference; limits, color = INK)
         plot_densities!(ax, "Baseline" => baseline; limits, color = BLUE, linestyle = :dashdot, linewidth = 1.5)
-        plot_densities!(ax, "Synthesis" => mixture(result); limits, color = ORANGE)
+        plot_densities!(ax, "Synthesis" => synthesis_density(result); limits, color = ORANGE)
         ylims!(ax; low = 0)
         push!(axes, ax)
     end
@@ -210,7 +218,7 @@ function figure9()
     fig = Figure(; size = (640, 600))
     ax = joint_axis(fig[1, 1]; title = "Scenario synthesis")
     reference_regions!(ax, d.reference)
-    plot_contours!(ax, mixture(result); probs = REGIONS, limits = JOINT_RANGE, npoints = 300, color = ORANGE)
+    plot_contours!(ax, synthesis_density(result); probs = REGIONS, limits = JOINT_RANGE, npoints = 300, color = ORANGE)
     Legend(fig[2, 1],
            [LineElement(; color = GREY, linestyle = :dash, linewidth = 1.5), LineElement(; color = ORANGE, linewidth = 2)],
            ["Reference", "Synthesis"]; orientation = :horizontal, framevisible = false)

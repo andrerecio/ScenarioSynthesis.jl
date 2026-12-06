@@ -53,11 +53,19 @@ point forecast is taken as its median, `tilt(baseline, 0.5 => forecast)`; with m
 the tilt is `targets[k]`: `tilt(baseline, identity => m)` gives the tilt with mean `m`,
 `tilt(baseline, (identity, abs2) => (m, v + m^2))` the one with mean `m` and variance `v`. The
 result is a [`ScoreTilt`](@ref), found by Newton's method on integrals of the baseline density.
-Points where a score jumps or has a kink go in `breakpoints`.
+Points where a score has a kink go in `breakpoints`; its jumps are looked for, and can be given
+there too.
 
 A tilt on an unbounded score does not always exist. The integral of `exp(τ's(y))` against the
 baseline must be finite, and for a baseline with Student-t tails it is not for a mean: there is
-then no tilt, and an error says so. Bounded scores always work.
+then no tilt, and an error says so. A tilt on a bounded score always exists, but quadrature does
+not always reach it, and the tilt is then refused. That happens where the baseline density is
+infinite at an end of the support (`Beta(0.3, 0.3)` and `Beta(2, 0.5)` refuse a mean and
+indicators; `Beta(0.5, 0.5)` refuses a probability of 0.01 for the last 1e-9 below 1, though not
+for the last 0.001), and for targets very far from what the baseline gives (the same probability
+on `Beta(0.5, 2)`, which gives that stretch 4e-19). A score whose jumps crowd together, more
+than a thousand of them or a staircase with steps closer and closer to a point, is refused with
+a request for its jumps as `breakpoints`.
 
 [`tilting_ess`](@ref) measures how far the tilt had to move the baseline.
 

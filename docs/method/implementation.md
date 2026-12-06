@@ -238,7 +238,15 @@ constraint on/off cost nothing once the masses exist.
   `logccdf` stay finite hundreds of log-units into the tails. The upper tail uses the reflection.
 - The quantile is Newton on $\log F(x)-\log p$ (not on $F$: far better conditioned in the tails),
   with bisection as safeguard, solved on the smaller tail. If the half-$t$ bracket turns out not to
-  contain the root it is widened and the solve repeated.
+  contain the root it is widened and the solve repeated. The library's $T_\nu^{-1}(p/2)$ can be
+  $-\infty$ where the root is finite: in `Float64` at the smallest $p$, where $p/2$ underflows,
+  and in `Float32` from about $p=10^{-20}$ for $\nu=1$ and $p=10^{-30}$ for $\nu=1.5$ (for
+  $\alpha=0$, $\nu=1$ the root is then $-3\times10^{19}$); `Float32` quantiles are solved in
+  `Float64`, below. Neither Newton nor bisection can start there, so the bracket is then widened
+  from its upper end, doubling the step. The ends stop at the largest finite number of the type,
+  and a root beyond it gives $\mp\infty$. In `Float64` these quantiles were $-\infty$ until
+  December 2026, and so were those beyond about $9\times10^{307}$, where the widened bracket or
+  its midpoint overflowed.
 - Accuracy, as tested: the c.d.f. agrees to $10^{-14}$ with three closed forms (Student-$t$,
   $\Phi(z)^2$ for the skew-normal with $\alpha=1$, and the skew-Cauchy for $\nu=1$) and with
   quadrature of the density in both tails; quantile round trips hold to $10^{-11}$ relative to the
@@ -250,12 +258,73 @@ constraint on/off cost nothing once the masses exist.
   accurate to about $\epsilon_{\text{mach}}\alpha^2$ ($10^{-13}$ for $|\alpha|\le30$). Do not use it as
   a reference for tail tests; the tests use closed forms instead.
 - Timings (Apple silicon, one thread): density 0.3 µs, c.d.f. about 20 µs, quantile about 135 µs,
-  $10^6$ draws in 0.02 s. The c.d.f. costs 200–600 integrand evaluations at relative tolerance
+  $10^6$ draws in 0.02 s, when first written; in December 2026 the c.d.f. takes 2.3–3.7 µs and
+  a quantile 14–56 µs (four shapes, below). The c.d.f. costs 200–600 integrand evaluations at relative tolerance
   $10^{-13}$ and allocates; two reformulations were tried and did not help uniformly. It is not on
   the critical path — the evaluators need densities, and the tilt needs a handful of c.d.f. values —
   but the quantile fit (M5) will call it a few thousand times, which is where to revisit it.
-- Not handled: quantiles so extreme that $z^2$ overflows ($|z|>10^{154}$, e.g. $p=10^{-300}$ with
-  $\nu=1$).
+- **Element types.** Each function of the outcome is computed in the type of the parameters
+  widened to that of its argument, as for `Normal`, when that wider type is `Float32` or
+  `Float64`; otherwise in the type of the parameters, with $z=(x-\xi)/\omega$ (or the
+  probability) rounded to it. The package evaluates at `Float64` points, so a `SkewT{Float32}`
+  gives there exactly the values of the same parameters as `Float64`, and so do its tilts, its
+  shifts, draws from a copula with it as a marginal and a synthesis by quadrature. Until
+  December 2026 its quantiles threw (a `Float64` starting point for a `Float32` Newton
+  iteration), and its distribution function returned the masses of a tilt as `Float32`, which
+  `PercentileTilt` refused. For `Float64` every conversion is the identity: the results are the
+  same to the last bit, and the compiled code is the same.
+  A first version of this widened to any type. `Float64` parameters at a `BigFloat` point then
+  reached the Student-t functions of StatsFuns in `BigFloat`, which have no methods for it: the
+  density and the quantiles threw, and with them those of a tilt, a mixture or a truncation at
+  such a point; the c.d.f. ran a `BigFloat` quadrature, 1.5 ms instead of 4 µs, to the same
+  tolerance.
+- At `Float32` points $z=(x-\xi)/\omega$ is computed in `Float32`. The distribution function
+  and the quantiles are then computed in `Float64` and rounded once; the density is computed in
+  `Float32`. Measured against the `Float64` values of the same parameters at the same points
+  ($\alpha\in\{0,\pm0.1,\pm0.5,\pm1,\pm2,\pm3,\pm5,\pm10,\pm20,\pm30\}$,
+  $\nu\in\{1,1.5,3.4,10,50,\infty\}$; 2,611 points from $-10^{12}$ to $10^{12}$, every 0.02 on
+  $[-20,20]$; 2,166 probabilities from $1.4\times10^{-45}$ to 0.9995): with $\xi=0$ and
+  $\omega=1$, where $z$ is the point itself, probabilities, their logarithms and quantiles are
+  the `Float64` values rounded, within $6\times10^{-8}$ in relative terms (quantiles: relative
+  to $1+|z|$). With $\xi=0.4$ and $\omega=1.3$ the rounding of $z$ costs digits in the tails:
+  probabilities to $3.3\times10^{-6}$ where above $10^{-10}$ and $1.3\times10^{-5}$ down to
+  $10^{-38}$ (`Normal{Float32}` with the same parameters: $4.8\times10^{-6}$ and
+  $2\times10^{-5}$), quantiles to $1.4\times10^{-7}\,\omega(1+|z|)$. The density is accurate to
+  $5\times10^{-5}$ for $|\alpha|\le10$ and $4\times10^{-4}$ for $|\alpha|$ of 20 and 30 (the
+  library caveat above, with the $\epsilon_{\text{mach}}$ of `Float32`). Where the density
+  falls below the smallest normal `Float32` ($1.2\times10^{-38}$) `logpdf` loses digits (up to
+  0.02 in the logarithm), and below the smallest subnormal ($1.4\times10^{-45}$) it can be
+  $-\infty$ though the logarithm is representable (e.g. $\log f=-106.7$ for $\alpha=-30$,
+  $\nu=50$, $z=1.78$). `logcdf` and `logccdf` stayed finite at every point of the grid.
+  Quantiles beyond `floatmax(Float32)`, $3.4\times10^{38}$, are $\mp\infty$; in `Float64` the
+  limit is $1.8\times10^{308}$.
+  Until December 2026 the distribution function at `Float32` points was computed in `Float32`,
+  as in v0.3.0, with QuadGK at a relative tolerance of $100\,\epsilon_{\text{mach}}$,
+  $1.2\times10^{-5}$. QuadGK met it after its first 15 nodes with an error estimate a hundred
+  times too small: near the location of a skewed skew-$t$ the probability was off by up to
+  $7\times10^{-3}$ in relative terms ($\alpha=-20$, $\nu=10$, $z=-0.1$), and by $10^{-5}$ for
+  the normal itself. Far out the integrand underflowed, and `logccdf` was $-\infty$ at
+  $\log(1-F)=-105.4$ ($\alpha=-30$, $\nu=50$, $z=1.62$). A tighter tolerance in `Float32` kept
+  the underflow and risked stalling on rounding. `Float32` quantiles (they threw in v0.3.0)
+  had these errors, up to $5\times10^{-4}\,\omega(1+|z|)$ on the grid, and stopped
+  $1.2\times10^{-5}\,\omega(1+|z|)$ short of a root on the end of their bracket ($\alpha=-30$,
+  $\nu=3.4$, $p=0.0015$, where the tail is that of the half-$t$). The cost: a `Float32` c.d.f.
+  or quantile now takes what a `Float64` one does, 2.3–3.7 µs for the c.d.f. (0.45–0.75 µs
+  before) and 14–56 µs for a quantile (3–12 µs before), for four shapes with $\xi=0.4$,
+  $\omega=1.3$. `Float64` costs do not change.
+- `BigFloat` parameters get the distribution function, the moments and draws, and with
+  $\nu=\infty$ every function of the distribution. For a finite $\nu$ the density and the
+  quantile need `tdistlogcdf` and `tdistinvcdf` of StatsFuns, which have no `BigFloat` methods.
+  `tilt` throws a `MethodError` for a `BigFloat` skew-t whatever $\nu$, and so does `synthesize`
+  with one as baseline when a scenario is a tilt or the backstop (a tilt) is on. A `BigFloat`
+  skew-normal can be shifted, and be the baseline of a synthesis with shifted scenarios and no
+  backstop, the reference, or a scenario.
+- Quantiles so extreme that $z^2$ overflows are computed: $p=10^{-300}$ with $\alpha=0$, $\nu=1$
+  gives $-3.1830988618377\times10^{299}$, the Cauchy value to $10^{-13}$. For $\nu<1$, $z^2/\nu$
+  overflows before $z^2$ and gave $\log F=-\infty$ until December 2026, so that $p=10^{-100}$
+  with $\nu=0.5$ came out as $-9.5\times10^{153}$ for every $\alpha$. The root is
+  $-1.0\times10^{199}$ for $\alpha=0$, and from $-4.1\times10^{199}$ to $-1.2\times10^{194}$ for
+  $\alpha$ from $-30$ to $30$.
 
 ### 4.2 Quantile-matching fit (C2)
 
@@ -273,8 +342,26 @@ constraint on/off cost nothing once the masses exist.
 - **Inner step.** For given $(\alpha,\nu)$ the location and scale are the least-squares solution,
   within their bounds, of $q_k=\xi+\omega z_k$ with $z_k$ the standardised quantiles.
 - **Outer step.** Levenberg–Marquardt on the residuals as a function of $(\alpha,1/\nu)$, with the
-  Jacobian by central differences and the bounds enforced by projection. $1/\nu$ rather than
-  $\nu$: the quantiles are smooth in it down to the skew-normal at zero.
+  Jacobian by central differences. $1/\nu$ rather than $\nu$: the quantiles are smooth in it down
+  to the skew-normal at zero. Two rules came from the review of December 2026, on percentiles
+  that a skew-$t$ fits badly:
+  - A variable on a bound whose gradient points out of the box is held there, and the step is
+    solved for the other (an active set). Solved for both and then cut back to the bound, the
+    step in $1/\nu$ could point uphill when the shape sat at $\pm30$: the search stopped short,
+    once with `converged = true` and a residual 17% above the constrained optimum.
+  - The length of an accepted step is corrected by the parabola through the sum of squares, its
+    slope and its value at the end of the step, when that does better. Gauss–Newton leaves out
+    the second derivatives of the residuals; where these are large its step in $\alpha$ was
+    twice too long, and the search zigzagged to the minimum, 2% closer an iteration, past its 100
+    iterations.
+
+  On 100 noisy sets of five percentiles (noise 0.25) the fit is now at the optimum of a search of
+  its own (a grid, refined by golden sections) in all 100; before, 12 were off it at the shape
+  bound, one of them silently, and 10 at the optimum were flagged. It takes about 0.1 s a fit
+  instead of 0.4. With $\nu$ held at 1, 3, 30 or 50, 3 of the 400 searches over $\alpha$ did not
+  converge, and none does now. The case-study fits move by less than $10^{-7}$ of their values.
+  Not addressed: the search over $\alpha$ from $\pm1$ can end in a local minimum; one of those
+  400 ended at $\alpha=-3.07$ where the best is on the bound, with a residual 0.6% higher.
 - **Starts.** First a profile over $\nu$ on a grid (1, 1.5, 2, 3, 4, 6, 8, 12, 20, 30, 50, within
   the bounds), each point solved for $\alpha$ from both signs; then the joint search from the best
   point. With $\nu$ fixed, the search over $\alpha$ from both signs.
@@ -288,7 +375,10 @@ constraint on/off cost nothing once the masses exist.
   is exactly $\mathrm{ST}(1.3,\,1.1458,\,0,\,50)$, the closed form (5.7).
 - **Diagnostics.** `at_bound`; the profile (`dof`, `shape`, `rmse`); `dof_interval`, the range of
   profile values of $\nu$ whose root-mean-square residual is within `tolerance`. `show` says so
-  when that range spans a factor of two or more.
+  when that range spans a factor of two or more. `converged` is that of the search whose result
+  is returned: the joint search, or with $\nu$ fixed the search over $\alpha$. The points of the
+  profile are only starts; until December 2026 one slow point far from the optimum marked the
+  whole fit not converged.
 - **What the profile shows for the case study** — a correction to the expectation above. The
   three Outlook-at-Risk references (two-decimal percentiles) are *well* identified: the residual
   is 0.001 at $\hat\nu\approx3.0$–$3.4$ against 0.014–0.019 one grid step away ($\nu=3$ or $4$)
@@ -298,11 +388,14 @@ constraint on/off cost nothing once the masses exist.
   parameter within 0.05 of the printed one), and the fit reproduces the percentiles better than
   the printed parameters do (0.001 against 0.05–0.08).
 - **Tables 4–6 from the raw percentiles.** With fitted densities every column of Table 4 (both
-  dates) and Table 6 agrees to the printed digit: IS% within 0.2 (it was a point low with the
-  one-decimal parameters), EMR within 0.006, weights within 0.006–0.008, synthesis ESS 71.5 /
-  71.2 and 91.4 / 90.9 exactly as published. Exceptions, both understood: the Dec-2018 backstop
-  IS% (39.8 against 37.9; in [M] its targets are sample percentiles of a tilt with ET-ESS 0.6%)
-  and the IS% column of Table 5 (methodology §10.5).
+  dates) and Table 6 agrees to about the printed digit: of their 206 numbers, 180 to the printed
+  digit, 20 within one unit of the last digit and 6 further away (by `agreement`, the distance
+  before rounding). Outside the backstops IS% is within 0.12 (it was a point low with the
+  one-decimal parameters), ET% within 0.14, EMR within 0.006, weights within 0.005; synthesis
+  ESS 71.5 / 71.2 and 91.4 / 90.9 exactly as published. The six, all understood: four backstop entries,
+  among them the Dec-2018 IS% (39.8 against 37.9; in [M] its targets are sample percentiles of a
+  tilt with ET-ESS 0.6%), and two Dec-2018 entries of tilts that [M] estimates on a sample. The
+  IS% column of Table 5 is not a target (methodology §10.5).
 - Cost: 0.33 s for a reference (a few thousand skew-$t$ quantiles), 0.07 s for a baseline. This is
   where the slow skew-$t$ c.d.f. noted in §4.1 is felt; it has not been optimised.
 
@@ -333,28 +426,216 @@ constraint on/off cost nothing once the masses exist.
   the scores' standard deviations, so linear dependence is a test on correlations.
 - **Jumps are found, not asked for.** An adaptive rule does not see a jump that falls between its
   nodes close to an end of a piece: the median of a tilt on an indicator came out wrong by
-  $2\times10^{-4}$ before this. Every eighth of a gap between two knots across which a score
-  changes is halved down to two neighbouring numbers; a change that has not shrunk is a jump.
-  `breakpoints` remains for kinks and for two jumps closer than that.
+  $2\times10^{-4}$ before this. Each gap between two knots is looked at in 64 steps, from just
+  inside its ends. A stretch across which a score changes is halved down to two neighbouring
+  numbers; a change that has not shrunk is a jump. The stretches halved are the eighths of the
+  gap (one jump each, however small next to a smooth change) and the steps whose change is more
+  than four times a neighbour's (the jumps that stand out, one in each step). With eighths alone,
+  the two ends of an interval in one eighth (0.13 baseline scales) went unseen, and the
+  distribution function was wrong by 0.12. Over 574 intervals of widths 0.001–0.1 on a normal and
+  on the Dec-2007 baseline, 61 came out wrong without a word before this, 1 after (narrower than
+  a step, 0.016 scales, and starting $2\times10^{-15}$ above a knot); the others are right or
+  refused. Two jumps in one step whose values at its ends differ (a staircase) are found one at a
+  time: the search is repeated over the gaps next to the jumps it has just found, until it finds
+  none. With one pass, the second step of a staircase $\mathbb 1\{y>0.5\}+\mathbb 1\{y>0.505\}$
+  on the Dec-2007 baseline was not found, and the distribution function between the two was
+  wrong by $4\times10^{-4}$ without a word. The repeats stop at eight passes and a thousand knots
+  added, and a search that still finds jumps there is an error that asks for `breakpoints`: a
+  staircase whose steps crowd towards a point ($0.13+0.01\cdot2^{-i}$ for twelve values of $i$,
+  one step found in each pass), or one of more than a thousand steps (`round(y, digits = 2)` on a
+  normal baseline). Stopped at eight passes without a word, the steps left had the distribution
+  function wrong by up to $5\times10^{-5}$.
+- **A step between neighbouring numbers is not always a jump.** It is rounding when it is at most
+  eight units in the last place, in the precision the score returns: a score that levels off
+  (tanh far out, a logistic, a normal distribution function) moves by single units there, and
+  each such step had been made a knot (fifteen for tanh on a skew-$t$ baseline with three degrees
+  of freedom, eight of them at one point for one with 2.05); a score that returns `Float32` is a
+  staircase of single-precision units, tens of millions of them on a normal baseline. It is the
+  slope of the score when it is at most sixteen times the change over the eight numbers on
+  either side: a smooth score whose argument is quantised moves by a step at every number
+  ($\log y$ next to an end at 1, $\log(y-10^5)$, $y-0.3$ between two knots $10^{-12}$ apart),
+  and by a large one next to where it is unbounded. Taken for jumps and searched again next to
+  each, those steps made millions of knots (840,328 for $\log y$ on Beta(0.8, 0.8)), and the tilt
+  was refused, or took minutes and gigabytes. A score computed in single precision and returned
+  as a `Float64` (`Float32(tanh(y)) + 0.1`) is a staircase whose flat stretches are longer than
+  the numbers looked at; its steps are taken for jumps, and the tilt is refused at the limit of
+  the repeats (version 0.3.0 built it, in 13–20 s, with 113 knots where a normal baseline has
+  15). Returned as a `Float32`, it is a staircase of rounding steps.
+- **Where the search does not look.** Jumps that bring the score back to where it was within
+  one step are not seen: the two ends of an interval narrower than a step (see below), and three
+  jumps in one step that go up, down and up again. Of these one is found, and the other two are
+  an interval next to it that neither the repeats nor the check below see: the distribution
+  function is then wrong near them without a sign, by $2\times10^{-3}$ for jumps 0.002 apart on
+  a normal baseline. Only the gaps between knots are searched: those of the baseline's knots and
+  the breakpoints, and, once the tilt is solved, those that its own quantiles add beyond them, after
+  which the tilting vector is solved again if a jump was found there. A jump beyond the
+  baseline's outermost knot, as for the indicator of a tail event, had fallen between two
+  quantiles of the tilt: the probability next to it was wrong by up to 0.7% ($P(y>7)=10^{-6}$ on
+  a normal baseline), and the target $P(y>30)=0.01$ on an exponential one was missed by
+  $7\times10^{-6}$. Beyond the outermost knot on either side no jump is looked for. The search
+  costs 0.02–0.2 ms a tilt.
+- **What the search misses is looked for.** Each finite piece between knots is integrated in one
+  and in eighths, and the two must agree to $10^{-8}$; the total must also be 1 to $10^{-6}$, as
+  integrated in the search for $\tau$. Two jumps in one step that the search does not find, up
+  and down again (the ends of an interval), leave a stretch that quadrature sees or misses
+  depending on where its nodes fall, and a disagreement refuses the tilt with an error that asks
+  for `breakpoints`. A single jump that is missed leaves no such sign: the masses agree, and the
+  distribution function is wrong between the jump and the next knot; that is what the repeated
+  search, and the search beyond the baseline's knots, are for. Most intervals narrower than a
+  step are refused anyway, as a score that is constant under the baseline. The check is left out
+  for a piece narrower than 512 units in the last place, for one that ends where the baseline
+  density is infinite, and where an eighth
+  cannot be integrated: next to the end at 1 of Beta(1/2, 1/2) a piece is a hundred units wide,
+  QuadGK met the infinite density in its eighths, and the tilt stopped with a `DomainError`, on
+  bounded scores too. The piece itself is integrated in the logarithm of the distance to the end
+  (below). In the outcome it came out 3% short ($4\times10^{-9}$), and the tilt of Beta(1/2, 1/2)
+  to a mean of 0.95 had a total mass of $1+1.6\times10^{-8}$; it is 1 to $10^{-11}$ now. The
+  search for $\tau$ still integrates in the outcome up to such an end, so the targets are met
+  less closely there: to $3\times10^{-9}$ for an indicator or a mean on Beta(1/2, 1/2), to
+  $4\times10^{-7}$ for an indicator of the last $10^{-9}$ below 1 on Beta(0.8, 0.8).
+  `breakpoints` remains for kinks and for jumps the search does not find.
 - **Existence** (methodology §6.3). A candidate step is accepted only where the integral is
   finite, decided by the tail of the log integrand at distances $10^{50}$ and $10^{100}$ baseline
   spreads (nearer if the scores cannot be evaluated there). Refusals carry the reason: tails too
   heavy for the score, no finite variance under the baseline, target at or beyond the edge of the
   score's range, target more than 500 nats from the baseline. There is no option to force a tilt
-  that does not exist; truncating the baseline is the way to ask for one that does.
+  that does not exist; truncating the baseline is the way to ask for one that does. A bounded
+  score always has a tilt, but quadrature does not always reach it, and the two messages that
+  name an infinite integral or no finite variance say that quadrature may have failed instead
+  (they had said that bounded scores always work). Next to an end where the baseline density is
+  infinite it cannot get close enough: Beta(0.3, 0.3) and Beta(2, 0.5) refuse a mean and
+  indicators, Beta(1/2, 1/2) refuses $P(y>1-10^{-9})=0.01$. A target far from what the baseline
+  gives makes the integrals overflow on the way: the same target on Beta(0.5, 2), which gives
+  that stretch $4\times10^{-19}$. The first Newton step there is over $10^{16}$, and halving it
+  stops at $10^{-12}$ of it, where the integrals still overflow.
+- **Effective sample size** relative to the baseline, $1/\int p_j^2/p_0$. It is 0 when the tail
+  test refuses $2\tau$; when the same test refuses it at a finite end of the support, where the
+  logarithm of the integrand plus that of the distance from the end must fall towards the end,
+  by a margin; or when the integrand does not fall where its tail is cut ($10^{140}$, or where
+  outcomes are no longer told apart next to a finite end); and only then. The test at a finite
+  end looks between the end and the knot nearest to it, on the scale of that end: as close to
+  the end as outcomes are told apart there, or $10^{-100}$ of the way to the knot, and halfway
+  from there to the knot in the logarithm of the distance; where the knot is too close to the
+  end for that, the integral decides. Placed on the span of all the knots, it gave 0 for every
+  tilt of a baseline far from 0 relative to its width (Uniform($10^5$, $10^5+1$), a truncated
+  normal at $10^4$), for a gamma moved to 1000 with a breakpoint at $10^6$ (0.087), and for an
+  indicator of the last $10^{-8}$ below 1, whose jump fell between its two points. Shifted by
+  $10^5$ or $-10^4$, scaled by $10^{-3}$ or $10^3$, uniform, Beta(2, 2), gamma, exponential and
+  truncated normal baselines now keep the effective sample size of an indicator tilt to
+  $10^{-10}$, and gamma and Beta(2, 3) baselines that of a mean tilt. Without the test at a
+  finite end, a gamma baseline tilted on
+  $\log y$ to half its shape or less, where $\int p_j^2/p_0$ is infinite at 0, had 1, or a
+  number between $10^{-195}$ and $5\times10^{-4}$, with no more than a warning. Beyond the outer
+  knots the integral is taken in the logarithm of the distance, as for the moments: near the
+  edge of existence the integrand falls like a small power of $y$, and quadrature in $y$ missed
+  its tolerance. A log score on a Student-$t$ baseline with five degrees of freedom, $\tau=1.2$,
+  had 0 in place of 0.0370. Towards a finite end it is taken in the logarithm of the distance
+  from the end, down to where outcomes are told apart to six digits ($10^{-300}$ from 0,
+  $2\times10^{-10}$ from 1, $10^{-7}$ from 1000); what lies beyond is added from the rate of decay
+  there where the integrand grows towards the end, and integrated in the outcome where it stays
+  bounded; knots closer to the end are left out. Taken from the rate of decay, as a power of the
+  distance, that last piece was 9% short for a truncated normal of width 0.001 at $10^5$, whose
+  density changes over the $1.5\times10^{-5}$ it spans, and its effective sample size came out up
+  to $2\times10^{-3}$ too large. At an end at 1000 the piece below a tilt's
+  $10^{-11}$ quantile, $4\times10^{-8}$ from the end and integrated in the outcome, had the
+  effective sample size near its edge 5% off; it is now within $2\times10^{-6}$. The integrand
+  is scaled by the largest value met, so a tilt far from its baseline gives a number that
+  underflows, not an overflow. A result short of its tolerance comes with a warning. An integral
+  below 1 beyond its error, zero or not a number, which $\int p_j^2/p_0\ge1$ cannot be, is an
+  error: it had been an effective sample size of 1.
 - Distribution function and quantiles: the mass of each piece between knots is tabulated from
-  both ends, so $F$ and $1-F$ keep their relative accuracy ($10^{-9}$ quantiles agree with the
-  normal ones to $10^{-8}$); a value needs one short integral, a quantile a bracketed Newton
-  search on them. Sampling inverts the distribution function.
+  both ends, and a probability is counted from the end nearer to it, so $F$ and $1-F$ keep their
+  relative accuracy ($10^{-9}$ quantiles agree with the normal ones to $10^{-8}$). The knots are
+  quantiles of the baseline, and of the tilt itself at the levels where those do not resolve it:
+  no knot with a probability within a factor of ten of the level beyond it, or none near its
+  median. With the baseline's alone, the lower tail of a normal tilted twenty standard
+  deviations away was $1-(1-F)$, wrong by $10^{-15}$ and not monotone. A tilt whose
+  probabilities beyond the outermost knots of its baseline stay within a factor of ten of their
+  levels needs no more knots. A tilt on the mean moves them by more than that even when it is
+  close: $N(1.3, 1.1^2)$ tilted to mean 0.5 gets one more knot, and so does the Dec-2007 baseline
+  tilted on tanh to $-0.2$. Each costs a quantile far out in a tail of the tilt, which on
+  Student-$t$ tails is most of the time of a tilt (six knots, 3 of the 4.2 ms of a log score on a
+  Student-$t$ baseline with five degrees of freedom).
+- A value needs one short integral. A quantile is a bracketed Newton search: on the mass from the
+  nearest knot, each integrated from the near end of the bracket; beyond the outermost knot, on
+  the logarithm of the tail probability as the distribution function computes it, over the
+  logarithm of the distance to the end of the support or, where that is infinite, from a point
+  inside the knot. A power tail is a straight line there. Counted from the knot, the error was
+  relative to the probability beyond the knot, and quantiles below $10^{-18}$ were arbitrary.
+  Searched over $y$, they took the error of $F$ (below), and towards an end at 0 the search
+  stopped at $4\times10^{-132}$. Towards a finite end it goes no closer than $10^{-300}$ to an
+  end at 0 and two units in the last place to any other, and extrapolates along the line from
+  there; a quantile closer to the end rounds to it, or to a subnormal number.
+- Beyond the outermost knot towards an infinite end, the tail is $\log p(y)+\log\int p/p(y)$,
+  whatever its size: over the distance from $y$ in units of the length over which the density
+  falls by a factor $e$ there, or over the logarithm of that distance for a tail that falls like
+  a power of $y$. $F$ there is the exponential of that logarithm. Integrated from $-\infty$ in
+  the outcome itself, the tail of a Student-$t$ with three degrees of freedom was short by
+  $e^{-7.5}$ $10^{20}$ scales out and by $e^{-100}$ $10^{60}$ out, in $F$ as in $\log F$, and
+  the $10^{-200}$ quantile of a tilt on tanh of it was $1.2\times10^{54}$ for
+  $3.3\times10^{66}$. $F$ also underflowed where $\log F$ did not (0 for
+  $1.1\times10^{-270}$, a log score on a Student-$t$ with five degrees of freedom).
+- Beyond the outermost knot towards a finite end where the baseline density is infinite
+  (Beta(1/2, 1/2), Arcsine, a gamma of shape below 1), the probability is integrated in the
+  logarithm of the distance to the end, down to where outcomes are told apart to six digits
+  ($10^{-300}$ from 0, $2\times10^{-10}$ from 1), with what lies beyond added from the rate of
+  decay; closer to the end than that, it follows the power of the distance the density follows
+  there. So is the mass of the outermost piece. In the outcome, QuadGK met the end itself:
+  `cquantile` of an indicator tilt on Beta(1/2, 1/2) or Arcsine from $10^{-9}$ down, `cdf`
+  within $10^{-14}$ of 1, and so `discretize`, `emr` and `synthesize` with such a tilt, stopped
+  with a `DomainError`, and so did the quantiles of a mean tilt of Gamma(0.3) from $10^{-97}$
+  down and its `cdf` at $5\times10^{-324}$; $F$ of that tilt was $8\times10^{-8}$ off at
+  $10^{-300}$ and 6% off at $10^{-320}$. Towards other finite ends the probability is integrated
+  in the outcome, and next to an end at 1 it loses relative accuracy: for an indicator tilt on
+  Beta(1/2, 2), whose density falls to 0 at 1, $3\times10^{-5}$ at $10^{-13}$ from 1, 1% at
+  $10^{-15}$ and 10% at the last number below 1. So does a probability between the two
+  outermost knots, also integrated in the outcome: for an indicator tilt on Beta(1/2, 1/2),
+  $10^{-6}$ at $10^{-12}$ from 1 and $10^{-5}$ at $10^{-13}$ (1.4% before, with the outermost
+  piece 3% short).
+- Against exact answers in the far tails (tilts on tanh of Student-$t$ baselines with three and
+  five degrees of freedom, which beyond $|y|=20$ are the baseline times a constant; mean tilts
+  of an exponential and of gammas of shape 0.3 to 2, which are exponentials and gammas), $F$
+  and the quantiles agree to $10^{-9}$ down to $u=10^{-300}$, or round to the end of the support
+  where the exact ones do; among the subnormal numbers a quantile is within one of them of the
+  exact one, and $\log F$ is good to $10^{-10}$ down to $5\times10^{-324}$. Indicator tilts on
+  Beta(1/2, 1/2) and Arcsine agree to $10^{-8}$, the accuracy of the tilt itself there, except
+  between the two outermost knots next to 1 (above); their quantiles towards 1 round to 1 from
+  $10^{-9}$. Not handled: outcomes beyond those at which the baseline's density is a number
+  ($1.3\times10^{154}$ for a Student-$t$). A Cauchy baseline loses $7\times10^{-5}$ of its tail
+  at $10^{150}$, and its quantiles below about $10^{-153}$ come out short, none beyond
+  $1.3\times10^{154}$. At the outermost knot $F$
+  steps by the error of the tabulated mass beyond it, $4\times10^{-11}$ of it for a Cauchy
+  baseline. Sampling inverts the distribution function.
 - Scores are stored untyped: nothing is compiled anew for each new function (40 ms was).
-- Cost with a skew-$t$ baseline: 3 ms for a tilt, 0.15 ms for a distribution-function value,
-  0.02–0.2 ms for a quantile. The Dec-2007 synthesis with one such scenario added takes 0.05 s,
-  against 0.04 s without it.
+- Cost of a tilt, the fastest of five runs, with the cost before the review of December 2026
+  (before the check in eighths, the tilt's own quantiles as knots and the effective sample size
+  in the logarithm of the distance) in brackets: 1.2–2.2 ms on the Dec-2007 baseline (1.1–1.5;
+  3.9 for a narrow interval that the search for jumps did not find then); 0.3–0.8 ms for a mean
+  on a normal baseline (0.2–0.4), 2.5–3.5 ms for one a hundred times narrower (1.8–2.5); 0.7–1.1
+  ms on a Student-$t$ baseline with three degrees of freedom (0.6–0.9); 1.8–4.5 ms on a
+  skew-$t$ baseline with 2.05 or three degrees of freedom and for a log score on a Student-$t$
+  with five (1.3–2.8), most of the difference in the quantiles of the tilt added as knots and
+  the rest in the check in eighths; 7–9 ms on a Cauchy baseline (6.5–8.8). A
+  distribution-function value beyond the outermost knot takes about 0.015 ms on the Dec-2007
+  baseline. A far quantile, from $10^{-20}$ down to $10^{-300}$, takes 0.07–0.12 ms there,
+  0.15–0.3 ms on skew-$t$ baselines with 2.05 or three degrees of freedom, and 0.03–0.16 ms for
+  a gamma of shape 1/2 tilted to a mean; in version 0.3.0 they took about 0.05 ms and were
+  wrong (a tanh tilt to $-0.2$ on a Student-$t$ with three degrees of freedom gave
+  $-1.1\times10^{7}$ for $-5.5\times10^{66}$ at $10^{-200}$). The Dec-2007 synthesis
+  with one such scenario added takes 0.015 s, against 0.011 s without it (the densities fitted
+  beforehand).
 - In the evaluators: the quadrature mesh takes the tilt's knots and quantiles; the Monte Carlo
   evaluator computes the shared baseline once, as for tilts on percentiles.
 - Accuracy against closed forms: indicators against (6.6)–(6.7) ($10^{-9}$ in quantiles and ESS),
   mean and variance on a normal baseline, also when the tilt is a hundred times narrower than the
-  baseline or thirty standard deviations away, the gamma and Laplace families.
+  baseline or thirty standard deviations away, the gamma and Laplace families. The effective
+  sample size at a finite end: gamma and beta baselines tilted on $\log y$ or $\log(1-y)$ to
+  $10^{-8}$, and exactly 0 where it is; Beta(1/2, 1/2) tilted on its mean to $10^{-7}$;
+  indicators on Uniform($10^5$, $10^5+1$), on $1000+0.01\,$Beta(2, 2), on truncated normals of
+  width 0.01 at $10^4$ and 0.001 at $10^5$, and of the last $10^{-8}$ or $10^{-7}$ below 1 on
+  Uniform(0, 1), to $10^{-9}$;
+  Gamma(3, 0.1) moved to 1000 and tilted on $\log(y-1000)$ to shape 1.6, with a breakpoint at
+  $10^6$ or not, to $2\times10^{-6}$.
 - Not done: scores of several variables (M9); a starting point other than $\tau=0$, needed only
   when the scores have no variance under the baseline but the tilt exists.
 
@@ -380,7 +661,7 @@ from Distributions.jl.
   "Credit crunch" has median −0.35 and mean 0.29, the baseline 1.3 for both.
 
 **As built (M7): redundancy** (`src/scenarios/redundancy.jl`). The measure is the EMR between two
-components (methodology §6.4, (6.8)), computed from the columns of a design; before a synthesis the
+components (methodology §6.4, (6.8)–(6.9)), computed from the columns of a design; before a synthesis the
 design is built against the equal-weight mixture of the components, which covers each of them.
 The printed result of `synthesize` names the pairs within $10^{-6}$ of 0.5. Nothing is dropped.
 
@@ -445,7 +726,12 @@ $\beta_i$, mass matrix $M$; $\pi_{pf}(\alpha)=\sum_i\beta_iF_i/(\beta_i+F_i)$ wi
   0.15, 0.02, $10^{-3},10^{-5},\dots$ down to a tenth of the tolerance in both tails, plus finite
   support ends, plus user breakpoints; the parts of a `MixtureModel` are cut one by one. Cutting at
   each density's own quantiles is what keeps a narrow density from falling between the nodes of a
-  wide piece.
+  wide piece. Distributions' wrappers are looked through: a moved or scaled distribution
+  (`AffineDistribution`, which `location_shift` makes of anything but a skew-$t$) is cut at the
+  points of its base, mapped; a `Truncated` one at the points of the untruncated distribution
+  between its bounds, its bounds and its own quantiles. Without this a part of a shifted mixture
+  $10^4$ times narrower than the rest lost its mass, up to its whole weight, with
+  `converged = true`.
 - **Refinement.** Gauss–Legendre of fixed order on each piece (12 nodes by default), compared with
   the same rule on the two halves; a piece is halved until the masses, the per-component EMR, the
   EMR of the equal-weight mixture and the diagonal of $C$ agree to `rtol` relative to their totals.
@@ -456,6 +742,60 @@ $\beta_i$, mass matrix $M$; $\pi_{pf}(\alpha)=\sum_i\beta_iF_i/(\beta_i+F_i)$ wi
   it has not died out after 120 doublings, the rest is summed as a geometric series if its ratio is
   below one and set to infinity otherwise. This is what returns ESS $=0$ for a divergent $\int
   p_j^2/p$ and the right value just short of divergence.
+- **Grading.** Beyond the outermost cuts of each density, and of each part of a mixture, no
+  piece is more than 16 times as wide as its distance from them plus an eighth of the range
+  between them. A wider piece is cut where the tail extension would cut: one, three, seven, …
+  eighths of that range beyond the outermost cut. The first piece of each tail is bounded in the
+  same way. Without this, a far breakpoint or a much wider component left one piece whose 12
+  nodes all lay beyond where $\int p_j^2/p$ had died out, and the piece and its halves agreed on
+  nothing: the ESS of $N(0,1.41421^2)$ against $N(0,1)$, with breakpoints at $\pm10^6$, came out
+  0.264 instead of 0.00449, with `converged = true`, and one component's ESS depended on the
+  others in the design. Of the designs of the two papers' tables, grading changes those of [P2]
+  against the Outlook-at-Risk reference of December 2018: in one variable 1,164 nodes instead
+  of 1,116, results moving by $2\times10^{-12}$; in two 443,332 instead of 434,680, by
+  $10^{-13}$ (445,632 and 436,992 with the nodes kept by cell, §4.7). The cost is two quantiles of each density, 2–4% of a
+  design of one variable. The factor was 8 at first: as accurate in the tests, but it changed a
+  design of [P] too and gave the joint grid 530,960 nodes. Node counts also moved with the
+  references that `fit_skewt` refits since it finds an optimum on a bound (parameters moving by
+  $4\times10^{-8}$ relative at most): ungraded, the design of one variable above had 1,128
+  nodes before the refit, and those of [P]'s Tables 4 and 5 for December 2018 have 1,152 and
+  1,176 instead of 1,164, their tables moving by $3\times10^{-7}$ at most.
+- **Where the reference's log density is $-\infty$.** That of a normal, a Student-$t$ or a
+  skew-$t$ squares the outcome and is $-\infty$ beyond about $1.3\times10^{154}$ standard
+  deviations; that of a slightly wider component is still finite there, and a node there makes
+  $\int p_j^2/p$ infinite. Pieces graded out to a breakpoint at $10^{160}$ to $10^{300}$ put
+  nodes there: the ESS of $N(0,1.3^2)$ against $N(0,1)$, and of $1.2\,t_3$ against $t_3$, came
+  out 0 with `converged = true`. Points are no longer graded where the reference's log density
+  is $-\infty$. Some nodes cannot keep out: those of the piece out to a breakpoint between
+  $10^{154}$ and $10^{156}$ or of the tail beyond it, those of a companion with mass out there
+  (a Pareto with index 0.05). Such a node is one in `insupport(reference, x)`, more than
+  $10^{50}$ interquartile ranges from the reference's median, at which the reference's log
+  density is $-\infty$ and a component's is finite. The true log density is not known there (about
+  $-711$ for a Student-$t$ with one degree of freedom at $1.5\times10^{154}$), and every
+  component is left out of $\int p_j^2/p$ at such a node, not of the masses. What is left out
+  is negligible when the integral is finite, and lost when it diverges only that far out. The
+  integrals of the components whose log density is finite there are marked unresolved
+  (`_left_out!`), and `_settle!` flags the design unless each of them comes out infinite
+  anyway, as for a Cauchy component against a normal reference. Nearer, a log density of
+  $-\infty$ is a zero of the reference's own, as in a gap between the parts of a mixture
+  (which Distributions' `insupport` does not see), and $\int p_j^2/p$ is infinite. $10^{50}$
+  interquartile ranges is far beyond where a log density is $-\infty$ because its true value
+  is below `-floatmax()` (that of a Gumbel, from about 450 interquartile ranges), and short of
+  where a Student-$t$ overflows:
+  $7\times10^{153}$ interquartile ranges for one degree of freedom, $10^{124}$ for 0.01,
+  $8\times10^{93}$ for 0.005. The median and the interquartile range are computed only when a
+  node needs them. The first version of the rule counted every node strictly inside the
+  reference's range, left out only the components whose density is 0 in floating point, and
+  flagged every design with such a node. A reference with a gap was flagged though every
+  number was exact (two uniform parts against $U(0,3)$, two Beta(2, 2) parts against
+  $N(1.5,1)$), and so was $N(0,10^{-8})$ next to a Cauchy or a Laplace with scale 1000 and a
+  breakpoint at $-10^{300}$. And $1.3\,t_{0.8}$, whose log density at
+  $1.5\times10^{154}$ is $-640$, had an ESS of 0 against $t_1$ with a breakpoint from
+  $10^{154}$ to $10^{155}$; it now has the exact 0.9016, flagged. On a scan of 1,282
+  breakpoints from $10^{140}$ to $10^{300}$ and of 83 companions (Pareto, log-normal and Lévy
+  distributions with very heavy tails), no ESS of $N(0,1.3^2)$ is wrong; 14 breakpoints, from
+  $10^{154}$ to $5.6\times10^{155}$ on either side, and 34 companions are flagged (48 when every
+  design with such a node was).
 - **Logs.** $C$ is accumulated as $\Delta\exp(\log p_j+\log p_k-\log p)$, on pieces whose nodes are
   not kept when they carry no mass: its integrand can peak where the densities underflow. The
   rounding error of that expression ($\epsilon_{\text{mach}}$ times the size of the logs) is used as
@@ -469,8 +809,42 @@ $\beta_i$, mass matrix $M$; $\pi_{pf}(\alpha)=\sum_i\beta_iF_i/(\beta_i+F_i)$ wi
 - Cost: 8 skew-$t$ components against a skew-$t$ reference give about 1,700 nodes in 19 ms, almost
   all of it the quantiles for the mesh; EMR of a mixture then takes 3 µs and ESS 40 ns, without
   allocation.
-- `converged = false` (with a warning) when a piece is still not resolved after 40 halvings or
-  the tail masses have not died out.
+- **Ends where a density is unbounded.** Near 0 numbers are dense enough to come as close to the
+  end as the tolerance needs. Elsewhere the nodes of the last pieces round onto the end, where
+  the density is infinite (Beta(2, 0.6) at 1, a gamma with shape below one moved off 0), and the
+  evaluator threw. At such a node the density is now taken at the nearest number towards the
+  inside of the support where it is finite. Moved and scaled, a density is infinite on every
+  number that rounds onto the end of the distribution it moves, which near 0 is many, and
+  Distributions gives that infinity outside the support too: Beta(2, 0.5) moved to $[-1,0]$ is
+  infinite from $-5.6\times10^{-17}$ to $1.1\times10^{-16}$. A node outside the support has
+  density 0. From a node inside, the search doubles its step until the density is no longer
+  infinite, then halves the last step down to the first finite number. Doubling alone, on both
+  sides, stepped over the support from most nodes in such a run, and the evaluator threw
+  (Beta(2, 0.8) − 1 next to a Gamma(0.5, 1), which puts nodes at $7\times10^{-25}$); and taking
+  the larger side gave nodes just outside a moved end the density inside it. A mixture is
+  searched part by part, and so is a mixture moved as a whole (what `location_shift` makes of
+  one), each part moved. Searched as one distribution, Beta(2, 0.5) and $U(0,2)$ in equal parts
+  moved by $-1$ gave $10^{-17}$, outside the Beta part, the density inside that part, found
+  $8.7\times10^{18}$ numbers away (flagged). Searched in the unmoved mixture instead,
+  $10^{-17}$ rounds onto the end of the Beta part, and the search there finds the same density
+  one number away, without a flag. What lies within one unit in the last place of the end is
+  lost, and the refinement cannot do better. For Beta(2, 0.6) against $U(0,1)$ the last unit
+  below 1 holds $4\times10^{-10}$ of the mass and $9\times10^{-4}$ of $\int p_j^2/p$: the EMR is
+  exact to $10^{-13}$, the ESS $7\times10^{-4}$ too high. For a gamma with shape 0.7 moved to
+  1.6 the last unit holds $10^{-11}$ of its mass, and its ESS against a Laplace is
+  $5\times10^{-7}$ off.
+- `converged = false` (with a warning) when halving gives up on a piece (after 40 halvings, at
+  adjacent numbers, or when the 200,000 pieces have run out) while the whole and its halves
+  still disagree on a mass, a misclassification rate or an integral $\int p_j^2/p$ that comes out
+  finite; when the tail masses have not died out; and when a density had to be taken further
+  than the next number from a node. The first applies to the ends above when what is lost
+  exceeds the tolerance, and not otherwise. Against a normal reference, the moved gamma
+  converges: next to its end halving gives up on $\int p_j^2/p$ alone, which is infinite through
+  the normal's tails whatever the end holds. Before the condition on finite integrals, it
+  converged against $N(1,1)$ and not against $N(2,3)$. The last is for a moved density whose
+  end has landed where numbers are denser than at its own end: Beta(2, 0.5) moved to $[-1,0]$
+  loses $8\times10^{-9}$ of its mass on the numbers within $5.6\times10^{-17}$ below 0, where
+  the halving sees a finite density and agrees. It fires whatever those numbers hold.
 - Not covered: densities without `quantile`; element types other than `Float64`.
 
 **As built (M6, `src/evaluation/montecarlo.jl`, `scripts/replicate_paper.jl`).**
@@ -514,7 +888,9 @@ $\beta_i$, mass matrix $M$; $\pi_{pf}(\alpha)=\sum_i\beta_iF_i/(\beta_i+F_i)$ wi
   end of the support (a gamma density against a log-normal reference, near zero), the design
   returns an astronomically large cross moment ($10^{283}$) rather than `Inf`, with
   `converged = true`: the ESS is $10^{-283}$ instead of exactly 0. The divergence test of M2
-  covers infinite tails only. Harmless in use; noted for anyone testing `ess(...) == 0`.
+  covers infinite tails only. Harmless in use; noted for anyone testing `ess(...) == 0`. A
+  logarithmic divergence at such an end gives a cross moment that is only large: Beta(0.5, 2)
+  against $N(0,2)$, near 0, has an ESS of 0.004 instead of 0, with `converged = false`.
 - Not done: standard errors of the estimates (the tests compute that of the EMR themselves);
   several variables (M9), for which this evaluator is the only one.
 
@@ -555,6 +931,19 @@ separate polish.
   the most negative one is released; with none, the point is the optimum. A component released
   from zero is first moved off it by a small amount that measurably raises the objective, because
   the Hessian can be unbounded at zero (a component with mass where the reference has almost none).
+  The weight is taken from every component in proportion, by steps from $10^{-3}$ down; failing
+  that, from one block of the face alone (a component, or the baseline with those tied to it),
+  where the quadratic model predicts a measurable gain, starting from the model's best step but
+  at most half the way to a constraint. A component at zero whose multiplier is within the
+  tolerance is released all the same when that model predicts a measurable gain for the step
+  that is tried. With every multiplier within the tolerance, two more moves are tried, each
+  where the model predicts a measurable gain and the objective finds one: a tie released, when
+  the Newton step without it gains; and weight moved from one component alone to another, the
+  model's best step, at most the whole weight of the first and half the way to the weight of
+  the baseline. The second can do what no step on the face does: untie a component (it falls
+  below the baseline), untie all of them (the baseline rises above them), or go along a
+  direction that the ridge of a singular face holds back. A release that is refused leaves the
+  face as it was, and the count of steps without help from the objective goes on.
 - **Start.** Strictly inside: baseline $2/(K+1)$, the others $1/(K+1)$.
 - **Stopping.** Near the optimum the objective is too flat to rank two points — the "flat
   objective" behind the two-decimal reproducibility of the published weights — so the last Newton
@@ -572,19 +961,94 @@ separate polish.
      is positive but of order $10^{-18}$; the search chased it for a thousand iterations. A release
      from zero now requires a measurable gain, so such a weight stays at zero even though the
      first-order condition at zero says otherwise.
+- **A node where the reference underflows**, found in review. Where $\beta_i+F_i$ is subnormal,
+  $2\beta_i^2/(\beta_i+F_i)^3$ overflowed: the Hessian had $-\infty$ and NaN, and the search
+  stopped with the wrong weights and `converged = false` (a normal reference with a component 38
+  standard deviations out: $(0.5, 0.5, 0)$ for the optimum $(0.641, 0.359, 0)$). Below
+  $1.5\times10^{-154}$ the term is now formed from factors that cannot overflow (methodology
+  §8.3); above it the arithmetic is the same as before. A second review found the same symptom
+  further out and for other baselines, from the Newton direction rather than the Hessian: for a
+  component whose curvature is about $10^{-211}$, the two terms of its step were both near
+  $10^{86}$, and their difference had no correct digit, nor the right sign. A step of
+  $10^{-69}$ then counted as too short to measure, was taken on trust, and snapped the weight to
+  the baseline's ($-34$, 36 and 40 standard deviations with the modal constraint:
+  `converged = false`, $\log\pi$ up to 0.22 below the optimum). The step of the block with the
+  largest terms is now taken from the others, which the sum of the weights determines. The
+  review's 84 such problems (distances 30 to 45 on either side, every baseline, with and without
+  the constraint) now match a brute-force grid, and the 12 problems of its random set with a far
+  component that ran to the limit of iterations converge in 3 to 15.
+- **Near copies**, found in review. With $\epsilon=0$ the path could send the wrong one of two
+  nearly identical components to zero and report the result with `converged = true` and
+  `unique = true`: a reference $0.5\,N(0,1)+0.3\,N(1.001,1)+0.2\,t_5$ with $N(1,1)$ among the
+  components gave the weight 0.3 to $N(1,1)$. Along the difference of the two the objective is
+  almost flat. With a gap of $10^{-3}$ the multiplier of the copy at zero asked for a release
+  ($5\times10^{-8}$), but moving weight from every component gained $3\times10^{-15}$, too little
+  to measure, and the copy was barred; moving it from the twin alone gains $1.7\times10^{-9}$. With
+  a gap of $10^{-4}$ the multiplier, $5\times10^{-10}$, is within the tolerance, and only the
+  predicted gain of that move ($1.7\times10^{-11}$) shows the copy to be the wrong one. With the
+  two additions to the rule above, this case gives the right weights for gaps of $10^{-3}$ to
+  $10^{-5}$, in either order and with or without the modal constraint; at $10^{-6}$ the gain,
+  $10^{-14}$, is below what can be measured. Left open at first: with the modal constraint, a near
+  copy of the baseline that shares the baseline's weight while the baseline is tied with another
+  component (3 of 40 random designs at a relative perturbation of $10^{-4}$). A second review
+  found that the move from one block could also release such a copy by taking weight from a
+  third component, and so reach that configuration where the code before had found the optimum
+  ($1.7\times10^{-11}$ lower in $\log\pi$, weights 0.065 apart, with `converged` and `unique`
+  true; 3 of its 22,532 adversarial problems). Every multiplier is within the tolerance there,
+  and the baseline alone cannot gain weight while another component is held at its value. The
+  last two moves of the rule above undo it: weight from the copy to the baseline alone, which
+  unties the rest, or a tie released, after which the Newton steps move the weight. The same
+  review found that a release from zero was predicted for a step twice as long as the one tried:
+  a release that could not succeed was made, refused, and made again sixty steps later, until
+  the limit of iterations. Both are fixed. A third review found that a far component and a near
+  copy of it reach zero in the same step, and only the one that stopped the step was counted at
+  zero: the other, free at zero with an unbounded curvature, made the Newton direction NaN, and
+  the search ended with `converged = false` and a residual of NaN. Every weight that a step sends
+  to zero is now at zero; and the gain predicted for releasing a tie leaves out the components
+  that do not move, whose unbounded curvature times a zero step was NaN (a tie costing
+  $7.7\times10^{-11}$ in $\log\pi$ was kept). What remains, all with $\epsilon=0$ only (the
+  posterior mode is not affected):
+  - where no gain can be measured, the weights are not identified along the flat direction (at a
+    relative perturbation of $10^{-5}$ a copy can hold 0.06 of the weight at a cost of
+    $1.3\times10^{-13}$ in $\log\pi$);
+  - copies nearer than an $L_1$ distance of about $10^{-5}$ make a face singular, where the ridge
+    holds the Newton steps back and the search stops after sixty steps without help from the
+    objective, in rare cases up to $5\times10^{-13}$ short of where hundreds more such steps go;
+  - with the modal constraint, a configuration that only moves on two pairs of near copies at
+    once can undo: each move on one pair alone gains too little to be measured, or its release is
+    refused. The third review found it with copies $10^{-3}$ to $4\times10^{-2}$ apart in $L_1$,
+    in 51 of 5,440 constrained problems with three to six copies and 72 of 1,780 with a copy of
+    each of four normals: up to $3.3\times10^{-8}$ below the optimum in $\log\pi$, with weights up
+    to 0.19 off, and `converged` and `unique` true. The same happens at v0.3.0. Any such result is
+    below the posterior mode with $\epsilon=10^{-15}$, which is a feasible point: comparing the
+    two shows it. A Newton step with the component at zero set free would make both moves; it
+    is not done, as it adds a rule to the search for a case the default does not meet.
 - **Verification.** On 150 random designs in the test suite (and 9,000 more, including duplicated
   and nearly duplicated components, during development) the result satisfies the first-order
-  conditions computed independently of the solver, the identity $\lambda_0=\sum_j\alpha_jg_j+
+  conditions computed independently of the solver, with a weight at zero within the release
+  tolerance $10^{-9}$, the identity $\lambda_0=\sum_j\alpha_jg_j+
   K\epsilon$ and the floor (4.8); it matches a brute-force grid for two and three components; a
   reference that is a mixture of the components returns its weights to $10^{-9}$ with an exact
-  zero on a component that is not in it.
+  zero on a component that is not in it; with a near copy of one of them added, the mixture's
+  weights do better than the result by at most $10^{-12}$ in $\log\pi$, and the result is
+  within $10^{-6}$ of them wherever the objective can tell them apart (40 random designs at each
+  of the relative perturbations $10^{-2}$ to $10^{-5}$, with and without the modal constraint;
+  it cannot at $10^{-5}$, nor in one design at $10^{-4}$). With up to three near copies, of
+  copies too, the result is never below that of the same design without one of them by more
+  than $10^{-12}$ (150 designs, every baseline). On the second review's 41,892 adversarial
+  problems and 44,995 more generated alike, against the code before the first of these fixes
+  (35afe16): the result is higher in 10,799, lower in 3 (by $1.8\times10^{-13}$ to
+  $4.6\times10^{-13}$, where that code took over 400 iterations), and the 220 searches that did
+  not converge, 219 of them at the limit of iterations, converge; the case studies give the same
+  weights, to $10^{-13}$, in the same number of iterations and the same time.
 - **Replication.** From the published parameters, with the tilted densities and the backstop
   built by hand in the test (closed form (6.6)): both panels of [P, Table 4] and Table 5 —
   $\hat\alpha$ equal to the published two decimals for Dec 2007 and for Table 5, within 0.012 for
   Dec 2018; $\alpha^*$ within 0.005, 0.009 and 0.021 respectively; ties and zeros as published
   (methodology §10.5).
 - Cost: 0.15 ms for the eight components of Dec 2007 (11–14 iterations on 500 nodes); typically
-  5–20 iterations, at most 32 on the random designs.
+  5–20 iterations, at most 24 on the random designs of the tests; up to about 340 where copies
+  nearer than $10^{-5}$ make a face singular (the adversarial problems above).
 - A finding for §4.5: when a component's multiplier is zero — a reference that is exactly a
   mixture of the *other* components — its posterior-mode weight shrinks like $\sqrt\epsilon$, not
   like $\epsilon$ ($1.8\times10^{-4}$ at $\epsilon=10^{-8}$ in the test case). The floor (4.8)
@@ -604,7 +1068,12 @@ separate polish.
 - **Jumps.** A tilted density has jumps, and an even grid draws a jump as a slope. The curve is
   evaluated on the grid and at the two neighbouring floating-point numbers of every jump
   (`_jump_points`: the targets of a `PercentileTilt`, the knots of a `ScoreTilt`, those of the
-  parts of a mixture), so that jumps are vertical. This part needs no plotting package and is
+  parts of a mixture, those of the base of a moved or scaled distribution, mapped, and those of a
+  truncated one between its bounds, with the bounds that lie inside the untruncated support), so
+  that jumps are vertical. A moved or scaled distribution evaluates its base at $(x-\mu)/\sigma$,
+  which rounds, so a mapped point $\mu+\sigma v$ can miss the jump by a number or two (7 of 24
+  in a test); it is moved to the nearest number whose neighbours lie on the two sides of the
+  jump. This part needs no plotting package and is
   tested without one. The ends of a bounded support are not treated as jumps: next to one a
   density can be unbounded (a gamma with shape below one), and a point that close would set the
   scale of the plot.
@@ -642,7 +1111,8 @@ joint distributions in `montecarlo.jl`, `scenario.jl`, `synthesis.jl`, `plots.jl
 `test/test_shift.jl`, `test_copula.jl`, `test_risks.jl`, `test_plots.jl`).
 
 - **Shift.** `location_shift(d, m)` returns `d` moved by `m − median(d)`: a `SkewT` with another
-  location for a `SkewT`, Distributions' affine wrapper otherwise. The median of a symmetric
+  location for a `SkewT`, Distributions' affine wrapper otherwise, which the quadrature mesh and
+  the plots look through to the parts of a mixture and the jumps of a tilt. The median of a symmetric
   skew-$t$ is taken to be its location, so that a forecast is hit exactly and a scenario with
   the forecast of the baseline is the baseline object itself. A scenario keeps the forecast, not
   the density (`_LocationShift`), and becomes a density when it meets a baseline, like a tilt.
@@ -653,7 +1123,19 @@ joint distributions in `montecarlo.jl`, `scenario.jl`, `synthesis.jl`, `plots.jl
   marginals are exact as far out only if their log tails do not round. Tilts have methods that
   do not round, and mixtures and affine wrappers go through the internal `_logcdf` and
   `_logccdf` (methodology §12.4). The grid refuses a score that is infinite where the density is
-  not. $\rho^{-1}-I$, the Cholesky
+  not, except at an end of the support or beyond it, where the tail probability is 0 exactly:
+  a node there, which pieces a unit in the last place wide put on the end of $U(0,1)$ next to
+  Beta(2, 0.6), has density 0. And except just inside a finite end of a moved or truncated
+  marginal, where the tail rounds to 0 on the numbers that round onto the end: Beta(1, 1) − 1
+  on the $5.6\times10^{-17}$ below 0, where Beta(2, 0.6) − 1 puts nodes, or
+  `truncated(Normal(); upper = 0)` on the $7\times10^{-17}$ below its bound. Within $10^{-8}$
+  interquartile ranges of the end the tail is taken there as the density times the distance to
+  the end. The grid used to refuse these marginals, while the design of one variable took
+  them. Density 0, the rule at the end, would make $\int p_j^2/p$ infinite at such
+  a node of the reference wherever a component's density is not 0. Further from an end a tail
+  of $-\infty$ is still refused: the density would give a wrong score there (truncated at 10, a
+  normal whose upper tail is computed as $\log(1-F)$ has density times distance nine times its
+  tail at 9). $\rho^{-1}-I$, the Cholesky
   factor and $\log|\rho|$ are computed once in the constructor, which refuses a matrix that is
   not a positive definite correlation matrix.
 - **Draws.** $z=L\varepsilon$, then the quantile of each marginal at $\Phi(z_k)$, from the upper
@@ -674,10 +1156,62 @@ joint distributions in `montecarlo.jl`, `scenario.jl`, `synthesis.jl`, `plots.jl
   effective sample size of a component 2.5 standard deviations from the reference was wrong in
   the fifth digit, because $\int p_j^2/p$ lives beyond where either density has mass. The design
   is refused above $6\times10^7$ entries (nodes times densities) with a pointer to `MonteCarlo`.
-- **What the grid does not guarantee.** The pieces are chosen for the marginals. `converged` is
-  false, with a warning, when a density does not integrate to one within $10^{-6}$ or the
-  outermost pieces hold more than that share of an integral. It is not an adaptive rule in two
-  dimensions: a reference and a component with very different dependence could need more.
+  Each axis takes only the breakpoints within the range of its own cuts. Applied to both, a
+  breakpoint at 50 meant for growth in percent cut the axis of an interest rate in decimals 5000
+  standard deviations out, and widened the first piece of both its tails: the effective sample
+  size came out 0.5% too large (1.9% with breakpoints at $\pm10^4$), and the design was flagged.
+- **Cells.** The pieces are chosen for the marginals; the grid then compares each cell with its
+  four quarters on the integrals of one variable (`_tracked`: masses, misclassification rates,
+  $\int p_j^2/p$, the rate of the equal-weight mixture) and cuts it in four where they disagree
+  by more than `rtol` of the total of an integral, eight times at most, within the limit of
+  $6\times10^7$ entries. Without this, at $\rho=0.99$ a shifted normal distribution with unit
+  standard deviations had its misclassification rate 1.7–4% too high and the design
+  `converged = true`: the two densities differ along a band about $1/|\Sigma^{-1}\delta|$ wide,
+  0.024 there, much narrower than the pieces. Now it is within $1.2\times10^{-9}$, and other
+  shifts at 0.99 within $5.9\times10^{-9}$ (methodology §12.6). Halves of a
+  piece are computed once and shared by the cells along it, the quarters are summed without
+  being stored and built only when a cell is cut, and marginals that several densities share
+  have their terms computed once. Above the median the normal score is taken from the upper
+  tail directly (`_normal_score` computes the lower one first). On the joint panel of [P2] no
+  cell is cut, and 6,244 of 7,800 are compared: the design takes 0.31 s instead of 0.13 s, the
+  synthesis 0.5 s instead of 0.27 s (and about 0.6 s more for a first call, which compiles);
+  results move by $4\times10^{-13}$ at most. A cell is compared unless it holds less than a
+  thousandth of `rtol` of every integral, and a higher threshold would save little: 4,865 cells
+  hold more than `rtol` of some integral, most of them of an $\int p_j^2/p$ or of the reference's
+  mass. The comparison itself cannot be much cheaper: a rule with fewer nodes would miss a band
+  as narrow as the one above more often, not less.
+- **Nodes kept.** The cross moments are summed over all nodes; the nodes themselves, which are
+  what `emr` and the weights see, are kept with their cell if it holds more than $10^{-5}$
+  times `rtol` of a mass or of a misclassification rate. The first version of the cells kept a
+  node if it held $10^{-17}$ of a mass. Along the band the cells are cut, each cut leaves a
+  node a quarter of its mass, and when the two densities are far apart the rate lives where no
+  node holds that much: rates of $10^{-12}$, $5\times10^{-14}$ and $4\times10^{-17}$ ($\rho$
+  of 0.99, 0.995 and 0.999) came out 0.6%, 33% and 99.9% low with `converged = true`, and a
+  smaller `rtol` made it worse. The effective sample sizes and the weights did not move.
+  `converged` is now also false when the cells dropped hold more than `rtol` of a mass or a
+  rate. The joint panel of [P2] keeps 445,632 nodes instead of 443,332. Near a correlation of
+  $\pm1$ the cells are cut many times, and the nodes are stored one vector each: six shifted
+  components at $\rho=0.9999$ give 8.3 million nodes, 6 s and 2.6 GB, and the design is flagged
+  (8.2 million with the rule on nodes).
+- **What the grid does not guarantee.** The axes reach as far as the integrals of the marginals
+  need. `converged` is false, with a warning, when a cell still disagrees with its quarters
+  after eight cuts or the limit is reached, when the cells dropped hold more than `rtol` of a
+  mass or a misclassification rate, when a density does not integrate to one within
+  $10^{-6}$, or when the outermost pieces hold more than that share of a mass, a
+  misclassification rate or a finite $\int p_j^2/p$. The grid is not extended beyond the axes:
+  a component at correlation 0.99 against independent variables has $\int p_j^2/p$ along the
+  diagonal far beyond them, and is flagged (its effective sample size comes out 2.5 times the
+  exact one). Nor does `converged = true` bound the error of the whole at strong correlation:
+  each cell is held to `rtol` of a total from the first pass, which overstates a small
+  misclassification rate on cells wider than the ridge (4 times at $\rho=0.999$, up to 18 at
+  0.9999), and the errors of thousands of cells add up. Shifted across the ridge, normal
+  distributions with standard deviations 1 and 2 have their rate up to $3.5\times10^{-8}$ off
+  at 0.999 and $3.8\times10^{-7}$ at 0.9999 in designs reported as converged (the last
+  $5\times10^{-9}$ with `rtol = 1e-12`). Holding the cells to totals estimated again after a
+  first refinement, or to a share of the tolerance that falls with their number, would bound
+  it more closely. Neither is done: the first refines the cells a second time, and the
+  second, `rtol` over the square root of the number of cells, would cut 9 of the 7,800 cells
+  of the joint panel of [P2], where none is cut now.
 - **Synthesis.** `synthesize` is one method for both cases; the components are univariate or
   multivariate according to the baseline. The distance of each component from the baseline is
   by quadrature wherever a grid exists, otherwise by the method of the synthesis. Percentile
@@ -686,10 +1220,62 @@ joint distributions in `montecarlo.jl`, `scenario.jl`, `synthesis.jl`, `plots.jl
 - **Backstop of several variables.** Built for each variable from that variable's scenario
   percentiles as in one dimension, with the copula of the baseline. [P2] defines none; [M2]
   fits a symmetric skew-$t$ instead of tilting (methodology §14, item 9).
-- **Contours.** `_contour_data` evaluates a density on an even grid and returns the levels whose
+- **Contours.** `_contour_data` evaluates a density on a grid and returns the levels whose
   upper sets hold given probabilities (cells sorted by density, masses accumulated): the regions
-  of highest density. A range that does not hold the probability asked for is an error, not a
-  wrong contour. Tested without Makie against the disc of a bivariate normal.
+  of highest density. A range that does not hold a region whole is an error, not a wrong
+  contour: one that holds less than the probability asked for, and one on whose border the
+  density reaches the level. In the second the region goes on beyond the range, its mass there
+  is missing from the sums, and the level comes out too low; until the review of December 2026
+  it was drawn. The default range, from the 1st to the 99th percentile of the marginals, reaches
+  2.33 standard deviations of a normal and the region of 95% reaches 2.45: the level was 13% low
+  and the outline held 95.65%. That range is now widened instead: each side on which a region
+  reaches the border moves out by a quarter of its range until none does (`_widen_to_regions`),
+  with as many more points as the range is wider, so that the cells stay those of the default
+  range. A first version kept the points: for Cauchy marginals the range for 99% grew to ±161,
+  with cells of 1.6 over a peak of width 1, and the level drawn was 900 times too high, an
+  outline that held 82%. The range of a variable now grows to ten times its default width at
+  most (`_WIDEN_MAX`), where the default 200 points become 1991, and never takes more than 2000
+  points in each direction (`_MAX_POINTS`; asked for 1000, it still grows to ten times the
+  width, on 2000 points). A region that goes on beyond is refused: that of 99% for Cauchy
+  marginals. A cap at four times the width refused regions that the first version had drawn
+  right, those of 99.9% for 3 and 2.5 degrees of freedom; they take 5 to 9.5 times the width.
+  A copula of two skew-$t$ marginals on 2000 × 2000 points takes about 0.1 s with its levels, a
+  mixture of six of them 0.6 s; widening to the region of 99.9% for 2.5 degrees of freedom and
+  drawing it take about 0.5 s for a copula and 3 s for a mixture of six. A range given in
+  `limits` that cuts a region is refused, not widened. The grid must also resolve the density,
+  and three things see to it. (1) Jumps
+  (`_grid_axis`): a point a thousandth of a step on each side of every jump of a marginal in the
+  range, the points that cut a tilt into pieces and the ends of a bounded support, each once
+  (at an end of the range only the point inside), and each node stands for the outcome nearer
+  to it than to its neighbours (`_axis_lengths`), so that no cell lies across a jump. On an even
+  grid the density at the node was taken for the whole cell, half a cell times the jump in each
+  such cell: with the credit crunch as a marginal the region of 95% held 94.1% and that of 99.9%
+  held 99.0%; the backstop panel of `plot_scenarios` for the joint synthesis of December 2018
+  held 96.1% for 95%. Against exact integrals the regions of the credit crunch are now right to
+  1.2e-4, and on draws the backstop panel holds 95.0%. Until the review of December 2026 the
+  jumps were allowed for instead in the tolerance of the sums below, which let those grids
+  through, and counted the bound of a truncated marginal twice. A range given from the end of a
+  support, an exponential from 0, had the density 0 at its first node for half a cell inside:
+  the cells added up to 98.0% and the grid was refused (0.3.0 drew regions of 50 and 90% that
+  held 51.6 and 92.0%). The points next to a jump also show what lies there: with an
+  exponential marginal and correlation 0.3 the region of 90% runs along the end of the support,
+  down towards $-\infty$, in a spike of no mass, and a range given in `limits` that the spike
+  reaches is refused (an even grid missed it and drew a region that held 88.6%; half a unit
+  lower the range is drawn right). Next to a point where a
+  density is unbounded (a gamma with shape below 1, at 0) there are no such points: no grid
+  resolves it. (2) At least 1000 cells in every region (`_REGION_CELLS`): a region with fewer
+  gets as many more points as give it that many, up to 2000 in each direction, and is refused
+  beyond (`_region_grid`). On about 600 bivariate normals, regions of 1000 cells or more held
+  their probability to 0.22 percentage points, those of 100 to 300 cells to 1, and those of
+  fewer than 30 were off by up to 58. A normal fifty times narrower than another drawn with it
+  had 3 cells in its region of half and held 57.8% there, twenty times narrower 88.4% for 90%;
+  the sums of the cells were right. Such regions are now drawn on up to 2000 points (that of
+  fifty times narrower is refused), and so are the regions of 5% of `scripts/risks_figures.jl`,
+  116 to 163 cells on 300 points. (3) The cells must add up to at most 1, and to at least what
+  the range holds for certain by the marginals ($P_1 + P_2 - 1$), within half a percent: a peak
+  narrower than a cell gives more, one that the nodes miss gives less. Such a sum used to be
+  reported as what the range holds. Tested without Makie against the disc of a bivariate normal,
+  for marginals with jumps against exact integrals, and for heavy tails against draws.
 - Not done: tilting a joint density (C12); the t copula that [M2] has as an unused option; the
   exponents $\gamma_k$ of the "ignoring dependence" variant, which are not density ratios;
   Monte Carlo standard errors.
@@ -797,10 +1383,10 @@ TestItems with tags; `StableRNG` wherever random numbers are drawn.
 
 | Area | Tests |
 |---|---|
-| Skew-$t$ | c.d.f. (5.4) vs integral of the density for $\nu\in\{1,1.5,3,3.4,50,\infty\}$, $\vert\alpha\vert\le30$; $\alpha=0$ equals `TDist`; $\nu=\infty,\alpha=1$ gives $\Phi(z)^2$; reflection $F(z;\alpha)=1-F(-z;-\alpha)$; $F(\xi)=\tfrac12-\arctan(\alpha)/\pi$; quantile/c.d.f. round trip (the [M] docstring case: shape 3, df 5, levels 0.25/0.5/0.75); the four cumulant rows of §5.1; `rand` vs c.d.f. |
+| Skew-$t$ | c.d.f. (5.4) vs integral of the density for $\nu\in\{1,1.5,3,3.4,50,\infty\}$, $\vert\alpha\vert\le30$; $\alpha=0$ equals `TDist`; $\nu=\infty,\alpha=1$ gives $\Phi(z)^2$; reflection $F(z;\alpha)=1-F(-z;-\alpha)$; $F(\xi)=\tfrac12-\arctan(\alpha)/\pi$; quantile/c.d.f. round trip (the [M] docstring case: shape 3, df 5, levels 0.25/0.5/0.75); the four cumulant rows of §5.1; `rand` vs c.d.f.; `Float32` parameters at `Float64` points give the `Float64` values bit for bit, also through a tilt, a shift, a copula and a synthesis; at `Float32` points with $\xi=0$, $\omega=1$ the distribution function, its logarithms and the quantiles are the `Float64` values rounded, bit for bit, near the location of skewed skew-$t$s and where $\log(1-F)=-105.4$; `Float64` parameters at `BigFloat` and `Rational{BigInt}` points give the values at the point rounded to `Float64`, also through a tilt, a mixture and a truncation; quantiles where the library's bracket is $-\infty$ (`Float32` from $p=10^{-20}$, `Float64` at the smallest $p$) or $z^2/\nu$ overflows ($\nu<1$) against the Cauchy and Student-$t$ tails |
 | Fit | exact recovery of quantiles generated from a known skew-$t$; closed form (5.7): 1.146 for Dec 2007; objective no worse than at the published parameters |
 | Tilting | closed form vs Newton; tilted quantiles hit targets; ESS formula (6.7); mean score on a Gaussian baseline equals a location shift; mean score on a $t$ baseline is refused; gamma and Laplace baselines, where the search must stay inside the set on which the integral is finite; targets at or beyond the edge; dependent and constant scores |
-| Redundancy | the scenarios [P] excludes are the pairs found, and no others; (6.8); equal posterior-mode weights for redundant components |
+| Redundancy | the scenarios [P] excludes are the pairs found, and no others; (6.8); (6.9) for two tilts, linear in the distance; equal posterior-mode weights for redundant components |
 | Moments of tilts | a normal tilted on percentiles is a mixture of truncated normals; an unchanged tilt has the baseline's four moments; mean tilts of normal and gamma baselines; which moments exist for Student-$t$ baselines from 1 to 4.5 degrees of freedom; accuracy within $10^{-5}$ of the edge of existence; tilts of tilts against a plain integral; the mixture |
 | EMR / ESS | identical densities → 0.5 and 100%; $N(0,1)$ vs $N(a,1)$: ESS $=e^{-a^2}$, KL $=a^2/2$, bounds (3.4), $\pi_{pf}(a=1)=0.398$; $U(0,1)$ vs $U(0,2)$: $1/3$ by quadrature, $0.5$ with self-normalised weights (documents the pitfall) |
 | Optimiser | reference built as a known mixture returns the mixing probabilities with $\pi_{pf}=0.5$; brute-force grid for $K\le3$; KKT residuals and multiplier signs; identity $\lambda_0=\sum\alpha_jg_j+K\epsilon$; floor (4.8); exact ties under the modal constraint; duplicate columns |
@@ -808,7 +1394,7 @@ TestItems with tags; `StableRNG` wherever random numbers are drawn.
 | Shift | a skew-$t$ moved is a skew-$t$ with the same scale, shape and tails; every percentile moves alike; skewed baselines (the median moves, not the location); other families; shift against tilt to the same median; ESS from a normal baseline $e^{-\delta^2/\sigma^2}$; the residual divergence |
 | Copula | normal marginals give the multivariate normal, tails included; zero correlation gives the product; bounded supports; draws have the marginals and the score correlation; arguments |
 | Several variables | two normals with common covariance: ESS $e^{-\Delta^2}$ and the EMR of one variable at distance $\Delta$, on the grid to $10^{-8}$ and on draws in two and three variables; a component far out in the tail of the reference; a heavier-tailed marginal gives ESS 0; a reference that is a mixture of the components returns its weights; table, mixture, backstop, redundancy and error messages of the synthesis |
-| Contours | levels of a bivariate normal against $(1-p)/2\pi$; ranges; a range too narrow is refused |
+| Contours | levels of a bivariate normal against $(1-p)/2\pi$; ranges; a range too narrow, or that cuts a region, is refused; the default range widened on cells of its own size, and refused beyond ten times its width, on at most 2000 points; heavy tails against draws; a grid too coarse is refused; marginals with jumps against exact integrals, a point on each side of a jump, a range from the end of a support, a spike along it that reaches the edge refused; a narrow density next to a wide one against the exact disc, on more points, or refused |
 
 **Replication of [P]**
 
@@ -838,8 +1424,9 @@ counts has changed a result.
 
 Already established without any package code (methodology §10.5): from published one-decimal
 parameters, quadrature and the closed-form tilt reproduce the Dec-2007 panel of Table 4 — $\hat\alpha$
-exactly, $\alpha^*$ within 0.01, IS% about one point low. The ET% columns of Tables 4 and 6 are
-reproduced to 0.1 by (6.7).
+exactly, $\alpha^*$ within 0.01, IS% about one point low. The ET% of the Dec-2007 scenarios in
+Tables 4 and 6 are reproduced to 0.1 by (6.7); not that of the Table 6 backstop (27.3 against
+27.7), whose targets [M] takes from a sample.
 
 Tolerances reflect the limits listed in methodology §10.6 (Monte Carlo noise, no seed, default
 optimiser tolerances in [M]). A paper-faithful Monte Carlo run with $n=10^6$ lives in `scripts/`

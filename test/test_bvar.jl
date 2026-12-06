@@ -156,7 +156,7 @@ end
 
     for options in ((;), (; single_unit_root = false, estimate_psi = false), (; sum_of_coefficients = false),
                     (; hyperpriors = false, estimate_psi = false))
-        fit = fit_bvar(DATA; lags = 2, options...)
+        fit = @test_logs fit_bvar(DATA; lags = 2, options...)                 # no mode on a bound
         @test fit isa BVARFit
         @test fit.converged
         lower, upper = _bounds(fit.model)
@@ -195,7 +195,7 @@ end
 end
 
 @testitem "BVAR: the search for the mode where it used to fail" tags = [:bvar] setup = [BVARSetup] begin
-    using ScenarioSynthesis: _bfgs, _bounds, _log_posterior
+    using ScenarioSynthesis: _bfgs, _bounds, _log_posterior, _proposal_covariance
 
     # The first step was minus the gradient: here 1.8e4, to where the objective is flat and lower
     # than at the start. The search stopped there and reported convergence.
@@ -214,12 +214,30 @@ end
     x, _, converged, _ = _bfgs(x -> (x[1] - 1)^2 + 1.0e6 * exp(-x[2]), [0.0, 0.0])
     @test converged
     @test x[1] ≈ 1 atol = 1e-4
-    # The same in a model: random walks in very small units, where ψ ends on its upper bound.
-    tiny = fit_bvar(cumsum(0.3 .+ randn(StableRNG(2), 120, 3); dims = 1) .* 1e-5; lags = 1)
+    # The same in a model: random walks in very small units, where ψ ends on its upper bound, and
+    # `fit_bvar` says so.
+    tiny = @test_logs (:warn, r"psi\[1\] = .*\(upper bound\), psi\[2\] = .*, psi\[3\] = ") fit_bvar(
+        cumsum(0.3 .+ randn(StableRNG(2), 120, 3); dims = 1) .* 1e-5; lags = 1)
     @test tiny.converged
     lower, upper = _bounds(tiny.model)
     psi = findall(==(:psi), tiny.names)
-    @test length(psi) == 3 && all(isapprox.(tiny.mode[psi], upper[psi]; rtol = 1e-6))
+    @test length(psi) == 3 && tiny.mode[psi] == upper[psi]
+    # From the bound of each ψ the posterior falls with a slope of about 5e4 divided by the
+    # range: near the bound it is an exponential of mean 1/slope, far narrower than its second
+    # difference says. The proposal follows the slope. It was a hundred times wider, and in λ, δ
+    # and μ less than a ten-thousandth of the posterior's width: the eigenvalues of the
+    # curvature, taken in the units of ψ, had rounding errors larger than theirs. The chain
+    # accepted 4 proposals in 10,000.
+    objective(γ) = first(_log_posterior(tiny.model, γ, lower, upper))
+    inward(i) = (tiny.logposterior - objective(tiny.mode .- 1e-4 .* (upper .- lower) .* (axes(tiny.mode, 1) .== i))) /
+                (1e-4 * (upper[i] - lower[i]))
+    P = _proposal_covariance(tiny)
+    @test all(isapprox(sqrt(P[i, i]) * inward(i), 1; rtol = 0.01) for i in psi)
+    @test sqrt(P[1, 1] * tiny.curvature[1, 1]) ≈ 1 rtol = 0.01
+    chain = bvar_draws(tiny, 5_000; rng = StableRNG(3))
+    @test 0.05 < chain.acceptance < 0.5
+    @test all(0.6 < mean(upper[i] .- chain.hyperparameters[:, i]) * inward(i) < 1.6 for i in psi)
+    @test std(chain.hyperparameters[:, 1]) > 0.01
 
     # Twelve random walks with drift, the priors of [P2] with four lags: the search ended on the
     # lower bound of λ, four units of log posterior below the mode. Twelve series around a common
@@ -229,15 +247,111 @@ end
     trend = cumsum(0.5 .+ randn(rng, 200))
     cointegrated = trend .+ 0.5 .* randn(rng, 200, 12) .+ 100
     for (data, away) in ((walks, fit -> fit.mode[1] > 0.01), (cointegrated, fit -> fit.mode[2] > 10))
-        fit = fit_bvar(data; lags = 4, single_unit_root = false, estimate_psi = false)
+        fit = @test_logs fit_bvar(data; lags = 4, single_unit_root = false, estimate_psi = false)
         @test fit.converged
-        lower, upper = _bounds(fit.model)
+        local lower, upper = _bounds(fit.model)
         @test all(lower .< fit.mode .< upper)
         @test away(fit)
         grid = [first(_log_posterior(fit.model, [l, μ], lower, upper))
                 for l in exp.(range(log(1.5e-4), log(3.0); length = 40)), μ in exp.(range(log(2e-3), log(49.0); length = 40))]
         @test maximum(grid) <= fit.logposterior + 1e-8
     end
+end
+
+@testitem "BVAR: the rules for a mode on a bound" tags = [:bvar] setup = [BVARSetup] begin
+    using ScenarioSynthesis: _bound_side, _curvature, _onto_bounds!
+
+    # On functions known in closed form, on [0, 1]²: one rising up to the upper bound of the
+    # second coordinate, which the search left 1e-8 inside; one with a peak 1e-4 inside, which
+    # stays where it is.
+    rising(γ) = -(γ[1] - 0.5)^2 + 6 * γ[2] - γ[1] * γ[2] - 2 * γ[2]^2
+    γ = _onto_bounds!(rising, [0.5, 1 - 1e-8], [0.0, 0.0], [1.0, 1.0])
+    @test γ == [0.5, 1.0]
+    @test _bound_side(γ, [0.0, 0.0], [1.0, 1.0]) == [0, 1]
+    @test _bound_side([1e-9, 0.5], [0.0, 0.0], [1.0, 1.0]) == [-1, 0]
+    peak(γ) = -(γ[1] - 0.5)^2 - 1e8 * (γ[2] - (1 - 1e-4))^2
+    @test _onto_bounds!(peak, [0.5, 1 - 1e-4], [0.0, 0.0], [1.0, 1.0]) == [0.5, 1 - 1e-4]
+    @test _bound_side([0.5, 1 - 1e-4], [0.0, 0.0], [1.0, 1.0]) == [0, 0]
+    # A peak 3e-4 inside, where the search in logits stopped 7.4e-4 inside: the bound is higher
+    # than that point, but the posterior falls toward it, so the mode is not on it. It was moved.
+    near(γ) = -(γ[1] - 0.5)^2 - 10 * (γ[2] - (1 - 3e-4))^2
+    @test near([0.5, 1.0]) > near([0.5, 1 - 7.4e-4])
+    @test _onto_bounds!(near, [0.5, 1 - 7.4e-4], [0.0, 0.0], [1.0, 1.0]) == [0.5, 1 - 7.4e-4]
+    # A quadratic: the one-sided differences give its Hessian without a point beyond the bound.
+    @test within(_curvature(rising, γ, [0.0, 0.0], [1.0, 1.0], [0, 1]), [2.0 1.0; 1.0 4.0], 1e-6)
+    # One that falls from the bound with a slope of 998 and a second derivative of 2: near the
+    # bound it is an exponential of width 1/998, not a normal of width 1/√2, and the curvature
+    # is the square of the slope. It was 2.
+    steep(γ) = -(γ[1] - 0.5)^2 + 1000 * γ[2] - γ[2]^2
+    @test _curvature(steep, [0.5, 1.0], [0.0, 0.0], [1.0, 1.0], [0, 1])[2, 2] ≈ 998^2 rtol = 1e-6
+    @test _curvature(steep, [0.5, 1.0], [0.0, 0.0], [1.0, 1.0], [0, 1])[1, 1] ≈ 2 rtol = 1e-6
+end
+
+@testitem "BVAR: a mode on a bound" tags = [:bvar] setup = [BVARSetup] begin
+    using ScenarioSynthesis: _bounds, _log_posterior, _proposal_covariance
+
+    lag1(x) = cor(x[1:(end - 1)], x[2:end])
+
+    # A first-order process estimated with three lags: the more distant lags have no weight, and
+    # the posterior of α, the decay of the prior variance with the lag, rises up to its upper
+    # bound, 5. The search in logits stopped 4e-9 inside it with `converged = true`, nothing said
+    # so, and the curvature in α came from steps of half that distance: rounding noise.
+    function simulate_var1(rng, T)
+        A1 = [0.6 0.1 0.0; 0.0 0.5 0.1; 0.1 0.0 0.7]
+        y = fill(5.0, T + 50, 3)
+        for t in 2:(T + 50)
+            y[t, :] = [1.0, 0.5, -0.3] + A1 * y[t - 1, :] + randn(rng, 3)
+        end
+        return y[51:end, :]
+    end
+    data = simulate_var1(StableRNG(5), 120)
+    fit = @test_logs (:warn, r"alpha = 5\.0 \(upper bound\)") fit_bvar(data; lags = 3, sum_of_coefficients = false,
+                                                                           single_unit_root = false, estimate_psi = false,
+                                                                           estimate_alpha = true)
+    @test fit.names == [:lambda, :alpha]
+    @test fit.converged
+    @test fit.mode[2] == 5.0
+    @test fit.hyperparameters.alpha == 5.0
+    lower, upper = _bounds(fit.model)
+    objective(γ) = first(_log_posterior(fit.model, γ, lower, upper))
+    @test objective(fit.mode) ≈ fit.logposterior
+    @test objective(fit.mode) > objective([fit.mode[1], 4.99])
+    # The curvature in α is the one-sided second difference, here at steps twice as long (it was
+    # 109,220 against 0.18).
+    inward(h) = -(objective(fit.mode) - 2 * objective(fit.mode - [0, h]) + objective(fit.mode - [0, 2h])) / h^2
+    @test fit.curvature[2, 2] ≈ inward(0.01) rtol = 0.05
+
+    # The sampler, against the posterior integrated on a grid. From the noise its step in α was
+    # 0.005: the chain of α stayed by the bound (mean 4.78 against 3.94, lag-1 autocorrelation 1).
+    draws = bvar_draws(fit, 20_000; rng = StableRNG(6))
+    α = draws.hyperparameters[:, 2]
+    @test 0.1 < draws.acceptance < 0.6
+    @test lag1(α) < 0.95
+    λs, αs = range(0.05, 1.0; length = 120), range(0.1 + 4.9 / 300, 5 - 4.9 / 300; length = 150)
+    weight = [exp(objective([l, a]) - fit.logposterior) for l in λs, a in αs]
+    weight ./= sum(weight)
+    @test mean(α) ≈ sum(weight .* αs') atol = 0.1
+    @test std(α) ≈ sqrt(sum(weight .* αs' .^ 2) - sum(weight .* αs')^2) rtol = 0.15
+
+    # White noise and flat hyperpriors: the sum-of-coefficients prior is not wanted, and μ runs to
+    # its upper bound, 50, where the posterior is nearly flat. A curvature of 8e-6 gave a proposal
+    # standard deviation of 350 (before the factor 2.38/√q) on a range of 50, and 1.8% of
+    # proposals were accepted.
+    noise = 5 .+ randn(StableRNG(1), 80, 3)
+    flat = @test_logs (:warn, r"mu = 50\.0 \(upper bound\)") fit_bvar(noise; lags = 2, hyperpriors = false,
+                                                                       single_unit_root = false, estimate_psi = false)
+    @test flat.mode[2] == 50.0
+    @test flat.curvature[2, 2] < 1e-3
+    @test sqrt(_proposal_covariance(flat)[2, 2]) ≈ (50 - 1e-4) / 4
+    draws = bvar_draws(flat, 20_000; rng = StableRNG(7))
+    μ = draws.hyperparameters[:, 2]
+    @test 0.2 < draws.acceptance < 0.6
+    @test lag1(μ) < 0.9
+    lower, upper = _bounds(flat.model)
+    λs, μs = range(0.05, 1.5; length = 100), range(1e-4 + 50 / 400, 50 - 50 / 400; length = 200)
+    weight = [exp(first(_log_posterior(flat.model, [l, m], lower, upper)) - flat.logposterior) for l in λs, m in μs]
+    weight ./= sum(weight)
+    @test mean(μ) ≈ sum(weight .* μs') atol = 1.5
 end
 
 @testitem "BVAR: draws from the posterior" tags = [:bvar] setup = [BVARSetup] begin

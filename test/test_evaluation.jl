@@ -20,6 +20,9 @@
 
     # ESS of N(0, σ²) under N(0, 1): finite only for σ² < 2.
     gaussian_scale_ess(σ) = (c = 1 / σ^2 - 1 / 2; c > 0 ? σ^2 * sqrt(2c) : 0.0)
+    # ESS of N(μ, σ²) under N(0, 1), for σ² < 2. The integrand of ∫ f² / p peaks at 2μ / (2 − σ²):
+    # at 50 for μ = 1 and σ = 1.4, where neither density has any mass.
+    normal_ess(μ, σ) = σ * sqrt(2 - σ^2) * exp(-μ^2 / (2 - σ^2))
 end
 
 @testitem "Evaluation: identical densities and the Gaussian example" tags = [:evaluation] setup = [EvaluationSetup] begin
@@ -86,6 +89,100 @@ end
     @test emr(TDist(50), TDist(3)) ≈ emr_direct(TDist(50), TDist(3), 0.0) atol = 1e-9
 end
 
+@testitem "Evaluation: a far point in the mesh" tags = [:evaluation] setup = [EvaluationSetup] begin
+    # A breakpoint far out, or a component with a very wide support, left one piece between the
+    # last cut of the densities and that point. Its nodes lay beyond where ∫ f² / p dies out, the
+    # piece and its halves agreed on nothing, and the tail extension started beyond the far
+    # point, on both sides. The effective sample size came out up to 59 times too large, with
+    # `converged = true`, and one component's depended on the others. The pieces beyond each
+    # density are now graded from it, as the tails are.
+    for σ in (1.3, 1.4, 1.41421)
+        exact = gaussian_scale_ess(σ)
+        alone = discretize(Normal(), [Normal(0, σ)])
+        @test ess(alone, 1) ≈ exact rtol = 1e-8
+        for points in ([-1e6, 1e6], [1e4], [-50.0])
+            design = discretize(Normal(), [Normal(0, σ)], Quadrature(; breakpoints = points))
+            @test design.converged
+            @test ess(design, 1) ≈ exact rtol = 1e-8
+        end
+        for wide in (Uniform(-1e6, 1e6), Normal(0, 1e4), MixtureModel([Normal(), Normal(0, 1e4)], [0.99, 0.01]))
+            design = discretize(Normal(), Any[Normal(0, σ), wide])
+            @test design.converged
+            @test ess(design, 1) ≈ exact rtol = 1e-8
+            @test emr(design, 1) ≈ emr(alone, 1) rtol = 1e-12
+            @test captured_mass(design)[1] ≈ 1 atol = 1e-10
+        end
+    end
+    # A component away from the reference: the integral peaks at 50, beyond all the cuts. A far
+    # breakpoint made the effective sample size 10⁸ times too large.
+    @test ess(discretize(Normal(), [Normal(1, 1.4)], Quadrature(; breakpoints = [1e5])), 1) ≈ normal_ess(1, 1.4) rtol = 1e-8
+    # The densities of [P], December 2018: reference and baseline.
+    reference, baseline = SkewT(2.1, 1.1, 0.5, 50.0), SkewT(1.2, 1.9, 2.1, 50.0)
+    @test ess(discretize(reference, [baseline], Quadrature(; breakpoints = [5000.0])), 1) ≈
+          ess(reference, baseline) rtol = 1e-12
+    # A score tilt with a far breakpoint of its own: the breakpoint is one of its knots.
+    shifted = tilt(Normal(0, 1.3), identity => 0.5; breakpoints = [1e4])
+    @test ess(Normal(), shifted) ≈ normal_ess(0.5, 1.3) rtol = 1e-8
+end
+
+@testitem "Evaluation: beyond where the reference's log density can be computed" tags = [:evaluation] setup = [EvaluationSetup] begin
+    using Logging
+
+    # The log density of a normal, a Student-t or a skew-t squares the outcome and is -Inf beyond
+    # about 1.3e154 standard deviations, while that of a slightly wider component is still
+    # finite: a node there made ∫ p_j² / p infinite. The pieces graded out to a far breakpoint put
+    # nodes there, and the effective sample size came out 0 with `converged = true`. Pieces are
+    # no longer graded where the reference's log density is -Inf.
+    exact = normal_ess(0, 1.3)
+    for b in (1e160, -1e200, 1e300)
+        far = discretize(Normal(), [Normal(0, 1.3)], Quadrature(; breakpoints = [b]))
+        @test far.converged
+        @test ess(far, 1) ≈ exact rtol = 1e-8
+    end
+    heavy = discretize(TDist(3), [1.2 * TDist(3)], Quadrature(; breakpoints = [1e200]))
+    @test heavy.converged
+    @test ess(heavy, 1) ≈ ess(TDist(3), 1.2 * TDist(3)) rtol = 1e-8
+    # Some nodes cannot keep out of that region: those of a tail extended from a breakpoint just
+    # short of it, those of a companion with mass out there. Every component is left out of
+    # ∫ p_j² / p at such a node. The design is flagged when one with a finite log density there
+    # has a finite integral: N(0, 1.3), whose log density is finite up to 1.74e154.
+    for (points, companions) in ((Float64[1e154], Any[]), (Float64[1e155], Any[]),
+                                 (Float64[], Any[Pareto(0.042)]))
+        flagged = with_logger(NullLogger()) do
+            discretize(Normal(), Any[Normal(0, 1.3); companions], Quadrature(; breakpoints = points))
+        end
+        @test !flagged.converged
+        @test ess(flagged, 1) ≈ exact rtol = 1e-8
+    end
+    # Not when only components whose integral is infinite anyway are left out: N(0, 1e-4) has a
+    # log density of -Inf from 1.3e150 on, the Cauchy's integral is infinite. These designs were
+    # flagged too.
+    for companion in (Cauchy(), Laplace(0, 1000))
+        far = discretize(Normal(), Any[Normal(0, 1e-4), companion], Quadrature(; breakpoints = [-1e300]))
+        @test far.converged
+        @test ess(far, 1) ≈ normal_ess(0, 1e-4) rtol = 1e-8
+        @test ess(far, 2) == 0
+    end
+    # Every component, not only one whose density is 0 there: the log density of a Student-t
+    # with one degree of freedom is about -711 at 1.5e154 and comes out -Inf, while that of
+    # 1.3 t(0.8), heavier, is -640. With a breakpoint from 1e154 to 1e155 the effective sample
+    # size came out 0. A mixture as the reference overflows there too.
+    exact = ess_direct(TDist(1), 1.3 * TDist(0.8))
+    for b in (1e154, 1.5e154, 1e155)
+        flagged = with_logger(NullLogger()) do
+            discretize(TDist(1), [1.3 * TDist(0.8)], Quadrature(; breakpoints = [b]))
+        end
+        @test !flagged.converged
+        @test ess(flagged, 1) ≈ exact rtol = 1e-8
+    end
+    mixed = MixtureModel([Normal(-1, 1), Normal(1, 1)])
+    overflowed = with_logger(NullLogger()) do
+        discretize(mixed, [Normal(0, 1.3)], Quadrature(; breakpoints = [1.5e154]))
+    end
+    @test !overflowed.converged
+    @test ess(overflowed, 1) ≈ ess(mixed, Normal(0, 1.3)) rtol = 1e-8
+end
+
 @testitem "Evaluation: supports that differ" tags = [:evaluation] setup = [EvaluationSetup] begin
     # U(0,1) against U(0,2): half the mass of the second lies where the first has none.
     design = discretize(Uniform(0, 1), (Uniform(0, 2),))
@@ -97,6 +194,20 @@ end
     # The other way round the reference covers the density.
     @test emr(Uniform(0, 2), Uniform(0, 1)) ≈ 1 / 3 atol = 1e-12
     @test ess(Uniform(0, 2), Uniform(0, 1)) ≈ 1 / 2 atol = 1e-12
+
+    # A reference with a gap between its parts, where the component has mass: the effective
+    # sample size is 0 exactly, and the reference's log density of -Inf there is no overflow.
+    # These designs were flagged as if it were.
+    gap = MixtureModel([Uniform(0, 1), Uniform(2, 3)])
+    for p in (gap, truncated(gap; lower = 0, upper = 3))
+        gapped = discretize(p, [Uniform(0, 3)])
+        @test gapped.converged
+        @test ess(gapped, 1) == 0
+        @test emr(gapped, 1) ≈ 0.4 atol = 1e-12
+    end
+    design = discretize(MixtureModel([Beta(2, 2), Beta(2, 2) + 2.0]), [Normal(1.5, 1)])
+    @test design.converged
+    @test ess(design, 1) == 0
 
     # A sample from U(0,1) sees only half of U(0,2). Self-normalised weights then report perfect
     # concordance; unnormalised weights give the right EMR and show the missing mass
@@ -117,6 +228,151 @@ end
     @test design.converged
     @test captured_mass(design) ≈ [1.0, 1.0] atol = 1e-7
     @test emr(design, 2) ≈ quadgk(y -> pdf(p, y) * pdf(Exponential(2.0), y) / (pdf(p, y) + pdf(Exponential(2.0), y)), 0, 1, Inf; rtol = 1e-12)[1] atol = 1e-9
+end
+
+@testitem "Evaluation: densities unbounded at an end of the support away from 0" tags = [:evaluation, :shift] setup = [EvaluationSetup] begin
+    using Logging
+    quiet(f) = with_logger(f, NullLogger())
+
+    # Away from 0 numbers are too sparse to come close to an end where a density is unbounded:
+    # the nodes of the last pieces round onto it, and quadrature threw. The density is now taken
+    # at the nearest number where it is finite. What lies within one unit in the last place of
+    # the end is lost, and when that is more than the tolerance the design says so.
+
+    # Beta(2, b) has the density b(1 + b) x (1 - x)^(b - 1), written here in u = 1 - x.
+    b = 0.6
+    f(u) = b * (1 + b) * (1 - u) * u^(b - 1)
+    design = quiet(() -> discretize(Uniform(0, 1), [Beta(2, b)]))
+    @test emr(design, 1) ≈ quadgk(u -> f(u) / (1 + f(u)), 0, 1; rtol = 1e-14)[1] atol = 1e-12
+    @test captured_mass(design)[1] ≈ 1 atol = 1e-9
+    # ∫ f² is (b(1 + b))² B(3, 2b − 1), and 9e-4 of it lies within one unit in the last place of 1.
+    c = 2b - 1
+    @test ess(design, 1) ≈ c * (c + 1) * (c + 2) / (2 * (b * (1 + b))^2) rtol = 2e-3
+    @test !design.converged
+
+    # A reference unbounded at both ends: the EMR and the ESS do not depend on what lies there.
+    g(x) = 6x * (1 - x)
+    arcsine(x) = 1 / (π * sqrt(x * (1 - x)))
+    design = quiet(() -> discretize(Beta(0.5, 0.5), [Beta(2, 2)]))
+    @test emr(design, 1) ≈ quadgk(x -> (a = arcsine(x); isfinite(a) ? a * g(x) / (a + g(x)) : g(x)), 0, 0.5, 1; rtol = 1e-14)[1] atol = 1e-12
+    @test ess(design, 1) ≈ 1 / quadgk(x -> g(x)^2 / arcsine(x), 0, 0.5, 1; rtol = 1e-14)[1] rtol = 1e-12
+    @test design.refmass ≈ 1 atol = 1e-8
+
+    # A gamma with shape below one, moved off 0 as `location_shift` moves it, and the reference
+    # moved with it: the EMR and ESS of the two not moved. Against the normal the end holds
+    # nothing that matters; against the Laplace one unit in the last place at 1.6 holds 1e-6 of
+    # ∫ p_j² / p.
+    base = Gamma(0.7, 1.0)
+    moved = location_shift(base, 2.0)
+    shift = minimum(moved)
+    @test shift > 1
+    for p in (Normal(), Laplace(0.2, 1.3))
+        a, m = discretize(p, [base]), quiet(() -> discretize(p + shift, [moved]))
+        @test emr(m, 1) ≈ emr(a, 1) atol = 1e-12
+        @test ess(m, 1) ≈ ess(a, 1) rtol = 1e-5
+        @test captured_mass(m)[1] ≈ 1 atol = 1e-9
+        @test m.converged == (p isa Normal)
+    end
+    result = quiet(() -> synthesize(Normal(1.0, 2.0), Gamma(0.5, 2.0), [Scenario("Up"; median = 2.0, method = :shift)]; backstop = false))
+    @test all(x -> 0 < x < 0.5, emr(result.design))
+    # Next to the moved end halving gives up on ∫ p_j² / p alone, which against a normal is
+    # infinite through the tails whatever the end holds: the design has converged. Before, it
+    # had not against N(2, 3), and had against N(1, 1), depending on the scale of the reference.
+    design = quiet(() -> discretize(Normal(2, 3), [moved]))
+    @test design.converged
+    @test ess(design, 1) == 0
+    result = quiet(() -> synthesize(Normal(2, 3), base, [Scenario("Up"; median = 2.0, method = :shift)]; backstop = false))
+    @test result.design.converged
+
+    # Moved so that its end lands where numbers are denser than at the end it had: the density is
+    # then infinite on every number that rounds onto that end, here all those within 5.6e-17
+    # below 0, and what they hold is lost: no more than 1.5 √(5.6e-17). Halving sees a density
+    # that is finite there and agrees; the design says it is not converged all the same. Moved to
+    # [−1, 0], Beta(2, 0.5) is the mirror image of Beta(0.5, 2), and the reference is symmetric.
+    p = Normal(0, 2)
+    a, m = quiet(() -> discretize(p, [Beta(0.5, 2)])), quiet(() -> discretize(p, [Beta(2, 0.5) - 1.0]))
+    @test emr(m, 1) ≈ emr(a, 1) atol = 1e-12
+    @test 0 <= 1 - captured_mass(m)[1] < 1.5 * sqrt(5.6e-17)
+    @test !m.converged
+end
+
+@testitem "Evaluation: the numbers that round onto a moved end" tags = [:evaluation, :shift] setup = [EvaluationSetup] begin
+    using Logging
+    using ScenarioSynthesis: _finite_near
+    quiet(f) = with_logger(f, NullLogger())
+
+    # Moved to [−1, 0], Beta(2, 0.5) has a density that Distributions gives as infinite on all
+    # the numbers that round onto its end: those within 5.6e-17 below 0, and those within 1.1e-16
+    # above it, outside the support. Outside, the density is 0. Inside, it is taken at the first
+    # finite number below, found from anywhere in the run: doubling the step alone jumped over
+    # the support from most of these points, and quadrature threw.
+    d = Beta(2, 0.5) - 1.0
+    for y in (-1e-37, -1e-100, -1e-300, -5e-324, 0.0)
+        l, n = _finite_near(d, y)
+        @test isfinite(l)
+        @test l == logpdf(d, prevfloat(y, n))
+        @test logpdf(d, prevfloat(y, n - 1)) == Inf
+    end
+    for y in (1e-37, 5e-17)
+        @test logpdf(d, y) == Inf
+        @test _finite_near(d, y) == (-Inf, 0)
+    end
+
+    # Nodes in that run come from a reference centred in it, from a breakpoint, or from a gamma
+    # next to it, whose pieces are dense near 0. Moved to [−1, 0], Beta(2, b) is the mirror image
+    # of Beta(b, 2), and the reference is symmetric.
+    p = Normal(0, 2)
+    mirror = quiet(() -> discretize(p, [Beta(0.5, 2)]))
+    for found in (quiet(() -> discretize(Normal(-3e-37, 2), [d])),
+                  quiet(() -> discretize(p, [d], Quadrature(; breakpoints = [-1e-37]))),
+                  quiet(() -> discretize(p, [d, Gamma(0.5, 1.0)])))
+        @test emr(found, 1) ≈ emr(mirror, 1) atol = 1e-12
+        @test 0 <= 1 - captured_mass(found)[1] < 1.5 * sqrt(5.6e-17)
+    end
+    both = discretize(p, [Beta(2, 0.8) - 1.0, Gamma(0.5, 1.0)])
+    @test both.converged
+    @test emr(both, 1) ≈ emr(p, Beta(0.8, 2)) atol = 1e-12
+    @test ess(both, 1) ≈ ess(p, Beta(0.8, 2)) rtol = 1e-8
+    @test emr(both, 2) ≈ emr(p, Gamma(0.5, 1.0)) atol = 1e-12
+
+    # Just outside the support the density is 0, not the value inside: Beta(2, 0.5) moved to end
+    # at 0.001, next to a gamma that starts there. Before, nodes beyond the end held 7.9e-9 of its
+    # mass, and the design captured more than all of it.
+    shifted = Beta(2, 0.5) - 0.999
+    stop = maximum(shifted)
+    @test logpdf(shifted, nextfloat(stop, 100)) == Inf
+    @test _finite_near(shifted, nextfloat(stop, 100)) == (-Inf, 0)
+    design = quiet(() -> discretize(Normal(), [shifted, Gamma(0.5, 1.0) + stop]))
+    beyond = design.nodes .> stop
+    @test count(beyond) > 100
+    @test all(iszero, design.M[beyond, 1])
+    @test captured_mass(design)[1] < 1
+
+    # In a mixture, part by part: 1e-17 is outside the support of the moved part, where it is
+    # infinite, and inside that of the other.
+    mix = MixtureModel([Beta(2, 0.8) - 1.0, Beta(0.8, 2)])
+    @test logpdf(mix, 1e-17) == Inf
+    @test _finite_near(mix, 1e-17)[1] ≈ log(0.5) + logpdf(Beta(0.8, 2), 1e-17) rtol = 1e-14
+    a, b = discretize(p, [mix]), discretize(p, [MixtureModel([-1.0 * Beta(0.8, 2), Beta(0.8, 2)])])
+    @test a.converged
+    @test emr(a, 1) ≈ emr(b, 1) atol = 1e-12
+    @test ess(a, 1) ≈ ess(b, 1) rtol = 1e-9
+
+    # A mixture moved as a whole, as `location_shift` moves it, is searched part by part too, each
+    # part moved. Searched as one distribution, 1e-17 was given the density inside the Beta part,
+    # found 8.7e18 numbers away; mapped to the unmoved mixture, it rounds onto the end of that
+    # part, which gives the same density one number away.
+    base = MixtureModel([Beta(2, 0.5), Uniform(0, 2)])
+    whole = location_shift(base, median(base) - 1.0)
+    @test whole isa Distributions.AffineDistribution
+    @test logpdf(whole, 1e-17) == Inf
+    nearest = _finite_near(whole, 1e-17)
+    @test nearest[1] ≈ log(0.25) rtol = 1e-14
+    @test nearest[2] == 0
+    moved = MixtureModel([Beta(2, 0.5) - 1.0, Uniform(-1, 1)])
+    a, b = quiet(() -> discretize(Normal(1e-17, 2), [whole])), quiet(() -> discretize(Normal(1e-17, 2), [moved]))
+    @test captured_mass(a)[1] ≈ captured_mass(b)[1] atol = 1e-12
+    @test emr(a, 1) ≈ emr(b, 1) atol = 1e-12
 end
 
 @testitem "Evaluation: jumps and kinks" tags = [:evaluation] setup = [EvaluationSetup] begin
@@ -190,6 +446,45 @@ end
     @test ess(heavy, [0.99, 0.01]) == 0
     @test ess(heavy, [1.0, 0.0]) == ess(heavy, 1)
     @test 0 < emr(heavy, [0.99, 0.01]) < 0.5
+end
+
+@testitem "Evaluation: moved, scaled and truncated densities" tags = [:evaluation, :shift] setup = [EvaluationSetup] begin
+    # Distributions wraps a mixture that is moved, scaled or truncated, and `location_shift` moves
+    # anything but a skew-t that way. A part 10⁴ times narrower than the rest, with weight 1e-5,
+    # falls between the quantiles of the whole: it is resolved through the wrapper, as in the
+    # mixture itself. Before, its mass left the design with `converged = true`.
+    spiky = MixtureModel([Normal(0, 1), Normal(0.3, 1e-4)], [1 - 1e-5, 1e-5])
+    reference = Normal(0.5, 1.2)
+    exact = emr_direct(reference, spiky, 0.3 - 1e-3, 0.3, 0.3 + 1e-3)
+    moved = location_shift(spiky, median(spiky) + 0.5)
+    @test moved isa Distributions.AffineDistribution
+    for (p, f) in ((reference, spiky), (reference + 0.5, moved), (Normal(-0.5, 1.2), -1.0 * spiky))
+        design = discretize(p, [f])
+        @test design.converged
+        @test captured_mass(design)[1] ≈ 1 atol = 1e-10
+        @test emr(design, 1) ≈ exact atol = 1e-10
+    end
+    for (f, cuts) in ((truncated(spiky; lower = -5), (-5.0, 0.3 - 1e-3, 0.3, 0.3 + 1e-3)),
+                      (truncated(spiky; upper = 5), (0.3 - 1e-3, 0.3, 0.3 + 1e-3, 5.0)))
+        design = discretize(reference, [f])
+        @test design.converged
+        @test captured_mass(design)[1] ≈ 1 atol = 1e-10
+        @test emr(design, 1) ≈ emr_direct(reference, f, cuts...) atol = 1e-10
+    end
+    # A scenario moved from a mixture baseline, as `Scenario(...; method = :shift)` makes it.
+    baseline = MixtureModel([Normal(0, 1), Normal(5, 1e-4)], [1 - 1e-4, 1e-4])
+    @test captured_mass(discretize(Normal(0.5, 2), [location_shift(baseline, 1.0)]))[1] ≈ 1 atol = 1e-10
+
+    # A tilt moved is a tilt of the moved baseline, with its jump moved: the same density, cut at
+    # the same points, so the same design. Before, only the wrapper's quantiles cut it.
+    skewt = SkewT(1.3, 1.146, 0.0, 50.0)
+    moved = location_shift(tilt(skewt, 0.5 => -0.35), 1.0)
+    direct = tilt(location_shift(skewt, 1.3 + 1.35), 0.5 => 1.0)
+    p = SkewT(1.0, 1.5, 0.3, 5.0)
+    a, b = discretize(p, [moved]), discretize(p, [direct])
+    @test emr(a, 1) ≈ emr(b, 1) atol = 1e-12
+    @test ess(a, 1) ≈ ess(b, 1) rtol = 1e-10
+    @test length(a.β) == length(b.β)
 end
 
 @testitem "Evaluation: the design" tags = [:evaluation] setup = [EvaluationSetup] begin
