@@ -95,6 +95,19 @@ end
 
 params(d::SkewT) = (d.ξ, d.ω, d.α, d.ν)
 partype(::SkewT{T}) where {T} = T
+
+# How it is constructed, `SkewT(ξ, ω, α, ν)`, as Distributions prints its own from 0.25.133;
+# before, `SkewT{Float64}(ξ=…, ω=…, α=…, ν=…)`. The displays of a fit, a synthesis and a copula
+# embed it, and the README shows them.
+function Base.show(io::IO, d::SkewT)
+    print(io, "SkewT(")
+    for (i, p) in enumerate(params(d))
+        i > 1 && print(io, ", ")
+        show(io, p)
+    end
+    return print(io, ")")
+end
+
 location(d::SkewT) = d.ξ
 scale(d::SkewT) = d.ω
 shape(d::SkewT) = d.α

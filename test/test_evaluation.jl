@@ -530,6 +530,37 @@ end
     @test !occursin("tolerance not reached", text)
 end
 
+@testitem "Evaluation: nodes that are the same number" tags = [:evaluation] setup = [EvaluationSetup] begin
+    using StableRNGs
+    # The quantile at 1/2 and the median computed from the upper tail differ by a few units in
+    # the last place for most skew-t references: the piece between them repeated its nodes. The
+    # design above has unique nodes only because its two medians agree, and only from QuadGK 2.8.1.
+    rng = StableRNG(7)
+    references = [SkewT(randn(rng), 0.5 + 2rand(rng), 2randn(rng), 2 + 20rand(rng)) for _ in 1:12]
+    components = [SkewT(m, 1.1, 0.0, 50.0) for m in (1.3, -0.35, 1.9)]
+    function unmerged(r)
+        acc = ScenarioSynthesis._quadrature(r, components, Quadrature())
+        o = sortperm(acc.x)
+        return acc.x[o], acc.β[o], permutedims(reshape(acc.rows, 3, length(o)))[o, :]
+    end
+    repeated = [r for r in references if !allunique(first(unmerged(r)))]
+    @test length(repeated) >= 3
+    @test all(r -> allunique(discretize(r, components).nodes), references)
+
+    # Their rows are added: proportional rows, so nothing changes but rounding.
+    α = [0.5, 0.2, 0.3]
+    for r in repeated
+        merged = discretize(r, components)
+        x, β, M = unmerged(r)
+        raw = EvaluationDesign(x, β, M)
+        @test length(merged.β) < length(β)
+        @test sum(merged.β) ≈ sum(β) rtol = 1e-14
+        @test vec(sum(merged.M; dims = 1)) ≈ vec(sum(M; dims = 1)) rtol = 1e-14
+        @test emr(merged, α) ≈ emr(raw, α) rtol = 1e-14
+        @test synthesis_weights(merged).weights ≈ synthesis_weights(raw).weights atol = 1e-12
+    end
+end
+
 @testitem "Evaluation: designs from masses computed elsewhere" tags = [:evaluation] setup = [EvaluationSetup] begin
     using StableRNGs
 

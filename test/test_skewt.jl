@@ -35,7 +35,10 @@ end
     @test_throws DomainError SkewT(NaN, 1, 0, 5)
     @test SkewT(0, -1, 0, 5; check_args = false).ω == -1
 
-    @test occursin("SkewT", sprint(show, d))
+    # Its own display, whatever the version of Distributions (which changed its own in 0.25.133).
+    @test sprint(show, SkewT(1.0, 2.0, -0.5, 3.0)) == "SkewT(1.0, 2.0, -0.5, 3.0)"
+    @test sprint(show, SkewT(1.0f0, 2.0f0, 0.0f0, 5.0f0)) == "SkewT(1.0f0, 2.0f0, 0.0f0, 5.0f0)"
+    @test sprint(show, SkewT(1 / 3, 2.0, 0.0, 5.0); context = :compact => true) == "SkewT(0.333333, 2.0, 0.0, 5.0)"
 end
 
 @testitem "SkewT: density" tags = [:skewt] setup = [SkewTSetup] begin
