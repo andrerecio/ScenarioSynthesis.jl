@@ -212,6 +212,29 @@ code written for the one before.
   digit it prints. It gives 67 of its 74 numbers to the printed digit, 6 within one unit of the
   last digit, and one, the backstop's IS%, 1.3 units away. Methodology §10.5 gives these counts
   for each panel and lists the twelve numbers of the paper that are further away.
+- **The lowest versions of the dependencies that the package accepts are now ones it works
+  with**: QuadGK 2.9.4, Distributions 0.25.80 and SpecialFunctions 2.1.4. The bounds allowed:
+  - QuadGK 2.0.0 and 2.0.1. There a score tilt that does not exist threw a `MethodError`
+    instead of saying why (`tilt(TDist(1.5), identity => 0.5)`). So did one far from its
+    baseline that does exist (`tilt(Normal(), identity => 30.0)`).
+  - QuadGK before 2.9.4. There a score tilt of a baseline whose density is infinite at an end
+    of its support, such as a beta with a shape below 1, was refused as if it did not exist.
+  - Distributions before 0.25.80. There a reflected distribution (`-d`) threw a `DomainError`.
+    The package handles reflected distributions, and its tests use them.
+  - Distributions before 0.25.57 and SpecialFunctions before 2.1.4, which cannot be installed
+    together with the other dependencies.
+- `SkewT` prints as `SkewT(ξ, ω, α, ν)` whatever the version of Distributions. Before 0.25.133
+  Distributions printed it as `SkewT{Float64}(ξ=…, ω=…, α=…, ν=…)`. The display of a fit, of a
+  synthesis and of a copula did the same, unlike the README.
+- A quadrature design no longer repeats a node. For about two skew-t references in three, the
+  quantile at 1/2 and the median computed from the upper tail differ by a few units in the last
+  place. The nodes of the piece between them then rounded onto the same few numbers. Such nodes
+  are now one node, with their masses added. Results change only by rounding.
+- For contributors: the `docs` environment, for the site and the figure scripts, declares that
+  it needs Julia 1.11, and the README says so. It said that development needs Julia 1.10. On
+  1.10 that environment cannot be instantiated: it finds the package through `[sources]`, which
+  1.10 does not read. Even with the package added to it by hand, the site does not build on
+  1.10.
 - For contributors: test discovery is limited to `test/` by a root `JuliaTestItems.toml`, so
   that a worktree of the repository under `.claude/` does not put its tests in place of ours.
   The test environment needs TestItemRunner 1.3.

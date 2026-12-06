@@ -149,6 +149,10 @@ not propose registering it or add TagBot; it is installed from its URL.
 To run the suite on 1.10 locally, do it in a copy of the tree without `Manifest.toml` (the one
 in the working directory is written by the current Julia and is not committed):
 `git ls-files -co --exclude-standard -z | rsync -a --from0 --files-from=- . <copy>`.
+The `docs` environment needs 1.11 (`julia = "1.11"` there). 1.10 does not read its `[sources]`
+("expected package `ScenarioSynthesis` to be registered"). Even with the package developed
+into it, the site does not build on 1.10: the Markdown parser of 1.10 reads `[P] (…)` in the
+methodology as a link.
 
 A Kaimon MCP session can be used for Julia work (`start_session` on this project, then `ex`). The
 shell command guard on this machine has blocked long inline `julia - <<EOF` and `python3 - <<EOF`

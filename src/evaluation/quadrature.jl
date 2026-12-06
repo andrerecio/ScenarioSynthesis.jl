@@ -727,9 +727,28 @@ function discretize(reference::ContinuousUnivariateDistribution,
     n = length(acc.x)
     order = sortperm(acc.x)
     M = permutedims(reshape(acc.rows, K, n))[order, :]
+    x, β, M = _merge_equal_nodes(acc.x[order], acc.β[order], M)
     mass = acc.q[2:(K + 1)]
-    return EvaluationDesign(acc.x[order], acc.β[order], M, mass, copy(mass), acc.q[1], acc.C,
-                            acc.converged)
+    return EvaluationDesign(x, β, M, mass, copy(mass), acc.q[1], acc.C, acc.converged)
+end
+
+# Nodes that are the same number are one node. They come from pieces a few units in the last
+# place wide, whose nodes round onto each other: the quantile at 1/2 and the median computed
+# from the upper tail differ by that much for two skew-t references in three. The rows of such
+# nodes are the densities there times their weights, so they are proportional, and every measure
+# of a design is a sum over rows homogeneous of degree one in each: adding the rows changes
+# nothing but rounding. Merging the cut points instead could drop the end of a support where a
+# density is unbounded, which other cut points can lie within a few units of.
+function _merge_equal_nodes(x::Vector{Float64}, β::Vector{Float64}, M::Matrix{Float64})
+    starts = [i == 1 || x[i] != x[i - 1] for i in eachindex(x)]
+    all(starts) && return x, β, M
+    group = cumsum(starts)
+    merged, rows = zeros(group[end]), zeros(group[end], size(M, 2))
+    for i in eachindex(x)
+        merged[group[i]] += β[i]
+        @views rows[group[i], :] .+= M[i, :]
+    end
+    return x[starts], merged, rows
 end
 
 # The integrals of one variable: every piece refined, both tails extended. With `keep` the

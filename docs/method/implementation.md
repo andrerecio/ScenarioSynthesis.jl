@@ -1328,7 +1328,23 @@ accuracy.
 
 Not used: Optim/JuMP/Ipopt (in-house optimiser), Roots, LsqFit, Tables.jl.
 
-`julia = "1.10"`.
+`julia = "1.10"`. The lower bounds in `[compat]` are the lowest versions under which the suite
+passes, each found by holding it at its bound and the others free:
+- QuadGK 2.9.4. In 2.0.0 and 2.0.1 QuadGK throws a `DomainError()` without arguments, itself a
+  `MethodError`, where the score tilts catch a `DomainError`. Before 2.4.2 the distribution
+  function of a skew-t at a `BigFloat` point is not inferred. Before 2.9.2 QuadGK evaluates the
+  integrand at the ends of an interval, and 2.9.2 and 2.9.3 fail on tiny intervals. Below
+  2.9.4, a score tilt of a baseline whose density is infinite at an end (a beta with a shape
+  below 1) is refused as if it did not exist.
+- Distributions 0.25.80, the first with `AffineDistribution` of a negative scale (`-d`).
+  Before 0.25.57 it cannot be installed with the other bounds.
+- SpecialFunctions 2.1.4, which StatsFuns 1 and 2 need.
+- StatsFuns 1.0.0.
+
+The suite passes with all four at once. The `docs` environment
+needs Julia 1.11 (`julia = "1.11"` in `docs/Project.toml`). It finds the package through
+`[sources]`, which 1.10 does not read. Even with the package developed into it, the Markdown
+parser of 1.10 reads `[P] (…)` in the methodology as a link, and the build stops.
 
 ## 6. Layout
 
@@ -1482,7 +1498,7 @@ Each is independently testable. Risk: L / M / H.
 | M5 | Quantile fit; [P] Table 3, then Tables 4–6 from raw percentiles, including the skewed Dec-2018 baseline | fitted quantiles match; tables within tolerance — **done** | H (weak identification) |
 | M6 | Monte Carlo evaluator; [M]-style sample mode; agreement with quadrature | evaluator tests pass; $n=10^6$ script reproduces the tables — **done** | L |
 | M7 | Newton tilting for general scores; redundancy diagnostic | tilting tests pass — **done** | M |
-| M8 | Makie extension, figures of [P], Documenter site, CI, README examples | docs build; CI green on 1.10 and current — **done** (suite and site pass locally on 1.10 and 1.13; the workflow itself runs for the first time when pushed) | L |
+| M8 | Makie extension, figures of [P], Documenter site, CI, README examples | docs build; CI green on 1.10 and current — **done** (suite passes locally on 1.10 and 1.13, the site on 1.13: its environment needs 1.11, §5; the workflow itself runs for the first time when pushed) | L |
 | M9 | Multivariate tilting on per-dimension percentiles | tests on synthetic joint densities — **on hold** | M (no published target) |
 | M10 | [P2]: scenarios by location shift, residual divergence, inputs of [P2] | the table of December 2007 and that of December 2018 for growth, two references each, within tolerance — **done** | L (prototyped with the existing package) |
 | M11 | [P2]: Gaussian-copula joint distributions, Monte Carlo evaluator and synthesis in any number of variables | copula tests pass; the bivariate table to sampling error — **done** | M |

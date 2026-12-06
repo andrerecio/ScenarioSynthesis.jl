@@ -425,7 +425,9 @@ julia --project=. scripts/replicate_risks.jl 100000 3        # draws, runs: unde
 
 `scripts/paper_figures.jl` redraws the first paper's Figures 1 to 5 and `scripts/risks_figures.jl`
 the second paper's Figures 3 to 9. They and the documentation site use the environment in
-`docs/`, which has the plotting packages.
+`docs/`, which has the plotting packages. That environment needs Julia 1.11 or later. It finds
+the package through its `[sources]` entry, which 1.10 does not read: there `Pkg.instantiate()`
+stops with "expected package `ScenarioSynthesis` to be registered".
 
 ```bash
 julia --project=docs -e 'using Pkg; Pkg.instantiate()'       # once
