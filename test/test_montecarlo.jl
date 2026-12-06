@@ -206,6 +206,23 @@ end
     @test kept.mass == [1.0, 1.0]
     @test occursin("[0.8, 1.0]", sprint(show, MIME("text/plain"), kept))
     @test_throws DimensionMismatch EvaluationDesign(1:2, [0.5, 0.5], [0.5 0.25; 0.5 0.75]; captured = [0.8])
+
+    # Components of another kind than the reference are refused with a reason, as by quadrature;
+    # they gave a MethodError (a joint distribution) or a DomainError (a Poisson).
+    joint = GaussianCopulaDistribution([Normal(), Normal()], 0.0)
+    @test_throws "continuous univariate" discretize(p, [joint], MonteCarlo(100; rng = StableRNG(1)))
+    @test_throws "continuous univariate" discretize(p, [Poisson(2.0)], MonteCarlo(100; rng = StableRNG(1)))
+
+    # Without normalisation a component can have no mass on the draws. Its ESS is 0: no draw of
+    # the reference stands for it. It was 0 / 0, NaN, and so was that of the reference as well.
+    empty = discretize(Uniform(0, 1), [Uniform(2, 3), Uniform(0, 1)], MonteCarlo(100; rng = StableRNG(1), normalize = false))
+    @test empty.mass[1] == 0
+    @test ess(empty) == [0.0, ess(empty, 2)]
+    @test ess(empty, 2) ≈ 1
+    @test ess(empty, [0.5, 0.5]) ≈ ess(empty, 2)                                   # it adds nothing
+    @test ess(empty, [1.0, 0.0]) == 0
+    far = discretize(Normal(), [Normal(40, 1)], MonteCarlo(1000; rng = StableRNG(1), normalize = false))
+    @test ess(far) == [0.0]
 end
 
 @testitem "Monte Carlo: synthesis of the case study" tags = [:montecarlo, :synthesis, :replication] setup = [MonteCarloSetup] begin

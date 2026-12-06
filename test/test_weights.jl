@@ -512,4 +512,16 @@ end
     @test synthesis_weights(design; epsilon = 0).weights == synthesis_weights(design; epsilon = 0.0).weights
     last = synthesis_weights(design; baseline = 4)
     @test all(last.weights .<= last.weights[4])
+
+    # A design in Float32 is solved in Float64 and the weights rounded back. In Float32 the
+    # search ran to `maxiter` (its tests are below what a Float32 resolves), with weights up to
+    # 4e-4 off; without the modal constraint it then stopped on a MethodError (a step in Float64).
+    exact = discretize(Normal(), [Normal(0.2, 1.1), Normal(0.9, 0.8), Normal(-0.7, 1.3)])
+    single = EvaluationDesign(Float32.(exact.nodes), Float32.(exact.β), Float32.(exact.M))
+    for modal in (true, false), ε in (0.0, default_epsilon(3))
+        w = @test_logs synthesis_weights(single; epsilon = ε, modal_baseline = modal)
+        @test w isa SynthesisWeights{Float32}
+        @test w.converged
+        @test maximum(abs, w.weights .- synthesis_weights(exact; epsilon = ε, modal_baseline = modal).weights) < 1e-6
+    end
 end

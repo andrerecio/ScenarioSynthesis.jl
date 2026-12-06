@@ -58,8 +58,9 @@ each scenario is a joint distribution or a point forecast for every variable
 
 # Keywords
 
-- `backstop`: `true` adds the backstop scenario built by [`backstop`](@ref); `false` adds none; a
-  distribution is used as the backstop.
+- `backstop`: `true` adds the backstop scenario built by [`backstop`](@ref), which needs at
+  least one scenario; `false` adds none; a distribution is used as the backstop, with or without
+  scenarios.
 - `method`: how the densities are evaluated: [`Quadrature`](@ref), exact and the default, or
   [`MonteCarlo`](@ref), on draws from the reference as in the paper. The percentiles in the
   results and the distance of each scenario from the baseline are exact in both cases.
@@ -68,11 +69,12 @@ each scenario is a joint distribution or a point forecast for every variable
 - `epsilon`: strength of the prior for the posterior-mode weights; by default `0.005 / K` with
   `K` the number of components, backstop included. See [`synthesis_weights`](@ref).
 - `modal_baseline`: require that no component outweighs the baseline.
-- `probs`: percentiles of each component to report.
+- `probs`: percentiles of each component to report: a number or a collection of numbers,
+  distinct to six decimals of a percent (their columns are named `P15`, `P2.5`, …).
 - `baseline_name`: name of the baseline in the results.
-- `variables`: names of the outcome variables, used in the columns of the table when there are
-  several (`["growth", "inflation"]` gives `P50_growth`, `P50_inflation`, …; by default they are
-  numbered).
+- `variables`: names of the outcome variables, strings or symbols, used in the columns of the
+  table when there are several (`["growth", "inflation"]` gives `P50_growth`, `P50_inflation`,
+  …; by default they are numbered). They must be distinct.
 
 # Examples
 
@@ -96,7 +98,7 @@ function synthesize(reference::_Density, baseline::_Density, scenarios;
                     epsilon::Union{Nothing,Real} = nothing, modal_baseline::Bool = true,
                     probs = (0.15, 0.5, 0.85), baseline_name::AbstractString = "Baseline",
                     variables = nothing)
-    levels = collect(Float64, probs)
+    levels = _float_vector(probs)
     all(p -> 0 < p < 1, levels) ||
         throw(ArgumentError("`probs` must be strictly between 0 and 1; got $levels"))
     Kind = baseline isa ContinuousUnivariateDistribution ? ContinuousUnivariateDistribution :
@@ -105,10 +107,14 @@ function synthesize(reference::_Density, baseline::_Density, scenarios;
         throw(ArgumentError("the reference and the baseline must be distributions of the same variables"))
     backstop isa Bool || (backstop isa Kind && length(backstop) == length(baseline)) ||
         throw(ArgumentError("the backstop must be a distribution of the same variables as the baseline"))
-    labels = variables === nothing ?
-             (length(baseline) == 1 ? [""] : string.(1:length(baseline))) : collect(String, variables)
+    labels = variables === nothing ? (length(baseline) == 1 ? [""] : string.(1:length(baseline))) :
+             variables isa Union{AbstractString,Symbol} ? [string(variables)] : [string(v) for v in variables]
     length(labels) == length(baseline) ||
         throw(DimensionMismatch("$(length(baseline)) variables but $(length(labels)) names"))
+    # The columns of the table are named from these; two of the same name would make it fail.
+    columns = [length(labels) > 1 ? _percent_label(p) * "_" * v : _percent_label(p) for v in labels for p in levels]
+    allunique(columns) ||
+        throw(ArgumentError("two percentile columns would have the same name, $(first(c for c in columns if count(==(c), columns) > 1)): give distinct `probs` (to six decimals of a percent) and distinct `variables`"))
 
     names = String[baseline_name]
     densities = Kind[baseline]
@@ -118,7 +124,6 @@ function synthesize(reference::_Density, baseline::_Density, scenarios;
     end
     has_backstop = backstop !== false
     if has_backstop
-        length(densities) > 1 || throw(ArgumentError("a backstop needs at least one scenario"))
         push!(names, "Backstop")
         push!(densities, backstop === true ? _build_backstop(baseline, densities[2:end], (0.15, 0.5, 0.85)) : backstop)
     end

@@ -404,6 +404,21 @@ end
 
     @test_throws ArgumentError discretize(NORMALS, [three], MonteCarlo(100; rng = StableRNG(1)))
     @test_throws ArgumentError discretize(NORMALS, [Normal()], MonteCarlo(100; rng = StableRNG(1)))
+
+    # `redundant` of three variables, on draws: a scenario that is the baseline is found (an EMR
+    # of 0.5 to rounding on any sample), a moved one is not. It always used the grid, which is
+    # for two variables, and took no `method`.
+    moved3 = location_shift(three, shift)
+    pairs = redundant(three, [three, moved3]; method = MonteCarlo(4000; rng = StableRNG(4)))
+    @test length(pairs) == 1
+    @test (pairs[1].first, pairs[1].second) == ("Baseline", "Scenario 1")
+    @test pairs[1].emr ≈ 0.5 atol = 1e-12
+    @test_throws "MonteCarlo" redundant(three, [moved3])                    # quadrature by default
+
+    # One variable in a copula: quadrature is for its marginal, and the error says so. It said
+    # "quadrature is for one or two variables; for 1 use `MonteCarlo`".
+    single = GaussianCopulaDistribution([Normal()], ones(1, 1))
+    @test_throws "marginal" emr(single, GaussianCopulaDistribution([Normal(0.1, 1)], ones(1, 1)))
 end
 
 @testitem "Joint: the synthesis of two variables" tags = [:copula, :joint, :synthesis] setup = [JointSetup] begin
@@ -440,6 +455,13 @@ end
     @test table.name[end] == "Synthesis (posterior mode)"
     # Without names the variables are numbered.
     @test keys(summary_table(synthesize(reference, baseline, scenarios; backstop = false)))[2] == :P15_1
+    # Names as symbols are names; they gave a MethodError from `convert`. Two of one name are
+    # refused before anything is computed: the table and the display threw afterwards.
+    named = synthesize(reference, baseline, scenarios; backstop = false, variables = (:growth, :inflation))
+    @test named.variables == ["growth", "inflation"]
+    @test named.mode.weights == result.mode.weights
+    @test_throws "P15_x" synthesize(reference, baseline, scenarios; backstop = false, variables = ["x", "x"])
+    @test synthesize(Normal(), Normal(0.1, 1), [Scenario("a"; median = 0.5)]; variables = "growth").variables == ["growth"]
     printed = sprint(show, MIME"text/plain"(), result)
     @test occursin("P50_inflation", printed) && occursin("Stagflation", printed)
 

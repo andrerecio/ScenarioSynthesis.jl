@@ -300,7 +300,7 @@ function _flat_move!(α::Vector{T}, trial::Vector{T}, β::Vector{T}, M::Matrix{T
             end
         end
         δ = min(curvature > 0 ? slope / curvature : T(Inf),
-                ε > 0 ? _BOUNDARY_SHARE * α[k] : α[k], limit / 2)
+                ε > 0 ? T(_BOUNDARY_SHARE) * α[k] : α[k], limit / 2)
         δ > 0 || continue
         gain = slope * δ - curvature * δ^2 / 2
         gain > measurable && push!(moves, (gain, k, j, δ))
@@ -359,8 +359,8 @@ function _longest_step(α::Vector{T}, dα::Vector{T}, ε::T, modal::Bool, b::Int
             t < tmax && ((tmax, blocking, kind) = (t, j, :tie))
         end
     end
-    if _BOUNDARY_SHARE * tpositive < tmax
-        tmax, blocking, kind = _BOUNDARY_SHARE * tpositive, 0, :none
+    if T(_BOUNDARY_SHARE) * tpositive < tmax
+        tmax, blocking, kind = T(_BOUNDARY_SHARE) * tpositive, 0, :none
     end
     return tmax, blocking, kind
 end
@@ -520,6 +520,9 @@ where `π(α)` is the expected misclassification rate of the mixture ([`emr`](@r
 - `baseline`: index of the baseline among the components.
 - `maxiter`: limit on the number of Newton steps.
 
+A design in a precision below `Float64` (`Float32`) is solved in `Float64`, and the weights
+rounded back to its type.
+
 The problem is concave, so the solution is the global optimum; it is unique unless the result has
 `unique == false`. With `epsilon = 0`, how the weight is split between two nearly identical
 components is known only as far as the objective can tell them apart (for two normals 10⁻⁶
@@ -549,13 +552,18 @@ function synthesis_weights(design::EvaluationDesign{T}; epsilon::Real = default_
     1 <= baseline <= K || throw(ArgumentError("baseline must be between 1 and $K; got $baseline"))
     maxiter >= 1 || throw(ArgumentError("maxiter must be positive; got $maxiter"))
 
-    s = _solve_weights(design.β, design.M, T(epsilon), modal_baseline, Int(baseline), Int(maxiter))
+    # The tests of the search are set for double precision, below what a Float32 can resolve: a
+    # design in a lower precision is solved in Float64, and the weights rounded back.
+    W = eps(T) > eps(Float64) ? Float64 : T
+    β, M = W === T ? (design.β, design.M) : (Vector{W}(design.β), Matrix{W}(design.M))
+    s = _solve_weights(β, M, W(epsilon), modal_baseline, Int(baseline), Int(maxiter))
     converged = s.solved && s.residual <= 1.0e-8 * max(1, abs(s.ν))
     converged ||
         @warn "The weight search did not converge." iterations = s.iterations residual = s.residual
     s.singular &&
         @warn "The components are linearly dependent on this design (duplicated scenarios?): the weights are not unique."
-    return SynthesisWeights(s.α, _emr(design.β, design.M, s.α), _ess(design.mass, design.C, s.α),
-                            T(epsilon), modal_baseline, Int(baseline), s.tied, s.atzero, s.ν,
-                            s.residual, s.iterations, converged, !s.singular)
+    α = Vector{T}(s.α)
+    return SynthesisWeights(α, _emr(design.β, design.M, α), _ess(design.mass, design.C, α),
+                            T(epsilon), modal_baseline, Int(baseline), s.tied, s.atzero, T(s.ν),
+                            T(s.residual), s.iterations, converged, !s.singular)
 end

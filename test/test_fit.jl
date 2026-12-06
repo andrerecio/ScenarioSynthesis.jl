@@ -179,6 +179,19 @@ end
     tight = fit_skewt(probs => q; lower = (scale = 2.0,), upper = (location = 0.0,))
     @test scale(tight.distribution) >= 2.0 && location(tight.distribution) <= 0.0
 
+    # Bounds that meet hold the parameter there, as `fixed` does. The search took a step in it,
+    # 0 / 0, and threw: "the shape α must be finite", or "matrix contains Infs or NaNs".
+    for (name, value) in ((:shape, -1.5), (:dof, 5.0))
+        bound = NamedTuple{(name,)}((value,))
+        met = fit_skewt(probs => q; lower = bound, upper = bound)
+        @test met.fixed == [name]
+        @test met.rmse < 1e-7
+        @test met.distribution == fit_skewt(probs => q; fixed = bound).distribution
+    end
+    # So does one bound at the other's default: no more than 1 degree of freedom.
+    @test fit_skewt(probs => q; upper = (dof = 1,)).fixed == [:dof]
+    @test dof(fit_skewt(probs => q; lower = (dof = 50,)).distribution) == 50
+
     # Without an upper bound on the degrees of freedom the fit can reach the skew-normal.
     skewnormal = SkewT(0.0, 1.0, 2.0)
     free = fit_skewt(probs => quantile.(skewnormal, probs); upper = (dof = Inf,))
@@ -198,6 +211,11 @@ end
     @test_throws ArgumentError fit_skewt(probs => fill(1.0, 5))
     @test_throws ArgumentError fit_skewt([0.0, 0.25, 0.5, 0.75, 0.9] => q)
     @test_throws ArgumentError fit_skewt([0.1, 0.1, 0.5, 0.75, 0.9] => q)
+    # Only the median of a symmetric skew-t, at a given location: the scale is not determined.
+    # The fit said "no skew-t with a positive scale fits", when every scale did.
+    @test_throws "every scale fits" fit_skewt(0.5 => 1.0; fixed = (location = 1.0, shape = 0, dof = 50))
+    @test_throws "no scale fits" fit_skewt([0.5] => [2.0]; fixed = (location = 1.0, shape = 0, dof = 50))
+    @test fit_skewt(0.5 => 0.3; fixed = (location = 0.0, dof = 50, scale = 1.0)).rmse < 1e-10   # one number each
     @test_throws ArgumentError fit_skewt(probs => q; tolerance = -1)
     @test_throws DimensionMismatch fit_skewt(probs => q[1:4])
 
