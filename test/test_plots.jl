@@ -485,6 +485,9 @@ end
     # A range that does not hold the regions asked for is refused, not drawn wrong.
     @test_throws ArgumentError plot_synthesis(result; limits = ((1, 3), (1.5, 2.5)))
     @test_throws ArgumentError plot_synthesis(result; limits = (-4, 7, 1))
+    # One range for two variables: the error says what is expected. It said "`limits` must be
+    # (low, high); got -4".
+    @test_throws "for each of the 2 variables" plot_synthesis(result; limits = (-4, 7))
     # The range chosen by itself holds them: wider for a region of 95 percent, in the joint
     # panel and in those of each variable.
     narrow, wide = axes_of(plot_synthesis(result)), axes_of(plot_synthesis(result; probs = (0.5, 0.95)))

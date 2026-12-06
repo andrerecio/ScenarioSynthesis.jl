@@ -178,7 +178,8 @@ interval.
   normal distribution.
 - `lower`, `upper`: bounds on the free parameters, by the same names. The defaults are
   `shape` in `[-30, 30]` and `dof` in `[1, 50]`, with location and scale unrestricted;
-  `upper = (dof = Inf,)` lets the fit reach the skew-normal.
+  `upper = (dof = Inf,)` lets the fit reach the skew-normal. A parameter whose two bounds are
+  equal is held fixed at that value.
 - `tolerance`: residual below which a fit counts as reproducing the percentiles, used for
   `dof_interval`. Set it to about half the last printed digit of the percentiles.
 
@@ -198,8 +199,8 @@ fit_skewt(targets::Pair; kwargs...) = fit_skewt(first(targets), last(targets); k
 
 function fit_skewt(probs, quantiles; fixed::NamedTuple = (;), lower::NamedTuple = (;),
                    upper::NamedTuple = (;), tolerance::Real = 0.005)
-    τ = collect(Float64, probs)
-    q = collect(Float64, quantiles)
+    τ = _float_vector(probs)
+    q = _float_vector(quantiles)
     m = length(τ)
     length(q) == m || throw(DimensionMismatch("$m probabilities but $(length(q)) quantiles"))
     order = sortperm(τ)
@@ -220,6 +221,11 @@ function fit_skewt(probs, quantiles; fixed::NamedTuple = (;), lower::NamedTuple 
     (lo.scale >= 0 && lo.dof > 0) ||
         throw(ArgumentError("the scale cannot be negative and the degrees of freedom must be positive"))
     held = map(Float64, fixed)
+    # A parameter whose bounds meet is held at that value: the search cannot vary it.
+    for name in _FIT_NAMES
+        (haskey(held, name) || lo[name] != hi[name]) && continue
+        held = merge(held, NamedTuple{(name,)}((lo[name],)))
+    end
     haskey(held, :scale) && !(0 < held.scale < Inf) &&
         throw(ArgumentError("a fixed scale must be positive and finite; got $(held.scale)"))
     haskey(held, :dof) && !(held.dof > 0) &&
@@ -294,6 +300,12 @@ function fit_skewt(probs, quantiles; fixed::NamedTuple = (;), lower::NamedTuple 
     end
 
     ξ, ω, residuals = solve(α, ν)
+    if !haskey(held, :scale) && all(iszero, standardised(α, ν))
+        # Only the median of a symmetric skew-t, which is its location whatever the scale.
+        throw(ArgumentError("these percentiles do not determine the scale: the median of a symmetric skew-t is its location whatever the scale" *
+                            (ξ == q[1] ? ", so every scale fits" : ", so no scale fits") *
+                            ". Give other percentiles, or fix the scale"))
+    end
     ω > 0 || throw(ArgumentError("no skew-t with a positive scale fits these percentiles within the bounds"))
     rmse = sqrt(sum(abs2, residuals) / m)
     at_bound = Symbol[]

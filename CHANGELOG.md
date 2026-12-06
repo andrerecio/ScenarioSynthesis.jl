@@ -167,6 +167,41 @@ code written for the one before.
   the smallest positive probability, `nextfloat(0.0)`, and for quantiles beyond about 9e307. For
   `ν < 1` far quantiles were wrong: `p = 1e-100` with `ν = 0.5` gave −9.5e153 for every `α`,
   where the quantile is −1.0e199 for `α = 0`. No other `Float64` result changes, to the last bit.
+- **Inputs that failed inside the package now work, or are refused with a reason.**
+  - A number on one side of a percentile pair and a vector on the other is one percentile:
+    `tilt(b, [0.5] => 1.0)`, `Scenario(name; percentiles = 0.5 => [1.0])`, and a single
+    number as `probs` of `synthesize`, `backstop` and `fit_skewt`. They gave a `MethodError`.
+  - `synthesize` takes a backstop given as a distribution without scenarios, which it refused,
+    and `variables` as symbols or as one string, which gave a `MethodError`. Two percentile
+    columns with the same name, from repeated `probs` or `variables`, are refused at once. The
+    synthesis used to be computed, and then the table and the display of the result threw.
+  - `redundant(baseline, scenarios)` takes `method`, so it works on draws for three or more
+    variables. It always used quadrature, which is for one or two.
+  - `MonteCarlo` in one variable refuses components that are not continuous univariate
+    distributions. They gave a `MethodError` or a `DomainError`. Quadrature on a
+    `GaussianCopulaDistribution` of one variable says to pass its marginal. It said "for 1 use
+    `MonteCarlo`".
+  - `fit_skewt` holds a parameter whose lower and upper bounds are equal at that value, as
+    `fixed` does; it threw. With only the median of a symmetric skew-t at a given location, it
+    says that the percentiles do not determine the scale. It said that no positive scale fits.
+  - A percentile tilt whose baseline gives an interval a positive mass too small to scale
+    (below about 1e-308, 38 standard deviations out on a normal) is refused. The tilt was built
+    with an infinite scale, and its density, distribution function and draws were infinite or
+    NaN.
+  - `ess` is 0 for a component with no mass on the design: on draws not normalised, or for a
+    mass below about 1e-154. It was NaN.
+  - `fit_bvar` refuses an infinite `constant_variance` and positions in `stationary` that are not
+    whole numbers, and takes a single position. These failed later, with errors that did not
+    say why. `bvar_draws` checks its arguments before it makes the arrays for the draws: a
+    negative number gave "invalid Array dimensions".
+  - `RisksAndUncertainty.histogram_percentiles` gives an empty bin between two others one
+    percentile, at the middle of its edges. Both edges were kept with the same probability, and
+    `fit_skewt` refused them.
+  - `plot_synthesis` of two variables with one range as `limits` says that it needs one range
+    for each variable.
+- `synthesis_weights` on a design in `Float32` solves in `Float64` and rounds the weights back.
+  In `Float32` the search ran to `maxiter` without converging, because its stopping tests are
+  below what a `Float32` resolves, and its weights were up to 4e-4 off.
 - `redundant`: the documentation now says what `atol` means for two tilted scenarios. It said
   that `1e-6` flags medians about 0.004 baseline standard deviations apart and that `1e-3` is
   about the authors' rule, which holds for a scenario against its baseline and for shifts. Two

@@ -56,8 +56,12 @@ function _ess(mass::AbstractVector, C::AbstractMatrix, α::AbstractVector)
             den += α[j] * α[k] * C[j, k]
         end
     end
-    return num^2 / den
+    return _ess_ratio(num^2, den)
 end
+
+# mass² / C, and 0 for a mass of 0 (or one whose square underflows, as C then does): 0 / 0 is
+# NaN, while no draw of the reference can stand for a density that has no mass on them.
+_ess_ratio(m2, c) = iszero(m2) ? zero(m2 / one(c)) : m2 / c
 
 """
     emr(design, α)
@@ -128,10 +132,10 @@ end
 
 function ess(design::EvaluationDesign, j::Integer)
     _check_component(design, j)
-    return design.mass[j]^2 / design.C[j, j]
+    return _ess_ratio(design.mass[j]^2, design.C[j, j])
 end
 
-ess(design::EvaluationDesign) = [design.mass[j]^2 / design.C[j, j] for j in 1:_ncomponents(design)]
+ess(design::EvaluationDesign) = [_ess_ratio(design.mass[j]^2, design.C[j, j]) for j in 1:_ncomponents(design)]
 
 const _Density = Union{ContinuousUnivariateDistribution,ContinuousMultivariateDistribution}
 
