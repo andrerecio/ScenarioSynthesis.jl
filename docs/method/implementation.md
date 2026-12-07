@@ -447,11 +447,54 @@ constraint on/off cost nothing once the masses exist.
 - `ScoreTilt` is a Distributions.jl distribution holding the baseline, the scores, the targets,
   the tilting vector and the log normaliser. `tilt(baseline, scores => targets)` chooses between
   it and `PercentileTilt` by what is on the left of the pair: numbers or functions.
-- The tilting vector minimises $K$ of methodology (6.4a) by Newton's method with step halving,
-  on integrals computed by `quadgk` over the support cut at quantiles of the baseline (the mesh
-  of the quadrature evaluator), at the user's `breakpoints` and at the jumps of the scores. One
+- The tilting vector minimises $K$ of methodology (6.4a) by Newton's method, on integrals
+  computed by `quadgk` over the support cut at quantiles of the baseline (the mesh of the
+  quadrature evaluator), at the user's `breakpoints` and at the jumps of the scores. One
   integration returns $K$, its gradient and its Hessian. The Hessian is factorised in units of
   the scores' standard deviations, so linear dependence is a test on correlations.
+- **The integrals.** Between the knots they are taken in the outcome; beyond the outermost knot
+  towards an infinite end in $u$, with the outcome written as knot $\pm w(e^u-1)$, $w$ the last
+  gap between knots, as the moments are (`_stretched_side`), out to $10^{140}$ and the rest from
+  the rate of decay there. Each term is formed in logarithms relative to the largest exponent at
+  the knots. A tail that falls like a small power of the outcome falls exponentially in $u$; in
+  the outcome, or in QuadGK's own map of an infinite interval, the bounded scores on TDist(0.5)
+  (knots at $\pm10^{20}$, which that map sends to its ends exactly) and $\log(1+y^2)$ on TDist(5)
+  near the end of its domain, $\tau<2.5$, from $\tau=2.22$ on, missed their tolerance. Each tail
+  is held to the tolerance relative to the whole: relative to its own small value it took three
+  times the evaluations. A tail that does not fall where it is cut has an infinite integral;
+  that, and the tail test below, is the only "infinite"; a tolerance missed is "could not
+  compute", and the two refusals say different things (version 0.3.0 read both as non-existence).
+- **The covariance**, about the target in the same pass, cancels when a score's mean under the
+  tilt is many of its standard deviations from the target: for $\mathbb 1\{y<-9\}$ on a normal
+  baseline, variance $10^{-19}$, target 0.2, it came out $-1.4\times10^{-17}$, and the score was
+  called constant. When the variance is below a thousandth of the second moment about the target
+  it is computed again about the mean, in a pass of its own, held to $10^{-3}$ of itself: next to
+  the pole at 1 of Beta(0.8, 0.8) the variance $5\times10^{-8}$ of the indicator of its last
+  $10^{-9}$ keeps an error of $5\times10^{-14}$ that no cut removes.
+- **The step.** It goes no further than to change $\tau's(y)$ by a reach over the knots, the
+  middle of each gap between them and up to a finite end, and one span of them beyond the
+  outermost ones, and is halved until $K$ falls by a
+  tenth of what its quadratic model predicts. The reach starts at 100 and grows fourfold each
+  time a step cut to it is taken whole with three quarters of the predicted fall: a tilt far
+  narrower than its baseline needs long steps ($y^2$ on a normal baseline to $10^{-3}$, at
+  $\tau=-499.5$). The test it replaces (Armijo with $10^{-4}$) took, from $\tau=0$ towards
+  $P(y>4)=0.8$ on a normal baseline (probability $3\times10^{-5}$), a step to $\tau=49$, where
+  the event held all but $10^{-17}$ of the mass; the next step was too long for halving to
+  recover, and the tilt was refused as at the edge. Once within the tolerance, one more Newton
+  step is taken and kept if it lowers the residual: the search stops anywhere below $10^{-10}$
+  standard deviations while its integrals are good to about $10^{-13}$, and a tilt a hundred
+  times narrower than its normal baseline was $4\times10^{-8}$ off seven standard deviations out
+  ($6\times10^{-12}$ with the extra step; $8.5\times10^{-10}$ in 0.3.0).
+- **The edge.** A score that varies under the tilt by less than a millionth of its standard
+  deviation under the baseline means a target at or beyond its largest or smallest value, or too
+  close to it to compute (methodology §6.3): an indicator of probability 1/2 below
+  $2.5\times10^{-13}$, $y^2$ on a normal below $10^{-6}$, the mean of Gamma(2, 1) below
+  $2\times10^{-6}$. The search refuses when it meets that at a solution, or twice running with
+  the score varying less each time; once may be a step that went too far.
+- **Inference.** A tilt is built through a function held in a `Ref{Any}`, which inference does not
+  follow. Built inside the integrand of another quadrature, its own dozen quadratures were
+  inferred again, with the types widened for the recursion: the first call of such an integral
+  spent half a minute in inference before the tails were stretched, four minutes after.
 - **Jumps are found, not asked for.** An adaptive rule does not see a jump that falls between its
   nodes close to an end of a piece: the median of a tilt on an indicator came out wrong by
   $2\times10^{-4}$ before this. Each gap between two knots is looked at in 64 steps, from just
@@ -495,13 +538,21 @@ constraint on/off cost nothing once the masses exist.
   an interval next to it that neither the repeats nor the check below see: the distribution
   function is then wrong near them without a sign, by $2\times10^{-3}$ for jumps 0.002 apart on
   a normal baseline. Only the gaps between knots are searched: those of the baseline's knots and
-  the breakpoints, and, once the tilt is solved, those that its own quantiles add beyond them, after
-  which the tilting vector is solved again if a jump was found there. A jump beyond the
-  baseline's outermost knot, as for the indicator of a tail event, had fallen between two
-  quantiles of the tilt: the probability next to it was wrong by up to 0.7% ($P(y>7)=10^{-6}$ on
-  a normal baseline), and the target $P(y>30)=0.01$ on an exponential one was missed by
-  $7\times10^{-6}$. Beyond the outermost knot on either side no jump is looked for. The search
-  costs 0.02–0.2 ms a tilt.
+  the breakpoints, those between the outermost knots and a finite end of the support, and, once
+  the tilt is solved, those that its own quantiles add beyond them, after which the tilting
+  vector is solved again if a jump was found there. A jump beyond the baseline's outermost knot,
+  as for the indicator of a tail event, had fallen between two quantiles of the tilt: the
+  probability next to it was wrong by up to 0.7% ($P(y>7)=10^{-6}$ on a normal baseline), and the
+  target $P(y>30)=0.01$ on an exponential one was missed by $7\times10^{-6}$. The first search for
+  $\tau$ gets there without the jump, with the tails integrated adaptively in $u$ and the
+  variance about the mean: $P(y>8)=0.01$ and $P(y>12)=0.3$ on a normal baseline (probabilities
+  $6\times10^{-16}$, $2\times10^{-33}$) give $\tau$ to $10^{-9}$. A jump between the outermost
+  knot and a finite end was not searched for: $P(y>1-10^{-9})$ on Beta(0.5, 2) lay there, no
+  tilt seemed to put mass beyond it, $K$ seemed to fall without bound, and the refusal said out of
+  reach. Towards an infinite end no jump is looked for beyond the outermost knot: a search out to
+  where the baseline's tail is $10^{-300}$ found the jumps of tail events, but also every step of
+  `floor(y)` out there, more than a thousand on Gamma(2, 1), and that tilt was refused. The
+  search costs 0.02–0.2 ms a tilt.
 - **What the search misses is looked for.** Each finite piece between knots is integrated in one
   and in eighths, and the two must agree to $10^{-8}$; the total must also be 1 to $10^{-6}$, as
   integrated in the search for $\tau$. Two jumps in one step that the search does not find, up
@@ -526,16 +577,18 @@ constraint on/off cost nothing once the masses exist.
   finite, decided by the tail of the log integrand at distances $10^{50}$ and $10^{100}$ baseline
   spreads (nearer if the scores cannot be evaluated there). Refusals carry the reason: tails too
   heavy for the score, no finite variance under the baseline, target at or beyond the edge of the
-  score's range, target more than 500 nats from the baseline. There is no option to force a tilt
-  that does not exist; truncating the baseline is the way to ask for one that does. A bounded
-  score always has a tilt, but quadrature does not always reach it, and the two messages that
-  name an infinite integral or no finite variance say that quadrature may have failed instead
-  (they had said that bounded scores always work). Next to an end where the baseline density is
-  infinite it cannot get close enough: Beta(0.3, 0.3) and Beta(2, 0.5) refuse a mean and
-  indicators, Beta(1/2, 1/2) refuses $P(y>1-10^{-9})=0.01$. A target far from what the baseline
-  gives makes the integrals overflow on the way: the same target on Beta(0.5, 2), which gives
-  that stretch $4\times10^{-19}$. The first Newton step there is over $10^{16}$, and halving it
-  stops at $10^{-12}$ of it, where the integrals still overflow.
+  score's range or too close to it, target more than 500 nats from the baseline. There is no
+  option to force a tilt that does not exist; truncating the baseline is the way to ask for one
+  that does. A bounded score always has a tilt, but quadrature does not always reach it, and the
+  refusal then says that quadrature could not compute the integrals, apart from the refusals that
+  name an infinite integral or no finite variance (in 0.3.0 those two said that quadrature may
+  have failed instead, and were given for tilts that exist). Next to an end where the baseline
+  density is infinite it cannot get close enough: Beta(0.3, 0.3) and Beta(2, 0.5) refuse a mean
+  and indicators, Beta(1/2, 1/2) refuses $P(y>1-10^{-9})=0.01$. The same target on Beta(0.5, 2),
+  which gives that stretch $4\times10^{-19}$, is reached, to $10^{-11}$; it was refused while the
+  step was cut only by the scores at the knots, where that indicator is 0 (its first step was
+  $2.7\times10^{16}$, and forty halvings took a second to give up). The scores are also taken in
+  the middle of each gap between knots and up to a finite end.
 - **Effective sample size** relative to the baseline, $1/\int p_j^2/p_0$. It is 0 when the tail
   test refuses $2\tau$; when the same test refuses it at a finite end of the support, where the
   logarithm of the integrand plus that of the distance from the end must fall towards the end,
@@ -561,7 +614,12 @@ constraint on/off cost nothing once the masses exist.
   from the end, down to where outcomes are told apart to six digits ($10^{-300}$ from 0,
   $2\times10^{-10}$ from 1, $10^{-7}$ from 1000); what lies beyond is added from the rate of decay
   there where the integrand grows towards the end, and integrated in the outcome where it stays
-  bounded; knots closer to the end are left out. Taken from the rate of decay, as a power of the
+  bounded, cut at the knots closer to the end than the stretch goes; the stretch itself leaves
+  them out. Bounded is tested from the last of those knots: tested from where the stretch ends,
+  the jump of the indicator of $y>1-10^{-12}$ on a uniform baseline looked like an integrand
+  growing towards 1, the rest was taken from its decay below the jump, and the integral was the
+  part below the jump alone, 0.81 for a target of 0.1. A jump that close to an end where the
+  integrand is unbounded is still not seen. Taken from the rate of decay, as a power of the
   distance, that last piece was 9% short for a truncated normal of width 0.001 at $10^5$, whose
   density changes over the $1.5\times10^{-5}$ it spans, and its effective sample size came out up
   to $2\times10^{-3}$ too large. At an end at 1000 the piece below a tilt's

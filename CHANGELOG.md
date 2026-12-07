@@ -266,6 +266,33 @@ code written for the one before.
 
   The distribution function costs about 40% more (5.6 µs instead of 4.1), the density about 15%
   more. No number of either paper changes.
+- **Score tilts that exist are no longer refused, and a refusal gives the right reason.**
+  - Bounded scores on a baseline with very heavy tails (`tilt(TDist(0.5), tanh => 0.3)`), and
+    `log(1 + y²)` on TDist(5) near the end of its domain, were refused with "no finite variance".
+    Quadrature had missed its tolerance on the tails, which are now integrated in the logarithm
+    of the distance.
+  - Indicators of events the baseline makes unlikely, tilted to probabilities far from theirs,
+    were refused: `P(y > 4) = 0.8` and `P(y > 8) = 0.01` on a normal baseline, and
+    `P(y < -1) = 0.9` on the December 2007 one ("at the edge", "constant"). A step went too far,
+    and the variance of the score cancelled to a negative number. Steps are now limited and must
+    achieve part of the fall that their model predicts, and the variance is computed again about
+    the mean when it cancels. The tilting vectors match the closed forms to 1e-9.
+  - Quadrature that misses its tolerance is no longer reported as an integral that is infinite,
+    and the reverse. A target at the edge of what a score can take is refused when the score
+    would vary under the tilt by less than a millionth of its standard deviation under the
+    baseline; the message now says "or too close to it to compute", and methodology §6.3 gives
+    the threshold. An indicator of probability 1/2 can be tilted to 2.6e-13, not to 2.4e-13.
+  - Jumps between the outermost knots and a finite end of the support are now looked for, and
+    a stretch next to such an end that the baseline makes very unlikely can be tilted:
+    `P(y > 1 - 1e-9) = 0.01` on Beta(0.5, 2), which gives that stretch 4e-19, and
+    `P(y > 1 - 1e-12) = 0.1` on a uniform baseline, both refused before. The effective sample
+    size of the second left out what lies beyond the jump.
+
+  A solution is polished by one more Newton step, and the tilting vector is closer to exact:
+  a tilt a hundred times narrower than its normal baseline has its distribution function seven
+  standard deviations out to 6e-12 instead of 8.5e-10. Building a tilt costs about what it did.
+  A tilt built inside the integrand of a quadrature (`quadgk(y -> pdf(tilt(...), y), ...)`) no
+  longer spends half a minute or more in type inference on its first call.
 - **The effective sample size by quadrature, when a tail decides it.** The tails were extended
   until two pieces in a row added less than the tolerance, and the rest was dropped. For a tail
   that falls slowly that rest is many times the last piece, and `∫ p_j²/p` was off by up to

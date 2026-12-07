@@ -332,7 +332,9 @@ Facts that are easy to get wrong:
   far from 0 had an ESS of 0 for every tilt). Closer to the end than the stretch, a power of the
   distance is assumed only where the integrand is unbounded; where it stays bounded
   (`_bounded_towards`) that piece is integrated in the outcome (a power law was 9% short for a
-  truncated normal of width 0.001 at 1e5).
+  truncated normal of width 0.001 at 1e5), cut at the knots the stretch leaves out and tested
+  from the last of them: tested from the stretch's edge, the jump of y > 1 − 1e-12 on a uniform
+  looked unbounded and the mass beyond it was lost.
   A missed tolerance warns; an integral of 0, NaN or below 1 is an error, never an ESS of 0 or
   1. The quadrature evaluator's `ess` gives a huge finite cross moment in the finite-end case
   instead (below): the two differ on purpose.
@@ -371,6 +373,35 @@ Facts that are easy to get wrong:
   −0.35 and mean 0.29. Do not describe a scenario's point forecast as its mean.
 - A `ScoreTilt` cannot start from a baseline under which its score has no variance (`y²` on a
   Cauchy), even where the tilted density would exist: the Newton search starts at no tilt.
+- The search for a `ScoreTilt`'s τ (`_solve_tilt`, `_tilt_integrals`; implementation §4.3):
+  - `_tilt_integrals` returns a `status`: `:infinite` only when a stretched tail does not fall
+    where it is cut, `:inaccurate` when quadrature misses its tolerance. The refusals differ
+    ("infinite", "no finite variance" against "could not compute"); do not merge them again,
+    that refused tilts that exist (L6 of the review).
+  - Between the knots the integrals are in the outcome, not in QuadGK's own map of an infinite
+    interval: that map is not scaled, and the knots of TDist(0.5) at ±1e20 went to its ends.
+    Beyond the outermost knot they are in u, scaled by the last gap between knots
+    (`_side_width`), not by the span of the knots: with a breakpoint at 1e6 the other tail fell
+    before every node of the first piece. Terms are formed in logarithms; a score that is not
+    finite where the weight is 0 adds 0 (y⁴ overflows far out).
+  - The covariance is computed again about the mean when it has cancelled (variance below a
+    thousandth of the second moment about the target), held to 1e-3 of itself: it only steers.
+  - Steps are cut to a reach of τ's(y) over the knots, the middles of the gaps (an indicator
+    of the last 1e-9 below 1 is 0 at every knot) and one span beyond them, which grows
+    fourfold when a cut step is taken whole, and halved until K falls by a tenth of the
+    quadratic model. A fixed reach made tilts far narrower than their baseline (y² to 1e-3)
+    run out of iterations; the old Armijo test with 1e-4 let a step overshoot into saturation.
+  - The edge threshold (a millionth of the score's standard deviation under the baseline) is
+    checked at a solution, or twice running with the deviation not growing: once may be an
+    overshoot. Methodology §6.3 gives the threshold; tests pin 2.6e-13 against 2.4e-13.
+  - A solution gets one more Newton step, kept if it lowers the residual (`_polish`).
+  - `_score_tilt` builds through `_BUILD_SCORE_TILT`, a `Ref{Any}`, so that inference stops
+    there: a tilt built inside the integrand of a `quadgk` had its own nested quadratures
+    inferred again with the types widened for the recursion, and a test item spent four minutes
+    in inference (half a minute before the stretched tails added more of them).
+  - Jumps are searched up to a finite end of the support, not beyond the outermost knot towards
+    an infinite one: the search reaches a tilt on a far event without it, and a search out to a
+    tail of 1e-300 refused `floor` on Gamma(2, 1) for its thousand steps.
 - The methodology page of the site is `docs/method/methodology.md`, converted by
   `docs/make.jl` at build time (`docs/src/methodology.md` is generated and ignored). Keep its
   display formulas between double dollar signs on their own, its tables free of blank lines

@@ -621,6 +621,20 @@ is attained inside $D$. Three ways in which it is not:
 | target outside the range of the score | an indicator with target above 1; a mean beyond the support | $K$ decreases without bound: refused |
 | target on the edge of that range | an indicator with target exactly 1 | the minimum is approached but not attained (the limit has no density): refused |
 
+*How close to the edge (own choice; as built).* Numerically the last two cases show as a score
+that stops varying: its standard deviation under the tilts the search goes through falls towards
+0. A target at which it would be below a millionth of its standard deviation under the baseline is
+refused as at the edge, or too close to it to compute: for the indicator of an event of baseline
+probability 1/2, targets below about $2.5\times10^{-13}$; for $y^2$ on a standard normal, below
+$10^{-6}$; for the mean of a gamma with shape 2 and scale 1, below $2\times10^{-6}$, though the tilt
+there is a gamma with scale $10^{-6}$. The search for $\tau$ is Newton's method on $K$ with a step
+no longer than to change $\tau's(y)$ by a reach between two of the points that cut the support, and
+halved until $K$ falls by a tenth of what its quadratic model predicts. The reach starts at 100 and
+grows fourfold each time a step cut to it is taken whole and achieves three quarters of the
+predicted fall: a tilt far narrower than its baseline is far from no tilt. A step can still overshoot
+to where a score hardly varies; the search refuses only when it meets that at a solution, or twice
+running with the score varying less each time.
+
 Inside $D$ the search may still have to stay away from its border: for a gamma baseline with scale
 $\theta$, $D=(-\infty,1/\theta)$ and the tilt on the mean is the gamma distribution with the same
 shape; for a Laplace baseline with scale $b$, $D=(-1/b,1/b)$ and the tilted mean is
