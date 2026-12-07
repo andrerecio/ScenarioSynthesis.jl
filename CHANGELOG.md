@@ -4,7 +4,14 @@ Changes that matter to someone using the package. Versions follow
 [semantic versioning](https://semver.org); before 1.0 a change of the second number may break
 code written for the one before.
 
-## Unreleased
+## 0.3.1 — 2026-12-07
+
+Corrections: results that were wrong while reported as converged, inputs that failed inside the
+package, far tails that lost their accuracy. No number in the tables of either paper changes,
+and no function or keyword is renamed or removed. Some inputs whose results were wrong or
+meaningless are now refused with a reason, and `synthesize` and `fit_bvar` each warn in a case
+that passed in silence: a backstop that copies a scenario, a hyperparameter whose mode is on a
+bound.
 
 - **The two-variable grid no longer gives an effective sample size of 0 to every component when
   a marginal of the reference is a mixture, or a tilt that the grid follows far out.** Such
