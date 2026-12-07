@@ -14,7 +14,9 @@ Result of [`synthesize`](@ref).
 - `mode`: the posterior-mode weights, a [`SynthesisWeights`](@ref) — the headline result.
 - `mle`: the maximum-likelihood weights, typically zero for several components.
 - `tilting_ess`: effective sample size of each component relative to the baseline (1 for the
-  baseline itself): how far the scenario is from the baseline.
+  baseline itself): how far the scenario is from the baseline. Exact for one variable and for
+  two on `GaussianCopulaDistribution`s; otherwise estimated on draws from the baseline with the
+  `method` of the synthesis.
 - `probs`: probabilities of the percentiles reported in the table.
 - `has_backstop`: whether the last component is the backstop.
 - `variables`: names of the outcome variables, one for a synthesis of one variable.
@@ -60,12 +62,14 @@ each scenario is a joint distribution or a point forecast for every variable
 
 - `backstop`: `true` adds the backstop scenario built by [`backstop`](@ref), which needs at
   least one scenario; `false` adds none; a distribution is used as the backstop, with or without
-  scenarios.
+  scenarios. A backstop built from a single tilted scenario, or from scenarios whose widest one
+  is also the middle one, is that scenario again: a warning says so (see [`backstop`](@ref)).
 - `method`: how the densities are evaluated: [`Quadrature`](@ref), exact and the default, or
   [`MonteCarlo`](@ref), on draws from the reference as in the paper. The percentiles in the
-  results and the distance of each scenario from the baseline are exact in both cases.
-  Quadrature covers one variable, and two when the distributions are
-  `GaussianCopulaDistribution`s; anything else needs `MonteCarlo`.
+  results are exact in both cases, and so is the distance of each scenario from the baseline for
+  one variable and for two on `GaussianCopulaDistribution`s; otherwise that distance is
+  estimated on draws from the baseline with `method`. Quadrature covers one variable, and two
+  when the distributions are `GaussianCopulaDistribution`s; anything else needs `MonteCarlo`.
 - `epsilon`: strength of the prior for the posterior-mode weights; by default `0.005 / K` with
   `K` the number of components, backstop included. See [`synthesis_weights`](@ref).
 - `modal_baseline`: require that no component outweighs the baseline.
@@ -130,11 +134,14 @@ function synthesize(reference::_Density, baseline::_Density, scenarios;
 
     design = discretize(reference, densities, method)
     K = length(densities)
+    backstop === true && _warn_copied_backstop(design, names)
     ε = epsilon === nothing ? default_epsilon(K) : epsilon
     mode = synthesis_weights(design; epsilon = ε, modal_baseline, baseline = 1)
     mle = synthesis_weights(design; epsilon = 0, modal_baseline, baseline = 1)
 
-    # Distance of each component from the baseline: exact for a tilt of it, by quadrature otherwise.
+    # Distance of each component from the baseline: exact for a tilt of it, by quadrature where
+    # that exists, otherwise on draws from the baseline with `method` (`_distance_method`), which
+    # uses up its random number generator.
     distance = map(densities) do d
         d === baseline ? 1.0 :
         (d isa Union{PercentileTilt,ScoreTilt} && d.baseline === baseline) ? tilting_ess(d) :
@@ -172,9 +179,11 @@ measure of Adrian, Giannone, Luciani and West (2026). It is zero when the scenar
 reference exactly; a large value says that it does not. A small value establishes the numerical
 fit, not that the scenarios cover the risks in an economic sense.
 
-`1 - result.mode.ess`, the incompleteness measure of the 2025 paper, tells the same story on a
-scale that is easier to read: the two are monotonically related, and the misclassification rate
-flattens near one half.
+`1 - result.mode.ess`, the incompleteness measure of the 2025 paper, usually moves with it, on a
+scale that is easier to read: the misclassification rate flattens near one half. They are
+different functionals, though, and can rank two syntheses differently: for December 2018 the one
+against the Tealbook's own reference has the smaller residual divergence (0.011 against 0.017
+for the one against the Outlook-at-Risk) and the larger `1 - ess` (34% against 9%).
 """
 residual_divergence(result::SynthesisResult; weights::Symbol = :mode) =
     0.5 - _weights(result, weights).emr
@@ -273,5 +282,22 @@ function Base.show(io::IO, ::MIME"text/plain", result::SynthesisResult)
                            join((pair.first * " = " * pair.second for pair in same), "; "))
     (result.mode.converged && result.mle.converged) || print(io, "\nThe weight search did NOT converge.")
     result.design.converged || print(io, "\nThe evaluation of the densities did NOT reach its tolerance.")
+    return nothing
+end
+
+# A backstop built from the scenarios can be one of them: a median tilt is reproduced exactly by
+# tilting the baseline to its own 15th, 50th and 85th percentiles, and so is the widest scenario
+# when it is also the middle one. The two then share one weight, each capped by the baseline's,
+# and a weight on the backstop says nothing about what the scenarios miss. The test is on the
+# design: the same masses at every node, to rounding (the two are built by different routes).
+function _warn_copied_backstop(design::EvaluationDesign, names::Vector{String})
+    M = design.M
+    K = size(M, 2)
+    top = maximum(view(M, :, K))
+    for j in 2:(K - 1)
+        if all(i -> abs(M[i, j] - M[i, K]) <= 1.0e-8 * top, axes(M, 1))
+            @warn "The backstop is the same density as the scenario \"$(names[j])\": the percentiles it is built from are that scenario's own. The two share a weight, each held below the baseline's, and a weight on the backstop does not signal an incomplete set here. Pass `backstop = false` to leave it out."
+        end
+    end
     return nothing
 end

@@ -20,8 +20,9 @@ Result of [`fit_skewt`](@ref).
 - `profile`: best fit for each of a range of degrees of freedom, as the columns `dof`, `shape`
   and `rmse` (empty when the degrees of freedom were fixed).
 - `dof_interval`: lowest and highest degrees of freedom of the profile that fit the percentiles
-  within the tolerance. A wide interval means the percentiles do not determine the tails: the
-  fitted degrees of freedom are then one of many equally good values.
+  within the tolerance or, when the best fit itself misses it, within the tolerance of the best
+  fit. A wide interval means the percentiles do not determine the tails: the fitted degrees of
+  freedom are then one of many equally good values.
 - `converged`: whether the search that gave the result stopped at a minimum. The points of the
   profile are only starts and do not count.
 """
@@ -54,7 +55,7 @@ function Base.show(io::IO, ::MIME"text/plain", fit::SkewTFit)
     lo, hi = fit.dof_interval
     if !isempty(fit.profile.dof) && hi >= 2lo
         print(io, "\n  degrees of freedom weakly identified: any value from ", lo, " to ", hi,
-              " fits within the tolerance")
+              " fits within the tolerance (of the best fit, when that misses it)")
     end
     fit.converged || print(io, "\n  NOT converged")
     return nothing
@@ -181,7 +182,9 @@ interval.
   `upper = (dof = Inf,)` lets the fit reach the skew-normal. A parameter whose two bounds are
   equal is held fixed at that value.
 - `tolerance`: residual below which a fit counts as reproducing the percentiles, used for
-  `dof_interval`. Set it to about half the last printed digit of the percentiles.
+  `dof_interval`. Set it to about half the last printed digit of the percentiles. When the best
+  fit misses it, `dof_interval` holds the degrees of freedom whose best fit is within
+  `tolerance` of it.
 
 With as many free parameters as percentiles the fit is exact when one exists. With five
 percentiles and four free parameters it is nearly exact but the degrees of freedom are only weakly
@@ -298,6 +301,18 @@ function fit_skewt(probs, quantiles; fixed::NamedTuple = (;), lower::NamedTuple 
        sqrt(ssr(0.0, ν) / m) <= sqrt(ssr(α, ν) / m) + 1.0e-10 * (1 + maximum(abs, q))
         α = 0.0
     end
+    # Next to a bound of the shape the objective can be flat to rounding, and the search stops a
+    # few millionths short of it: -29.999997749, with the sum of squares at -30 lower by 2e-15,
+    # and nothing in `at_bound`, while the same percentiles shifted by 1 ended at -30 exactly.
+    # Take the bound when it does as well.
+    if freeshape
+        for bound in (lo.shape, hi.shape)
+            if isfinite(bound) && α != bound && abs(α - bound) <= 1.0e-4 * (1 + abs(bound)) &&
+               sqrt(ssr(bound, ν) / m) <= sqrt(ssr(α, ν) / m) + 1.0e-10 * (1 + maximum(abs, q))
+                α = bound
+            end
+        end
+    end
 
     ξ, ω, residuals = solve(α, ν)
     if !haskey(held, :scale) && all(iszero, standardised(α, ν))
@@ -314,7 +329,10 @@ function fit_skewt(probs, quantiles; fixed::NamedTuple = (;), lower::NamedTuple 
         haskey(held, name) && continue
         (near(value, lo[name]) || near(value, hi[name])) && push!(at_bound, name)
     end
-    good = findall(<=(max(tolerance, rmse * (1 + 1.0e-6))), profile.rmse)
+    # When the best fit misses the tolerance, the degrees of freedom within the tolerance of it:
+    # collapsed to (ν̂, ν̂), the interval read as sharp identification on a flat profile (the
+    # Tealbook reference of December 2018 at 0.005: rmse 0.0268 at 50, 0.0286 at 30).
+    good = findall(<=(rmse <= tolerance ? tolerance : rmse + tolerance), profile.rmse)
     interval = isempty(good) ? (ν, ν) : extrema(vcat(profile.dof[good], ν))
     return SkewTFit(SkewT(ξ, ω, α, ν), τ, q, q .- residuals, residuals, rmse, collect(keys(held)),
                     at_bound, profile, interval, converged)

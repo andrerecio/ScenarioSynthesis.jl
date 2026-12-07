@@ -82,6 +82,11 @@ end
     @test gaps.mode < 0.006
     @test round.(result.mle.weights; digits = 2) == TABLE4_2007[:, 7]
     @test round.(result.mode.weights; digits = 2) == TABLE4_2007[:, 8]
+    # The package's own weights, to 1e-6: the comparisons above let most of them move by up to
+    # 0.009 without failing. A change that moves these has changed a result.
+    @test within(result.mle.weights, [0.308040, 0, 0.075880, 0, 0.308040, 0, 0, 0.308040], 1e-6)
+    @test within(result.mode.weights, [0.271552, 0.015436, 0.083439, 0.043370, 0.271552, 0.016750, 0.026350, 0.271552],
+                 1e-6)
 
     # Structure: export performance and the backstop are held at the weight of the baseline; four
     # scenarios get exactly nothing under maximum likelihood, none under the prior.
@@ -236,6 +241,8 @@ end
     end
     @test all(<(0.03), result.mode.weights[above])
     @test all(==(0), result.mle.weights[[3, 4, 5, 7]])            # the twin of scenario 1 among them
+    @test result.mle.weights[2] ≈ 0.33 atol = 0.005
+    @test result.mode.weights[2] ≈ 0.25 atol = 0.005
     @test result.mode.weights[4] ≈ 0.12 atol = 0.01
     @test result.mode.weights[8] ≈ 0.07 atol = 0.01               # the backstop does not help
     @test 1 - result.mode.ess ≈ 0.13 atol = 0.005
@@ -251,7 +258,8 @@ end
     moved = map((-0.04, 0.04)) do widening
         synthesize(fit_skewt(probs => values .+ widening .* [-1, -1, 0, 1, 1]).distribution, baseline, tb.scenarios)
     end
-    @test moved[2].mode.ess - moved[1].mode.ess > 0.07
+    @test moved[1].mode.ess ≈ 0.78 atol = 0.005
+    @test moved[2].mode.ess ≈ 0.87 atol = 0.005
     for r in moved
         @test r.mode.weights[3] ≈ r.mode.weights[1] atol = 1e-8
         @test r.mode.weights[7] ≈ 0.25 atol = 0.03
@@ -397,7 +405,24 @@ end
     @test within(quantile.(p.tealbook_reference, first(TB.dec2018.tealbook_risk)), last(TB.dec2018.tealbook_risk), 0.15)
     @test within(quantile.(p.baseline, first(TB.dec2018.baseline)), last(TB.dec2018.baseline), 0.1)
 
-    # The example in the documentation of the data runs.
+    # The published parameters give a synthesis too. (The example in the documentation of the
+    # data fits the densities to the percentiles, as the replication of Table 4 above does.)
     tb = TB.dec2007
     @test synthesize(tb.published.reference, tb.published.baseline, tb.scenarios) isa SynthesisResult
+end
+
+@testitem "Synthesis: a backstop that copies a scenario" tags = [:synthesis] setup = [SynthesisSetup] begin
+    # The backstop of a single median tilt is that tilt again: the baseline tilted to the
+    # scenario's own 15th, 50th and 85th percentiles. The two share a weight, each held below the
+    # baseline's, and a weight on the backstop says nothing about what the scenarios miss.
+    tb = TB.dec2007
+    reference, baseline = fitted_reference(tb.outlook_at_risk), fitted_baseline(tb)
+    single = [Scenario("Credit crunch"; median = -0.35)]
+    copied = @test_logs (:warn, r"backstop is the same density as the scenario \"Credit crunch\"") match_mode = :any synthesize(reference, baseline, single)
+    alone = synthesize(reference, baseline, single; backstop = false)
+    @test copied.mle.weights[2] + copied.mle.weights[3] ≈ alone.mle.weights[2] atol = 1e-6
+    @test copied.mle.emr ≈ alone.mle.emr atol = 1e-10
+    # With a second scenario the backstop is a density of its own, and nothing is said.
+    pair = [single; Scenario("More room to grow"; median = 1.9)]
+    @test (@test_logs synthesize(reference, baseline, pair)).has_backstop
 end

@@ -19,8 +19,8 @@ const _GRID_ORDER = 8
 # `_GRID_DROP_SHARE` times the tolerance of the mass of a density or of a misclassification rate.
 const _GRID_PIECE_SHARE = 1.0e-15
 const _GRID_DROP_SHARE = 1.0e-5
-# The design is flagged when a density does not integrate to one within this, or when the
-# outermost pieces hold more than this share of an integral.
+# The design is flagged when a density does not integrate to one within this, or ten times
+# `rtol` if that is larger, or when the outermost pieces hold more than that share of an integral.
 const _GRID_TOLERANCE = 1.0e-6
 # Entries of the table of masses (nodes times densities) beyond which the grid is refused, and
 # beyond which its cells are no longer refined.
@@ -471,7 +471,10 @@ function discretize(reference::ContinuousMultivariateDistribution,
     M = permutedims(reshape(acc.rows, K, length(acc.β)))
     mass = totals[2:end]
 
-    converged &= acc.converged && all(t -> abs(t - 1) <= _GRID_TOLERANCE, totals) && edge <= _GRID_TOLERANCE
+    # Not tighter than the tolerance asked for: with 1e-6 alone a grid at rtol = 1e-4 was flagged
+    # while the quadrature of one variable at that rtol converged, and its EMR was within 4e-6.
+    tolerance = max(_GRID_TOLERANCE, 10 * method.rtol)
+    converged &= acc.converged && all(t -> abs(t - 1) <= tolerance, totals) && edge <= tolerance
     converged ||
         @warn "Quadrature in two variables did not reach its accuracy: a cell could not be refined further, the nodes kept miss part of a mass or a misclassification rate, a density does not integrate to one on the grid, or the outermost pieces still matter. The design is returned with `converged = false`." masses = totals outermost = edge
     return EvaluationDesign(acc.nodes, acc.β, M, mass, copy(mass), totals[1], C, converged)

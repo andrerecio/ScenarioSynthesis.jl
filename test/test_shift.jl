@@ -1,6 +1,6 @@
 #! format: off
 # Scenarios as the baseline moved to a point forecast, and the residual divergence:
-# methodology §12.2 and §12.5.
+# methodology §12.2 and §12.3.
 
 @testitem "Shift: the baseline moved to a point forecast" tags = [:shift] begin
     using Distributions

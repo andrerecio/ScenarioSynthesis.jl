@@ -222,7 +222,11 @@ probability in `probs`, the smallest of the scenarios' quantiles if it is below 
 largest if it is above, and their median at one half. With the default `probs` these are the
 lowest 15th percentile, the median of the medians and the highest 85th percentile.
 
-A large weight on the backstop in a synthesis signals an incomplete scenario set.
+A large weight on the backstop in a synthesis signals an incomplete scenario set, except when the
+backstop is one of the scenarios again. A scenario tilted on its median, or on a band at the 15th
+and 85th percentiles, is the tilt of the baseline to its own three percentiles: alone, or in the
+middle of three when it is also the widest, it is its own backstop. [`synthesize`](@ref) warns
+when this happens.
 
 For a baseline of several variables (a [`GaussianCopulaDistribution`](@ref)) the backstop is built
 variable by variable in this way and keeps the dependence of the baseline.

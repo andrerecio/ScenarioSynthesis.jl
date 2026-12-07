@@ -24,7 +24,7 @@ several variables), M12 (a deterministic evaluator for two variables; the bivari
 scripts for the tables and the figures of [P2]) are implemented and
 tested: the method of [P2] runs end to end and reproduces its three result tables. M9 is not
 started, and is on hold by the author's decision of 3 December 2026. The vector autoregression
-behind the inputs of [P2] is being added (the author's decision of 3 December 2026): M15 and M16,
+behind the inputs of [P2] was added in 0.3.0 (the author's decision of 3 December 2026): M15 and M16,
 its estimation and its predictive simulation, are implemented and tested; M17, the objects
 of [P2] for December 2018, has been run locally on the authors' data and agrees in spreads and
 correlations but not in the centre of three forecasts (bvar §12.1); M18, conditional forecasts,
@@ -84,9 +84,10 @@ And for the method of [P2] (methodology §12–§14):
 Before the synthesis [P2] prepares inputs with a large Bayesian vector autoregression: the copula
 correlation and the conversions of methodology §12.7. Until 3 December 2026 that was out of
 scope and its results were inputs. The model is now part of the package
-([`bvar.md`](bvar.md), milestones M15–M18); its data are not, so the inputs stay shipped as
-numbers and the model reproduces them where the data are. Still out of scope: the reading of the
-Blackbook chart.
+([`bvar.md`](bvar.md), milestones M15–M18); its data are not, so the inputs stay shipped as the
+authors' numbers. On the authors' data the model matches the authors' shipped code, which does
+not reproduce their saved results (bvar §12): the package's own correlation and conversions
+would cost the tables their digits. Still out of scope: the reading of the Blackbook chart.
 
 ## 2. Components
 
@@ -284,10 +285,12 @@ constraint on/off cost nothing once the masses exist.
   $10^6$ draws in 0.02 s, when first written; in December 2026 the c.d.f. takes 2.3–3.7 µs and
   a quantile 14–56 µs (four shapes, below). The integral in $u$ costs about a third more than
   the one in $\varphi$ did: on 2,000 random points with $|\alpha|\le2$, $3\le\nu\le50$, the
-  c.d.f. 5.6 µs on average for 4.1, a quantile 38 µs for 35, the density 0.54 µs for 0.46. The c.d.f. costs 200–600 integrand evaluations at relative tolerance
-  $10^{-13}$ and allocates; two reformulations were tried and did not help uniformly. It is not on
-  the critical path — the evaluators need densities, and the tilt needs a handful of c.d.f. values —
-  but the quantile fit (M5) will call it a few thousand times, which is where to revisit it.
+  c.d.f. 5.6 µs on average for 4.1, a quantile 38 µs for 35, the density 0.54 µs for 0.46. The
+  c.d.f. costs 200–600 integrand evaluations at relative tolerance $10^{-13}$. When first written
+  it also allocated at every evaluation, which made it about eight times slower than now: the
+  cause, a boxed variable, was found and removed later (§4.7). It is not on the critical path:
+  the evaluators need densities, the tilt a handful of c.d.f. values, and a quantile fit (§4.2)
+  a few thousand quantiles, 0.05–0.06 s.
 - **Element types.** Each function of the outcome is computed in the type of the parameters
   widened to that of its argument, as for `Normal`, when that wider type is `Float32` or
   `Float64`; otherwise in the type of the parameters, with $z=(x-\xi)/\omega$ (or the
@@ -402,19 +405,27 @@ constraint on/off cost nothing once the masses exist.
   $|\alpha|\lesssim10^{-5}$. When $\alpha=0$ fits as well, it is returned: the Dec-2007 baseline
   is exactly $\mathrm{ST}(1.3,\,1.1458,\,0,\,50)$, the closed form (5.7).
 - **Diagnostics.** `at_bound`; the profile (`dof`, `shape`, `rmse`); `dof_interval`, the range of
-  profile values of $\nu$ whose root-mean-square residual is within `tolerance`. `show` says so
-  when that range spans a factor of two or more. `converged` is that of the search whose result
+  profile values of $\nu$ whose root-mean-square residual is within `tolerance`, or within
+  `tolerance` of the best fit's when the best fit itself misses it. `show` says so when that
+  range spans a factor of two or more. Until December 2026 a best fit outside the tolerance
+  gave the interval of its own $\nu$ alone: the Tealbook reference of 2018 (residual 0.027 at
+  the default 0.005) had $(50, 50)$, which read as sharp identification of a flat profile; it
+  has $(20, 50)$ now.
+- **A shape on its bound.** Next to $\pm30$ the objective can be flat to rounding, and the search
+  stopped at $-29.999998$ with nothing in `at_bound`. The bound is taken when its residual is no
+  larger (within $10^{-10}$ of the scale of the percentiles), as $\alpha=0$ is. `converged` is that of the search whose result
   is returned: the joint search, or with $\nu$ fixed the search over $\alpha$. The points of the
   profile are only starts; until December 2026 one slow point far from the optimum marked the
   whole fit not converged.
 - **What the profile shows for the case study** — a correction to the expectation above. The
   three Outlook-at-Risk references (two-decimal percentiles) are *well* identified: the residual
   is 0.001 at $\hat\nu\approx3.0$–$3.4$ against 0.014–0.019 one grid step away ($\nu=3$ or $4$)
-  and about 0.04 at $\nu=2$ or $6$. The Tealbook reference (one-decimal percentiles) is the weakly identified
+  and 0.04–0.08 at $\nu=2$ or $6$. The Tealbook reference (one-decimal percentiles) is the weakly identified
   one: it ends at the bound $\nu=50$ and any $\nu\ge8$ fits within 0.05.
 - **Table 3.** All five published rows are reproduced to their one decimal (every fitted
   parameter within 0.05 of the printed one), and the fit reproduces the percentiles better than
-  the printed parameters do (0.001 against 0.05–0.08).
+  the printed parameters do (0.001 for the Outlook-at-Risk references, 0.027 for the Tealbook
+  one, exact for the baselines, against 0.04–0.08 with the printed parameters).
 - **Tables 4–6 from the raw percentiles.** With fitted densities every column of Table 4 (both
   dates) and Table 6 agrees to about the printed digit: of their 206 numbers, 180 to the printed
   digit, 20 within one unit of the last digit and 6 further away (by `agreement`, the distance
@@ -424,8 +435,9 @@ constraint on/off cost nothing once the masses exist.
   among them the Dec-2018 IS% (39.8 against 37.9; in [M] its targets are sample percentiles of a
   tilt with ET-ESS 0.6%), and two Dec-2018 entries of tilts that [M] estimates on a sample. The
   IS% column of Table 5 is not a target (methodology §10.5).
-- Cost: 0.33 s for a reference (a few thousand skew-$t$ quantiles), 0.07 s for a baseline. This is
-  where the slow skew-$t$ c.d.f. noted in §4.1 is felt; it has not been optimised.
+- Cost: 0.33 s for a reference (a few thousand skew-$t$ quantiles), 0.07 s for a baseline, when
+  first written; in December 2026, after the c.d.f. was made faster (§4.1 and §4.7), 0.05–0.06 s
+  for each of the three references and 3 ms for a baseline.
 
 ### 4.3 Entropic tilting (C3)
 
@@ -435,9 +447,9 @@ constraint on/off cost nothing once the masses exist.
   place breakpoints there.
 - **General scores**: minimise $\log E_0\exp\{\tau'(s-m)\}$ by damped Newton with backtracking and
   log-sum-exp, stopping on the constraint residual. Guards: diverging $\tau$ (infeasible target) throws;
-  collinear scores are detected; **unbounded scores on a heavy-tailed baseline are refused** unless
-  forced, because the tilt does not exist (methodology §6.3) even though a sample-based solve returns
-  a number.
+  collinear scores are detected; **unbounded scores on a heavy-tailed baseline are refused**, with
+  no option to force them, because the tilt does not exist (methodology §6.3) even though a
+  sample-based solve returns a number.
 - An opt-in "sample" mode reproduces [M]'s procedure ($\tau$ from a baseline sample, applied on the
   reference sample; percentiles by resampling) for like-for-like comparison with the published digits.
   As built (M6) it is a script rather than an option of the package: see §4.4.
@@ -732,7 +744,8 @@ from Distributions.jl.
 
 - Existence is decided by the tail of the density times the power, with a margin, as for the tilt
   itself; a moment that does not exist is `NaN`, or `Inf` for a variance with a finite mean and
-  for a kurtosis with a finite variance, as in Distributions.jl.
+  for a kurtosis with a finite variance, as for the Student-t of Distributions.jl, whatever the
+  baseline (Distributions' `Pareto` differs: an infinite mean where a tilt of it has `NaN`).
 - Tails are integrated in the logarithm of the outcome, where an integrand falling like a small
   power falls exponentially; in the outcome itself the variance of a Student-$t$ with 2.05
   degrees of freedom came out 16% low. Density times power is formed in logarithms.
@@ -821,7 +834,12 @@ $\beta_i$, mass matrix $M$; $\pi_{pf}(\alpha)=\sum_i\beta_iF_i/(\beta_i+F_i)$ wi
 - **Refinement.** Gauss–Legendre of fixed order on each piece (12 nodes by default), compared with
   the same rule on the two halves; a piece is halved until the masses, the per-component EMR, the
   EMR of the equal-weight mixture and the diagonal of $C$ agree to `rtol` relative to their totals.
-  Undeclared jumps are found by the halving, with no loss of accuracy, at the cost of more nodes
+  An EMR far below the masses is therefore accurate in absolute terms, not relative to itself:
+  the mesh cuts each density at `rtol`/10 of its own mass (a component $10^4$ times narrower than
+  the reference has its EMR $4\times10^{-6}$ low in relative terms), and pieces holding less than
+  $10^{-18}$ of every mass are not stored, so an EMR below that is not resolved ($N(20,1)$
+  against $N(0,1)$: $2.7\times10^{-27}$ for $1.2\times10^{-23}$). At the EMRs of the papers,
+  0.2–0.5, neither matters. Undeclared jumps are found by the halving, with no loss of accuracy, at the cost of more nodes
   (about 700 instead of 400 in the test case).
 - **Tails.** Beyond the outermost cut, pieces of doubling width are added until two in a row are
   negligible and shrinking. A power-law tail then gives a geometric sequence of contributions, and
@@ -977,12 +995,16 @@ $\beta_i$, mass matrix $M$; $\pi_{pf}(\alpha)=\sum_i\beta_iF_i/(\beta_i+F_i)$ wi
   it — and the two agree to $10^{-14}$ in the hardest cases of [P] (checked for the tilt with
   ET-ESS 0.6% and for a three-percentile backstop). The script uses the closed form.
 - **A limit of the quadrature evaluator found here.** When $\int p_j^2/p$ diverges at a *finite*
-  end of the support (a gamma density against a log-normal reference, near zero), the design
-  returns an astronomically large cross moment ($10^{283}$) rather than `Inf`, with
-  `converged = true`: the ESS is $10^{-283}$ instead of exactly 0. The divergence test of M2
-  covers infinite tails only. Harmless in use; noted for anyone testing `ess(...) == 0`. A
-  logarithmic divergence at such an end gives a cross moment that is only large: Beta(0.5, 2)
-  against $N(0,2)$, near 0, has an ESS of 0.004 instead of 0, with `converged = false`.
+  end of the support the divergence test of M2, which covers infinite tails only, does not see
+  it, and there are three outcomes. The ESS is exactly 0 when the first pass already overflows
+  (Gamma(0.7, 1.5) against LogNormal(0, 0.6), or Uniform(0, 2) against Uniform(0, 1)). It is
+  astronomically small, about $10^{-283}$, with `converged = true` when the cross moment is
+  only astronomically large (Gamma(3, 0.4) against the same log-normal). And for a divergence
+  that is a small power or a logarithm it is a plausible-looking small value with
+  `converged = false` and a warning: Uniform(0, 1) against Beta(2, 2) gives 0.061 (0.064 and
+  0.071 at other `rtol`), an exponential against Gamma(2, 1) 0.017, Beta(0.5, 2) against
+  $N(0,2)$ 0.004, all really 0. The `ess` docstring lists the three and says to check
+  `converged`.
 - Not done: standard errors of the estimates (the tests compute that of the EMR themselves);
   several variables (M9), for which this evaluator is the only one.
 
@@ -1139,8 +1161,10 @@ separate polish.
   $4.6\times10^{-13}$, where that code took over 400 iterations), and the 220 searches that did
   not converge, 219 of them at the limit of iterations, converge; the case studies give the same
   weights, to $10^{-13}$, in the same number of iterations and the same time.
-- **Replication.** From the published parameters, with the tilted densities and the backstop
-  built by hand in the test (closed form (6.6)): both panels of [P, Table 4] and Table 5 —
+- **Replication** *(historical: the test of M3, since replaced by the replication from the raw
+  percentiles in `test/test_synthesis.jl`, §4.2)*. From the published parameters, with the
+  tilted densities and the backstop built by hand in the test (closed form (6.6)): both panels
+  of [P, Table 4] and Table 5 —
   $\hat\alpha$ equal to the published two decimals for Dec 2007 and for Table 5, within 0.012 for
   Dec 2018; $\alpha^*$ within 0.005, 0.009 and 0.021 respectively; ties and zeros as published
   (methodology §10.5).
@@ -1308,7 +1332,8 @@ joint distributions in `montecarlo.jl`, `scenario.jl`, `synthesis.jl`, `plots.jl
   need. `converged` is false, with a warning, when a cell still disagrees with its quarters
   after eight cuts or the limit is reached, when the cells dropped hold more than `rtol` of a
   mass or a misclassification rate, when a density does not integrate to one within
-  $10^{-6}$, or when the outermost pieces hold more than that share of a mass, a
+  $\max(10^{-6}, 10\,$`rtol`$)$, or when the outermost pieces hold more than that share of a
+  mass, a
   misclassification rate or a finite $\int p_j^2/p$. The grid is not extended beyond the axes:
   a component at correlation 0.99 against independent variables has $\int p_j^2/p$ along the
   diagonal far beyond them, and is flagged (its effective sample size comes out 2.5 times the
@@ -1399,8 +1424,10 @@ joint distributions in `montecarlo.jl`, `scenario.jl`, `synthesis.jl`, `plots.jl
   paper's computation *is* the Monte Carlo evaluator. What remains different is the optimiser:
   the script takes the exact optimum on each sample. `scripts/risks_figures.jl` redraws Figures
   3 to 9 (Figures 1 and 2 are reproductions of Federal Reserve exhibits); the regions of the
-  joint densities are those of the paper, 5 to 95 percent, outlined and not shaded. A test
-  loads each script into a module and runs it, the first on few draws.
+  joint densities hold 5 to 95 percent of the probability, as the paper's captions say, outlined
+  and not shaded. The paper's own regions hold those shares of the mass inside its plotting box,
+  and its "95 percent" region 92% of the distribution (methodology §14, item 14). A test loads
+  each script into a module and runs it, the first on few draws.
 
 ## 5. Dependencies
 
@@ -1466,7 +1493,7 @@ src/plots.jl         (the plot functions, declared and documented; where a curve
 src/data/            tealbook.jl  risks_and_uncertainty.jl
 src/bvar/            bvar.jl                        (the vector autoregression behind the inputs of [P2])
 ext/ScenarioSynthesisMakieExt.jl
-test/                test_*.jl (TestItems, tagged)   fixtures/published_tables.toml
+test/                test_*.jl (TestItems, tagged; the published tables are matrices in them)
 scripts/             replicate_paper.jl  paper_figures.jl  replicate_risks.jl  risks_figures.jl
 docs/method/         methodology.md  implementation.md  bvar.md
 docs/                Project.toml  make.jl  src/*.md      (the documentation site; src/bvar.md for the vector autoregression)
@@ -1529,7 +1556,7 @@ TestItems with tags; `StableRNG` wherever random numbers are drawn.
 |---|---|---|
 | Table 3 (skew-$t$ parameters) | percentiles in §10.1–10.2 | fitted quantiles match the inputs; parameters compared loosely (one decimal, and only where identified) |
 | Table 4, Dec 2007 and Dec 2018 (medians, NY Fed reference, backstop) | fitted densities | percentiles and ET% within the last published digit; IS% within about one point; $\pi_j^*$ within 0.01; $\hat\alpha$ and $\alpha^*$ within 0.02; structure asserted (which weights are tied at $\alpha_0$, which are zero in $\hat\alpha$) |
-| Table 5, Dec 2018 (Tealbook reference) | fitted densities | same, **except IS%**: the published values are Monte Carlo estimates biased upwards (baseline: 77.7 published, 67.8 by quadrature with the fitted densities, 74–80 by the paper's estimator; methodology §10.5); $\hat\alpha=(1,0,\dots,0)$ |
+| Table 5, Dec 2018 (Tealbook reference) | fitted densities | same, **except IS%**: the published values are Monte Carlo estimates biased upwards (baseline: 77.7 published, 67.8 by quadrature with the fitted densities, about 60–80 by the paper's estimator, mostly 74–80; methodology §10.5); $\hat\alpha=(1,0,\dots,0)$ |
 | Table 6, Dec 2007 (P15/P50/P85) | fitted densities, tails from (6.5) | same |
 | Figures 1–5 | fitted densities | visual: `scripts/paper_figures.jl`; a test runs it and checks that every figure is written |
 
@@ -1558,8 +1585,11 @@ Tables 4 and 6 are reproduced to 0.1 by (6.7); not that of the Table 6 backstop 
 Tolerances reflect the limits listed in methodology §10.6 (Monte Carlo noise, no seed, default
 optimiser tolerances in [M]). A paper-faithful Monte Carlo run with $n=10^6$ lives in `scripts/`
 (`replicate_paper.jl`, about two minutes; its results are in methodology §10.5), not in the
-default test run, which runs the same script on $5\times10^4$ draws. Once validated, our own quadrature values are pinned as golden values at
-tight tolerance to catch regressions.
+default test run, which runs the same script on $5\times10^4$ draws. The replication tests
+compare with the rounded published numbers, which lets most weights move by up to 0.009
+unnoticed; the package's own weights for the Dec-2007 panel of Table 4, both sets, are pinned to
+$10^{-6}$ (`test/test_synthesis.jl`), and the agreement counts of the replication scripts catch
+a number that crosses a rounding boundary.
 
 ## 9. Design choices and alternatives considered
 
@@ -1587,7 +1617,7 @@ tight tolerance to catch regressions.
 | Name of the joint distribution | `GaussianCopulaDistribution` | `GaussianCopula`: the name of the copula itself in Copulas.jl, which this is not — it is the distribution of the variables |
 | Deterministic evaluator for two variables | product grid on the pieces of the two quadratures of one variable | Monte Carlo only, as in [P2]: 3 s and sampling noise where the grid takes a fraction of a second and none; the docs examples and the replication test need neither a seed nor many draws. Adaptive cubature: a new dependency, and every node would cost two distribution functions |
 | Data of [P2] | a module of its own, `RisksAndUncertainty` | more fields in `Tealbook`: the scenario sets and the construction differ between the papers |
-| Auxiliary constructions of [P2] | the conversion from CPI to core PCE inflation is a function of the data module; the rest are inputs | a vector autoregression in the package: far outside its subject |
+| Auxiliary constructions of [P2] | the conversion from CPI to core PCE inflation is a function of the data module; the vector autoregression is in the package since 0.3.0 (the author's decision of 3 December 2026; bvar.md), and the inputs are the authors' numbers | the model's own correlation and references as inputs: its data cannot be shipped, and on them the model matches the authors' shipped code, not their saved results, which the tables need (bvar §12) |
 | Monte Carlo standard errors | later, optional | — |
 
 ## 10. Milestones
@@ -1603,7 +1633,7 @@ Each is independently testable. Risk: L / M / H.
 | M5 | Quantile fit; [P] Table 3, then Tables 4–6 from raw percentiles, including the skewed Dec-2018 baseline | fitted quantiles match; tables within tolerance — **done** | H (weak identification) |
 | M6 | Monte Carlo evaluator; [M]-style sample mode; agreement with quadrature | evaluator tests pass; $n=10^6$ script reproduces the tables — **done** | L |
 | M7 | Newton tilting for general scores; redundancy diagnostic | tilting tests pass — **done** | M |
-| M8 | Makie extension, figures of [P], Documenter site, CI, README examples | docs build; CI green on 1.10 and current — **done** (suite passes locally on 1.10 and 1.13, the site on 1.13: its environment needs 1.11, §5; the workflow itself runs for the first time when pushed) | L |
+| M8 | Makie extension, figures of [P], Documenter site, CI, README examples | docs build; CI green on 1.10 and current — **done** (suite passes locally on 1.10 and 1.13, the site on 1.13: its environment needs 1.11, §5) | L |
 | M9 | Multivariate tilting on per-dimension percentiles | tests on synthetic joint densities — **on hold** | M (no published target) |
 | M10 | [P2]: scenarios by location shift, residual divergence, inputs of [P2] | the table of December 2007 and that of December 2018 for growth, two references each, within tolerance — **done** | L (prototyped with the existing package) |
 | M11 | [P2]: Gaussian-copula joint distributions, Monte Carlo evaluator and synthesis in any number of variables | copula tests pass; the bivariate table to sampling error — **done** | M |

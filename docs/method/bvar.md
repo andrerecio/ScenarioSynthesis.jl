@@ -647,14 +647,25 @@ model is estimated on revised data ending in 2018:Q4.
 
 ### 11.3 Quirks of the reference code *(own notes)*
 
-1. **The hyperpriors are added only when an artificial-observation prior is on.** With both the
-   sum-of-coefficients and the single-unit-root priors off, the objective is the marginal
-   likelihood alone, whatever the option says. The package adds them whenever they are asked
-   for.
-2. **The normalising constant uses the wrong exponent**, $T_*+d$ in place of $T_d+d$ on the
-   residual term of the artificial sample. It has no effect when that residual term is zero
-   (§5): always, except with the single-unit-root prior on and a variable declared stationary.
-   The run behind [P2] has neither. The package uses $T_d+d$.
+1. **The sampler adds the hyperpriors only when an artificial-observation prior is on.** The
+   optimiser's objective (`logMLVAR_formin`), which gives the mode and its log posterior, adds
+   them whenever they are asked for; the sampler's target (`logMLVAR_formcmc`) nests them in a
+   test on the sum-of-coefficients and single-unit-root priors. With both off, the reference
+   finds the mode of one density and samples another, which differs by the log hyperprior of
+   $\lambda$ (0.284 at $\lambda=0.3$). The package adds them in both, whenever they are asked
+   for, and agrees with the reference's mode (to $3\times10^{-10}$ in the log posterior there).
+2. **The normalising constant of the artificial sample is wrong in two ways.** Its residual term
+   is evaluated at the prior mean $b$ (`betahatd=b`) and not at the regression of the artificial
+   sample, and it carries the exponent $T_*+d$ in place of $T_d+d$. Neither matters when that
+   residual term is zero (§5): always, except with the single-unit-root prior on and a variable
+   declared stationary. There the first is the decisive error: the residual at $b$ is
+   $\bar y_i/\delta$, while the true one is close to zero, because the constant (prior variance
+   $10^7$) absorbs it. With the true residual the wrong exponent moves the value by about
+   $5\times10^{-5}$; with the residual at $b$ even the right exponent leaves an error of 2–97 log
+   points, and together they make the objective rise without bound as $\delta\to0$: on a test
+   sample the reference puts $\delta$ on its bound $10^{-4}$ with a log posterior of $+1672$,
+   where the package has $\delta=0.734$ and $-592$. The run behind [P2] has neither prior on.
+   The package evaluates the term in full (§5).
 3. **Eigenvalues below $10^{-12}$ are set to zero** before taking logarithms of the two
    determinants. The package's factorisation (§7.1) has no such threshold.
 4. **The proposal covariance is the optimiser's running approximation** to the inverse Hessian,
@@ -671,9 +682,19 @@ model is estimated on revised data ending in 2018:Q4.
 7. **The bounds of $\alpha$ are checked on one side only** in the sampler (below, not above).
    Irrelevant when $\alpha$ is fixed.
 8. **The coefficients at the mode come from the normal equations**, $X'X$ plus the prior
-   precision, which on the data of §11.2 MATLAB reports as close to singular at every
-   evaluation (reciprocal condition number $5\times10^{-17}$). The mode it finds is the package's all the
-   same (§12.3); the package does not form that matrix (§7.1).
+   precision, which on the data of §11.2 is badly conditioned: a reciprocal condition number of
+   about $10^{-11}$ at the mode ($1.5\times10^{-11}$ for the sample to 2018, $2.2\times10^{-11}$
+   to 2007), and MATLAB warns that it is close to singular at a few far trial points of the line
+   search (5 of 74 evaluations for 2018, 5 of 170 for 2007). The mode it finds is the package's
+   all the same (§12.3); the package does not form that matrix (§7.1).
+9. **The conditional forecast with several draws drifts** (`VARcf_DKcks`). The initial state is
+   overwritten inside the loop over draws, so each draw after the first starts where the
+   previous one ended, while the smoother assumes the true initial state: the restricted
+   combination still meets its target, and the other variables drift (with a unit root and a
+   constant, linearly: one call with 4000 draws moves a variable four quarters ahead from 606
+   in the first draw to 1692 in the last, where 4000 calls with one draw each average 606.3,
+   which the package matches). Every caller in [M2] passes one draw, as do the local drivers
+   of §12.3, so no result is affected.
 
 ## 12. Replication targets and how close the package is
 
@@ -709,34 +730,37 @@ quarters ahead):
 ### 12.1 The package on the authors' data *(own check, 3 December 2026)*
 
 The model of §11.1 on the 34 series of §11.2 to 2018:Q4 ($T=235$), six runs of 20,000 draws
-after 5,000 discarded, each about forty seconds. The mode is $\lambda=0.205$, $\mu=0.364$; 36% of
-the proposals are accepted.
+after 5,000 discarded, each about forty seconds, seeds 1 to 6 (the run of `replication/bvar/make.jl`
+of 3 December 2026, with the package at 0.3.0; another run with the same seeds gives the same
+numbers to the seventh digit). The mode is $\lambda=0.205$, $\mu=0.364$; 36% of the proposals
+are accepted.
 
 | | GDP | Core PCE | Unemployment | PCE | CPI |
 |---|---|---|---|---|---|
 | Mean, [M2] | 1.309 | 1.842 | 4.153 | 1.778 | 2.234 |
-| Mean, package (six runs) | 1.265 | 1.838 | 4.171 | 1.759 | 2.204 |
+| Mean, package (six runs) | 1.265 | 1.839 | 4.171 | 1.759 | 2.204 |
 | Standard error of one run's mean | 0.012 | 0.005 | 0.004 | 0.008 | 0.010 |
-| Difference in standard errors | −3.7 | −0.7 | 4.3 | −2.3 | −2.9 |
+| Difference in standard errors | −3.6 | −0.7 | 3.9 | −2.3 | −2.9 |
 | Standard deviation, [M2] | 1.478 | 0.682 | 0.598 | 1.048 | 1.295 |
-| Standard deviation, package | 1.485 | 0.688 | 0.598 | 1.058 | 1.309 |
+| Standard deviation, package | 1.484 | 0.688 | 0.597 | 1.059 | 1.309 |
 | Median, [M2] | 1.300 | 1.844 | 4.154 | 1.792 | 2.238 |
-| Median, package | 1.265 | 1.840 | 4.171 | 1.764 | 2.209 |
+| Median, package | 1.265 | 1.842 | 4.173 | 1.764 | 2.210 |
 
 The standard errors are from batch means of the authors' own draws, which behave almost as
 independent ones (variance of the means of batches of 500: 1.1 to 1.4 times that of independent
-draws).
+draws); the differences are the package's mean less the authors', over that standard error, the
+authors' means taken unrounded.
 
 **What agrees.** The spread of every forecast, to 0.015. The correlations: the largest
 difference in the matrix is 0.014, on the one the package uses, growth with core PCE inflation
 (−0.009 with a standard deviation of 0.005 over the runs, against 0.005); the others are within
-0.011. Core PCE inflation throughout: every quantile within 0.012.
+0.011. Core PCE inflation throughout: every quantile within 0.015.
 
 **What does not.** The whole distribution of GDP growth lies 0.03 to 0.06 lower than the
 authors', that of CPI inflation 0.03 to 0.04 lower, that of the unemployment rate 0.01 to 0.02
 higher: every one of the nine quantiles moves the same way. PCE inflation is lower too, by up
 to 0.03. The largest difference in the table
-of quantiles is 0.062 (GDP, probability 0.10). Three to four standard errors of the authors'
+of quantiles is 0.058 (GDP, probability 0.10). Three to four standard errors of the authors'
 run: not sampling.
 
 **What it is not.** The package's sampler, on these data: the posterior of
@@ -845,18 +869,23 @@ and 0.069: those of the posterior on a grid (§12.1).
 |---|---|---|---|---|---|
 | Mean, saved results | 1.309 | 1.842 | 4.153 | 1.778 | 2.234 |
 | Mean, shipped script (four runs) | 1.264 | 1.835 | 4.171 | 1.755 | 2.200 |
-| Mean, package (§12.1) | 1.265 | 1.838 | 4.171 | 1.759 | 2.204 |
-| Standard deviation of the mean over the four runs | 0.012 | 0.006 | 0.005 | 0.005 | 0.004 |
-| Saved less script, in standard errors | 3.8 | 1.2 | −3.9 | 2.7 | 3.4 |
-| Package less script, in standard errors | 0.2 | 1.0 | −0.2 | 0.8 | 0.8 |
+| Mean, package (§12.1) | 1.265 | 1.839 | 4.171 | 1.759 | 2.204 |
+| Standard deviation of the mean over the four runs | 0.012 | 0.006 | 0.005 | 0.004 | 0.004 |
+| Saved less script, in standard errors | 3.8 | 1.3 | −3.8 | 2.7 | 3.3 |
+| Package less script, in standard errors | 0.2 | 1.0 | −0.2 | 0.8 | 0.7 |
 | Standard deviation, saved results | 1.478 | 0.682 | 0.598 | 1.048 | 1.295 |
 | Standard deviation, shipped script | 1.483 | 0.686 | 0.596 | 1.059 | 1.308 |
 
 The standard errors are those of the difference between two means, the draws taken as
-independent. Over the nine quantiles of the five variables the script is within 0.016 of the
+independent, each with its own standard deviation (20,000 saved draws, 80,000 of the script,
+120,000 of the package), the means unrounded. Over the nine quantiles of the five variables the script is within 0.016 of the
 package and up to 0.066 from the saved results. The correlation of growth with core PCE
-inflation is −0.001 on average and between −0.004 and 0.005 over the four runs: the package's
-−0.009 and the saved 0.005 are both within what one run gives.
+inflation is −0.001 on average and between −0.004 and 0.005 over the four runs, with a standard
+deviation of 0.004 between them (0.005 between the package's six). The saved 0.005 is about one
+standard error of the difference from the script's average (0.7 with the draws taken as
+independent, 1.2 with the spreads between runs), the package's −0.009 about two (1.9 and 2.8):
+a correlation this close to zero is estimated loosely by any run, and neither number is far
+from what the script gives.
 
 So the package reproduces what the authors' code does with the authors' data, and the saved
 results are not a run of the shipped script on the shipped data.
@@ -907,7 +936,7 @@ proposal is the curvature at the mode (§7.3) and accepts 36 to 37 percent on bo
   starting in 1960:Q1 gives growth of 0.99 (the mean of two runs), and one to eight quarters
   dropped from the start give between 1.02 and 1.32 at the mode with core PCE inflation at 1.75
   to 1.82. The single-unit-root prior on gives 1.44 at the mode, $\psi$ estimated 0.70, four
-  lags 1.05, six lags 1.41. Without hyperpriors the means of two runs are (1.289, 1.832, 4.163,
+  lags 1.05, six lags 1.40. Without hyperpriors the means of two runs are (1.289, 1.832, 4.163,
   1.757, 2.205): half the distance in growth and unemployment, none of it in CPI inflation.
 - A chain that hardly moved, as in the third run above, would put the means near the forecast
   at the mode (§12.1), the right direction and size for growth. It cannot be excluded from the

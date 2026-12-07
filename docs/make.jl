@@ -22,7 +22,26 @@ github_anchor(heading) = replace(replace(lowercase(heading), r"[^\p{L}\p{N} _-]"
 
 function method_page()
     text = read(joinpath(@__DIR__, "method", "methodology.md"), String)
+    # A display formula on one line with its dollar signs became a fenced block on one line,
+    # which Julia's Markdown reads as inline code: it showed as "math\pi_{pf}=…".
+    for (i, line) in enumerate(split(text, '\n'))
+        occursin(r"\$\$.*\S.*\$\$", line) &&
+            error("docs/method/methodology.md:$i: put the double dollar signs of a display formula on lines of their own")
+    end
     text = replace(text, r"\$\$(.*?)\$\$"s => s"```math\1```")
+    # Inline math that opens a paragraph or a list item, `$x$ …`, is read by Julia's Markdown as
+    # a display formula, and the rest of the line becomes a paragraph of its own (five such lines
+    # made 45 math blocks of 40). Written as ``x`` it stays inline. Within a paragraph it is
+    # inline already.
+    lines = split(text, '\n')
+    for i in eachindex(lines)
+        m = match(r"^(\s*(?:[-*+] |\d+\. )?)\$([^$]+)\$(.*)$", lines[i])
+        m === nothing && continue
+        opens = occursin(r"[-*+] |\d+\. ", m[1]) || i == 1 || isempty(strip(lines[i - 1])) ||
+                endswith(strip(lines[i - 1]), "```")
+        opens && (lines[i] = m[1] * "``" * m[2] * "``" * m[3])
+    end
+    text = join(lines, '\n')
     headings = Dict(github_anchor(m[1]) => m[1] for m in eachmatch(r"^#+ (.+)$"m, text))
     text = replace(text, r"\]\(#[^)]+\)" => function (link)
         anchor = link[4:(end - 1)]

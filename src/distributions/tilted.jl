@@ -74,8 +74,8 @@ a request for its jumps as `breakpoints`.
 baseline = SkewT(1.3, 1.1, 0.0, 50.0)
 scenario = tilt(baseline, 0.5 => -0.35)
 median(scenario)              # -0.35
-quantile(scenario, 0.85)      # 2.0: the upper half keeps the shape of the baseline
-tilting_ess(scenario)         # 0.25: a scenario far from the baseline
+quantile(scenario, 0.85)      # 1.95: the upper half keeps the shape of the baseline
+tilting_ess(scenario)         # 0.26: a scenario far from the baseline
 
 shifted = tilt(Normal(1.3, 1.1), identity => 0.5)    # the same as Normal(0.5, 1.1)
 tilting_ess(shifted)          # 0.59

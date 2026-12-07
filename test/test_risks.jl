@@ -367,7 +367,9 @@ end
     @test sum(result.mle) ≈ 1
 
     # Effective sample size in percent, misclassification rate, weight.
-    distance(a, b) = [maximum(x -> isnan(x) ? 0.0 : abs(x), a[:, c] .- b[:, c]) for c in 1:3]
+    # Cells blank in the second table are skipped; a NaN in the first where the second has a
+    # number makes the distance NaN, and the test fail.
+    distance(a, b) = [maximum(i -> isnan(b[i, c]) ? 0.0 : abs(a[i, c] - b[i, c]), axes(a, 1)) for c in 1:3]
     @test all(distance(result.exact, result.published) .< [0.11, 0.001, 0.001])
     for r in 1:runs
         @test all(distance(result.sampled[:, :, r], result.exact) .< [2.0, 0.01, 0.03])

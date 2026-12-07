@@ -8,9 +8,13 @@ weights for the components: the method of the paper, and a method for [`discreti
 
 Every draw is a node with base probability `1/n`, and component `j` has weight proportional to
 `p_j(y) / p(y)` on it. The expected misclassification rate and the effective sample size computed
-on such a design are the sample estimators of the paper, with sampling error of order `1/√n`
-(about `5e-4` on the expected misclassification rate at `n = 10^6`).
-[`Quadrature`](@ref), the default for one variable, has no sampling error.
+on such a design are the sample estimators of the paper, with sampling error of order `1/√n`.
+On the expected misclassification rate its standard deviation is at most `5e-4` at `n = 10^6`
+with weights that are not normalised (each draw contributes a number between 0 and 1);
+normalised, as by default, it grows as the effective sample size of the component falls: about
+0.002 for a component with an effective sample size of 0.8% (a scenario of the paper's Table 5),
+and infinite for one heavier-tailed than the reference. [`Quadrature`](@ref), the default for one variable and for two on a Gaussian copula,
+has no sampling error.
 
 # Keywords
 

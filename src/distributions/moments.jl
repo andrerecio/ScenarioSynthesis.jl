@@ -104,8 +104,9 @@ on percentiles keeps the tails of its baseline up to a factor, and with them the
 baseline has and no others.
 
 `var`, `std`, `skewness` and `kurtosis` (in excess of 3) are defined in the same way. Following
-Distributions.jl, a variance that is infinite while the mean exists is `Inf`, and so is a kurtosis
-while the variance exists.
+the Student-t distribution of Distributions.jl, whatever the baseline, a variance that is
+infinite while the mean exists is `Inf`, and so is a kurtosis while the variance exists. (Other
+distributions there differ: `Pareto` has an infinite mean where a tilt of it has `NaN`.)
 """
 function mean(d::_TiltedDistribution)
     cuts = _moment_cuts(d)

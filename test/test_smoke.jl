@@ -60,4 +60,13 @@ end
     @test mock_tests_pass
     @test isfile(joinpath(mock, "ran_snippet"))
     @test isfile(joinpath(mock, "ran_module"))
+
+    # A selection that matches nothing fails the run instead of passing with no item: a tag no
+    # item has, and a name no item contains.
+    for (tags, name, says) in (("snipet", "", "no test item has: snipet"), ("", "no such item", "no test item matches"))
+        selection = addenv(cmd, "TI_TAGS" => tags, "TI_NAME" => name)
+        log = joinpath(mock, "selection.log")
+        @test !success(pipeline(selection; stdout = devnull, stderr = log))
+        @test occursin(says, read(log, String))
+    end
 end
