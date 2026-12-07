@@ -66,7 +66,9 @@ makedocs(;
     sitename = "ScenarioSynthesis.jl",
     authors = "Andrea Recine",
     modules = [ScenarioSynthesis],
-    format = Documenter.HTML(; canonical = "https://andrerecio.github.io/ScenarioSynthesis.jl",
+    # The canonical address of each page is its page in /stable/: the root of the site holds
+    # only the redirect to it, and a page under the root (…/ScenarioSynthesis.jl/api/) is a 404.
+    format = Documenter.HTML(; canonical = "https://andrerecio.github.io/ScenarioSynthesis.jl/stable",
                              edit_link = "main", prettyurls = get(ENV, "CI", "false") == "true",
                              size_threshold_ignore = ["methodology.md", "api.md"]),
     pages = ["Home" => "index.md",

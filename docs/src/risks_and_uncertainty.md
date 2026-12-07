@@ -49,8 +49,8 @@ as skew-``t`` distributions, with the parameters of the authors' replication fil
 be rebuilt from published numbers.
 
 ```@example risks
-plot_densities("Blackbook" => ru.blackbook, "Survey of Professional Forecasters" => ru.spf,
-               "Baseline" => baseline; limits = (-6, 8))
+plot_densities("Blackbook" => ru.blackbook, "Survey" => ru.spf, "Baseline" => baseline;
+               limits = (-6, 8))
 ```
 
 The two disagree about the downside. The probability of negative growth in 2008:

@@ -344,7 +344,9 @@ code written for the one before.
   said of the authors' sampler, normalising constant and normal equations, and the numbers of
   its §12.1 and §12.3, where the correlation of growth with core PCE inflation is now compared
   over nine runs of the authors' script: the package's is 0.9 standard errors from theirs, not
-  two, as four runs had suggested.
+  two, as four runs had suggested. On the site, every page but the first named as its canonical
+  address one that does not exist (`…/ScenarioSynthesis.jl/api/`); it now names its page in
+  `/stable/`. A legend no longer covers a curve on the page of the second paper.
 
 ## 0.3.0 — 2026-12-03
 
