@@ -74,6 +74,19 @@ end
         @test ess(TDist(νp), TDist(νf)) == 0
     end
     @test 0 < ess(TDist(4), TDist(2.02)) < ess(TDist(4), TDist(2.1)) < ess(TDist(4), TDist(2.5))
+    # Tails that decay slowly: the pieces of the extension are each below the tolerance long
+    # before their sum is. Stopping at two such pieces left ∫ f²/p 4 to 23 times the tolerance
+    # short, with `converged = true`, at every tolerance; it is now within the tolerance.
+    for (p, f) in ((SkewT(2.7, 2.2, -0.5, 3.4), TDist(1.8)),   # f²/p decays as y^(-1.2)
+                   (TDist(3.0), TDist(1.55)),                   # as y^(-1.1)
+                   (SkewT(0.0, 1.0, 0.5, 4.0), SkewT(0.3, 1.2, -0.4, 2.2)))
+        exact = ess(discretize(p, [f], Quadrature(rtol = 1e-13)), 1)
+        for rtol in (1e-3, 1e-4, 1e-5, 1e-6, 1e-8)
+            design = discretize(p, [f], Quadrature(; rtol))
+            @test design.converged
+            @test ess(design, 1) ≈ exact rtol = rtol
+        end
+    end
     @test ess(Normal(), Cauchy()) == 0
     @test ess(Laplace(0.2, 1.3), LogNormal(0, 0.5)) == 0
 

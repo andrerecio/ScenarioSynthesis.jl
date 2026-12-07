@@ -248,6 +248,68 @@ code written for the one before.
   them freely and stops near 31.2; the package uses 30. Both inputs stay, and no number
   changes. With the code's values the count of numbers matched would be 85/10/5 instead of
   80/12/8 (methodology §13.2, §13.3, §13.5).
+- **The skew-t is accurate for large degrees of freedom, in its light tail and next to its
+  location.**
+  - Its density and its moments subtracted nearly equal log-gamma values. At ν = 1e14 the density
+    integrated to 1.18. At 1e15 the mean was 1.42 instead of 0.564 and the variance −1.02.
+    They now use the log of a beta function, which has no such difference.
+  - `logcdf` and `logccdf` were −∞ on the light side where the value is finite:
+    `logcdf(SkewT(0, 1, 5), -8)` is −842.17. So was `logpdf` for large ν with a large shape, and
+    with it the `logpdf` of a copula with such a marginal. The distribution function is now
+    integrated relative to the peak of its integrand.
+  - The distribution function was flat within about 5e-8 of the location, and a quantile near
+    the probability of the location stopped at the edge of that flat stretch (2.05e-8 for
+    2.7e-10). Next to the location it is now the probability there less the integral of the
+    density.
+  - `pdf` and `logpdf` at a `BigFloat` point now work. Only `quantile` and `cquantile` with a
+    finite ν still need StatsFuns, which has no `BigFloat` methods from version 2 on.
+
+  The distribution function costs about 40% more (5.6 µs instead of 4.1), the density about 15%
+  more. No number of either paper changes.
+- **Score tilts that exist are no longer refused, and a refusal gives the right reason.**
+  - Bounded scores on a baseline with very heavy tails (`tilt(TDist(0.5), tanh => 0.3)`), and
+    `log(1 + y²)` on TDist(5) near the end of its domain, were refused with "no finite variance".
+    Quadrature had missed its tolerance on the tails, which are now integrated in the logarithm
+    of the distance.
+  - Indicators of events the baseline makes unlikely, tilted to probabilities far from theirs,
+    were refused: `P(y > 4) = 0.8` and `P(y > 8) = 0.01` on a normal baseline, and
+    `P(y < -1) = 0.9` on the December 2007 one ("at the edge", "constant"). A step went too far,
+    and the variance of the score cancelled to a negative number. Steps are now limited and must
+    achieve part of the fall that their model predicts, and the variance is computed again about
+    the mean when it cancels. The tilting vectors match the closed forms to 1e-9.
+  - Quadrature that misses its tolerance is no longer reported as an integral that is infinite,
+    and the reverse. A target at the edge of what a score can take is refused when the score
+    would vary under the tilt by less than a millionth of its standard deviation under the
+    baseline; the message now says "or too close to it to compute", and methodology §6.3 gives
+    the threshold. An indicator of probability 1/2 can be tilted to 2.6e-13, not to 2.4e-13.
+  - Jumps between the outermost knots and a finite end of the support are now looked for, and
+    a stretch next to such an end that the baseline makes very unlikely can be tilted:
+    `P(y > 1 - 1e-9) = 0.01` on Beta(0.5, 2), which gives that stretch 4e-19, and
+    `P(y > 1 - 1e-12) = 0.1` on a uniform baseline, both refused before. The effective sample
+    size of the second left out what lies beyond the jump.
+
+  A solution is polished by one more Newton step, and the tilting vector is closer to exact:
+  a tilt a hundred times narrower than its normal baseline has its distribution function seven
+  standard deviations out to 6e-12 instead of 8.5e-10. Building a tilt costs about what it did.
+  A tilt built inside the integrand of a quadrature (`quadgk(y -> pdf(tilt(...), y), ...)`) no
+  longer spends half a minute or more in type inference on its first call.
+- **The effective sample size by quadrature, when a tail decides it.** The tails were extended
+  until two pieces in a row added less than the tolerance, and the rest was dropped. For a tail
+  that falls slowly that rest is many times the last piece, and `∫ p_j²/p` was off by up to
+  about eleven times the tolerance. The rest is now added as a geometric series; on three pairs
+  with heavy tails the ESS is within the tolerance at every `rtol` from 1e-3 to 1e-8.
+- **The two-variable grid reports convergence on an exact design.** It dropped the outermost
+  pieces of each axis that held nothing and then tested whether the outermost pieces left held
+  a share of a mass; they did, and `converged` was false. One piece is now kept beyond those
+  that hold something.
+- **`synthesis_weights` refuses an `epsilon` between 0 and 1e-150.** The weights such an
+  `epsilon` keeps positive are of its order, and below about 1e-161 their squares underflowed:
+  a weight shrank a hundredfold a step until the search ended with NaN.
+  `epsilon = 0` gives the maximum-likelihood weights.
+- **`GaussianCopulaDistribution` refuses a correlation matrix that is singular or nearly so**:
+  one whose smallest eigenvalue is below 1e-10, in two variables a correlation beyond
+  ±(1 − 1e-10). Ninety of two hundred random singular 3×3 matrices were accepted, as their
+  Cholesky factorisation succeeded on rounding, and the densities that followed were meaningless.
 
 ## 0.3.0 — 2026-12-03
 

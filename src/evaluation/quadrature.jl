@@ -10,7 +10,9 @@ The real line is cut at quantiles of the reference and of every component, so th
 resolved where its own mass is, and every piece is halved until the integrals that matter — the
 mass of each density, the expected misclassification rate of each component and the integrals
 behind the effective sample size — change by less than `rtol` relative to their totals. The tails
-are then extended outwards until they contribute less than `rtol`. There is no sampling noise.
+are then extended outwards, by pieces of doubling width, until two in a row contribute less than
+`rtol`; what lies beyond is added to the integrals behind the effective sample size as a geometric
+series, which matters for tails that decay slowly. There is no sampling noise.
 
 Beyond the outermost cuts of each density the pieces grow geometrically, as in the tails: the
 integral behind an effective sample size can lie there, outside every density, and a single
@@ -589,13 +591,42 @@ function _nonincreasing(sub::_Accumulator, previous::_Accumulator)
     return true
 end
 
-# Extend one tail by pieces of doubling width until two in a row are negligible and shrinking.
+# The cross moments of a tail beyond its last two pieces, `sub` after `previous`: the geometric
+# series in their ratio. The pieces of a slowly decaying tail are each below the tolerance long
+# before their sum is (seven times the last for y^(-1.2)): stopping at two such pieces left the
+# integrals about 11 rtol short, with `converged = true`. The tail is extended until this rest is
+# below the tolerance too, and then added. Added as soon as two pieces were negligible, it
+# overshot at coarse tolerances (32 rtol at 1e-3), where their ratio is not yet that of the tail.
+function _rest_negligible(sub::_Accumulator, previous::_Accumulator, acc::_Accumulator, rtol::Float64)
+    K = size(acc.C, 1)
+    @inbounds for k in 1:K, j in 1:k
+        sub.C[j, k] > 0 || continue
+        ratio = sub.C[j, k] / previous.C[j, k]
+        ratio < 1 - sqrt(eps()) || return false
+        sub.C[j, k] * ratio / (1 - ratio) <= rtol * acc.C[j, k] || return false
+    end
+    return true
+end
+
+function _add_rest!(acc::_Accumulator, sub::_Accumulator, previous::_Accumulator)
+    K = size(acc.C, 1)
+    @inbounds for k in 1:K, j in 1:k
+        sub.C[j, k] > 0 || continue
+        ratio = sub.C[j, k] / previous.C[j, k]
+        acc.C[j, k] += sub.C[j, k] * ratio / (1 - ratio)
+    end
+    return acc
+end
+
+# Extend one tail by pieces of doubling width until two in a row are negligible and shrinking,
+# and what lies beyond them is negligible too (`_rest_negligible`). The masses are not
+# extrapolated: they are the sums of the nodes' masses.
 #
 # Doubling makes the pieces of a power-law tail y^(-a) a geometric sequence with ratio 2^(1-a).
 # For the cross moments ∫ p_j p_k / p the ratio can be close to one, or above it when the integral
-# diverges. If the pieces are still not negligible at the limit, the rest of the sequence is
-# summed as a geometric series when its ratio is below one and set to infinity otherwise (a ratio
-# of one to rounding error is the logarithmic divergence at the boundary).
+# diverges. At the limit the rest of the sequence is summed as a geometric series when its ratio
+# is below one, and set to infinity otherwise if the pieces are still not negligible (a ratio of
+# one to rounding error is the logarithmic divergence at the boundary).
 function _extend!(acc::_Accumulator, ctx::_QuadContext, edge::Float64, width::Float64, dir::Int)
     K = size(acc.C, 1)
     last = before = nothing
@@ -606,9 +637,13 @@ function _extend!(acc::_Accumulator, ctx::_QuadContext, edge::Float64, width::Fl
         sub = _Accumulator(K, acc.panels !== nothing)
         _refine!(sub, ctx, _panel(ctx, a, b), copy(acc.q), 0)
         negligible = _negligible(sub, acc, ctx.rtol)
-        settled = negligible && lastnegligible && _nonincreasing(sub, last)
+        settled = negligible && lastnegligible && _nonincreasing(sub, last) &&
+                  _rest_negligible(sub, last, acc, ctx.rtol)
         _merge!(acc, sub)
-        settled && return acc
+        if settled
+            _add_rest!(acc, sub, last)
+            return acc
+        end
         before, last, lastnegligible = last, sub, negligible
         edge = dir > 0 ? b : a
         width *= 2
@@ -617,9 +652,15 @@ function _extend!(acc::_Accumulator, ctx::_QuadContext, edge::Float64, width::Fl
     any(m -> last.q[m] > ctx.rtol * acc.q[m], 1:(K + 1)) && (acc.converged = false)
     @inbounds for k in 1:K, j in 1:k
         tail = last.C[j, k]
-        tail > ctx.rtol * acc.C[j, k] || continue
+        tail > 0 || continue
         ratio = tail / before.C[j, k]
-        acc.C[j, k] += ratio < 1 - sqrt(eps()) ? tail * ratio / (1 - ratio) : Inf
+        # Also when the last piece is below the tolerance: for a ratio near one the rest is many
+        # times it (14 times at y^(-1.1), which came out 8 rtol short).
+        if ratio < 1 - sqrt(eps())
+            acc.C[j, k] += tail * ratio / (1 - ratio)
+        elseif tail > ctx.rtol * acc.C[j, k]
+            acc.C[j, k] = Inf
+        end
     end
     return acc
 end

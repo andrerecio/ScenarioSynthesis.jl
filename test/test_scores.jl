@@ -284,9 +284,81 @@ end
     @test occursin("breakpoints", dense)
     @test elapsed < 10
 
-    # A target far out of the baseline: the integral exists, but quadrature does not reach it, and
-    # the refusal says so rather than that the integral is infinite.
-    @test occursin("quadrature could not compute it", message(() -> tilt(Beta(0.5, 2.0), (y -> y > 1 - 1e-9) => 0.01)))
+    # The indicator of a stretch next to a finite end that the baseline gives 4e-19 (Beta(0.5, 2))
+    # or 1e-12 (uniform). The first was refused: as out of reach while the gap up to the end was
+    # not searched for its jump, then because the first step, 2.7e16, was not cut (the indicator
+    # was 0 at every probe of the step) and the integrals along the way missed their tolerance.
+    # The second was refused in 0.3.0 as infinite; once found, its effective sample size left out
+    # what lies beyond the jump, which is closer to 1 than the stretch of that integral goes.
+    for (baseline, c, m) in ((Beta(0.5, 2.0), 1 - 1e-9, 0.01), (Uniform(), 1 - 1e-12, 0.1))
+        tailed = tilt(baseline, (y -> y > c) => m)
+        P = ccdf(baseline, c)
+        @test only(tailed.tilting) ≈ log(m * (1 - P) / ((1 - m) * P)) rtol = 1e-9
+        @test ccdf(tailed, c) ≈ m rtol = 1e-8
+        @test cdf(tailed, (1 + c) / 2) ≈ 1 - m * ccdf(baseline, (1 + c) / 2) / P rtol = 1e-8
+        @test tilting_ess(tailed) ≈ 1 / (m^2 / P + (1 - m)^2 / (1 - P)) rtol = 1e-8
+    end
+end
+
+@testitem "Tilting on scores: targets far from the baseline, and tails that fall slowly" tags = [:tilting, :scores] setup = [ScoresSetup] begin
+    # The indicator of an event, to a probability far from the baseline's: the baseline rescaled on
+    # each side of the jump, τ = log(m (1 − P) / ((1 − m) P)). All were refused. From τ = 0 the
+    # full Newton step went where the event held all the mass (y > 4 to 0.8: "at the edge"); the
+    # variance of the score, one pass about the target, cancelled to a negative number (y < -9 to
+    # 0.2: "constant"); a jump beyond the outermost knot was not found (y > 8 to 0.01; also in
+    # units of 1e9). The test's own baseline, from 2.5% to 90%, has the closed form of a tilt on
+    # percentiles.
+    cases = ((Normal(), 4.0, 0.8, true), (Normal(), -9.0, 0.2, false), (Normal(), 8.0, 0.01, true),
+             (Normal(0, 1e9), 8e9, 0.01, true), (Normal(), 12.0, 0.3, true), (BASELINE, -1.0, 0.9, false))
+    for (baseline, c, m, upper) in cases
+        P = upper ? ccdf(baseline, c) : cdf(baseline, c)
+        d = tilt(baseline, (upper ? (y -> y > c) : (y -> y < c)) => m)
+        @test d.tilting[1] ≈ log(m * (1 - P) / ((1 - m) * P)) rtol = 1e-9
+        @test any(k -> abs(k - c) <= 1e-12 * abs(c), d.knots)
+        @test (upper ? ccdf(d, c) : cdf(d, c)) ≈ m rtol = 1e-9
+        @test tilting_ess(d) ≈ 1 / (m^2 / P + (1 - m)^2 / (1 - P)) rtol = 1e-8
+    end
+    closed = tilt(BASELINE, 0.9 => -1.0)
+    scored = tilt(BASELINE, (y -> y < -1) => 0.9)
+    @test within([cdf(scored, y) for y in -3:0.5:4], [cdf(closed, y) for y in -3:0.5:4], 1e-9)
+
+    # Bounded scores on TDist(0.5), whose quantiles of 1e-10, the outermost knots, are near
+    # ±1e20. Quadrature in the outcome missed its tolerance on the tails beyond them, and the
+    # tilts were refused with "no finite variance".
+    halves = tilt(TDist(0.5), (y -> y < 0) => 0.3)
+    @test halves.tilting[1] ≈ log(0.3 / 0.7) rtol = 1e-9
+    @test cdf(halves, 0.0) ≈ 0.3 rtol = 1e-9
+    reference = SkewT(0.0, 1.0, 0.0, 0.5)               # accurate in the far tails, TDist is not
+    for y in (-1e30, -1e10, -2.0, 3.0, 1e10, 1e30)
+        @test cdf(halves, y) ≈ (y < 0 ? 0.6 * cdf(reference, y) : 0.3 + 1.4 * (cdf(reference, y) - 0.5)) rtol = 1e-8
+    end
+    smooth = tilt(TDist(0.5), tanh => 0.3)
+    side(u, sign) = (y = sign * expm1(u); tanh(y) * pdf(smooth, y) * exp(u))
+    @test quadgk(u -> side(u, 1) + side(u, -1), 0, 1, 10, 100, 690; rtol = 1e-12)[1] ≈ 0.3 atol = 1e-9
+
+    # log(1 + y²) on TDist(5) can be tilted for τ < 2.5, where the tilt falls like |y|^(2τ − 6).
+    # From τ = 2.22 on it was refused: its tails fall slowly, and quadrature in the outcome missed
+    # its tolerance. The target of a given τ, in the logarithm of the distance from 0.
+    function target(τ)
+        logw(u) = (y = expm1(u); s = isfinite(y^2) ? log1p(y^2) : 2 * log(y); (τ * s + logpdf(TDist(5), y) + u, s))
+        Z = quadgk(u -> exp(logw(u)[1]), 0, 1, 10, 100, 700; rtol = 1e-13)[1]
+        E = quadgk(u -> ((l, s) = logw(u); s * exp(l)), 0, 1, 10, 100, 700; rtol = 1e-13)[1]
+        return E / Z
+    end
+    for τ in (2.22, 2.3, 2.45)
+        logtilt = tilt(TDist(5), (y -> log1p(y^2)) => target(τ))
+        @test logtilt.tilting[1] ≈ τ rtol = 1e-8
+        @test tilting_ess(logtilt) == 0             # 2τ is beyond 2.5
+    end
+
+    # How close to the edge a target may be (methodology §6.3): a score varying under the tilt by
+    # less than a millionth of its standard deviation under the baseline is refused. For the
+    # indicator of an event of probability 1/2 that is a target below 2.5e-13.
+    message(f) = try f(); "" catch e; e isa ArgumentError ? e.msg : rethrow() end
+    close = tilt(Normal(), (y -> y < 0) => 3e-13)
+    @test close.tilting[1] ≈ log(3e-13 / (1 - 3e-13)) rtol = 1e-9
+    @test cdf(close, 0.0) ≈ 3e-13 rtol = 1e-8
+    @test occursin("too close to it to compute", message(() -> tilt(Normal(), (y -> y < 0) => 1e-13)))
 end
 
 @testitem "Tilting on scores: the tilted distribution" tags = [:tilting, :scores] setup = [ScoresSetup] begin
@@ -470,7 +542,12 @@ end
         @test against(identity) ≈ m atol = 1e-8
         @test tilting_ess(moved) ≈ I0(τ / 2)^2 / I0(τ) rtol = 1e-7
     end
-    @test quadgk(y -> tanh(y) * pdf(tilt(arcsine, tanh => 0.4), y), 0, 0.5, 1)[1] ≈ 0.4 atol = 1e-8
+    tanhed = tilt(arcsine, tanh => 0.4)
+    @test quadgk(y -> tanh(y) * pdf(tanhed, y), 0, 0.5, 1)[1] ≈ 0.4 atol = 1e-8
+    # Built inside an integrand, a tilt is not inferred again with the types widened for the
+    # recursion (`_BUILD_SCORE_TILT`): this line, with the tilt built at each of 1620 points,
+    # took 4 minutes, nearly all of them in inference.
+    @test quadgk(y -> pdf(tilt(arcsine, tanh => 0.4), y), 0.3, 0.7; maxevals = 1)[1] ≈ cdf(tanhed, 0.7) - cdf(tanhed, 0.3) rtol = 1e-6
     @test tilting_ess(tilt(Beta(0.8, 0.8), identity => 0.5 + 1e-9)) ≈ 1 atol = 1e-12
 end
 

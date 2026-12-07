@@ -62,8 +62,7 @@ then no tilt, and an error says so. A tilt on a bounded score always exists, but
 not always reach it, and the tilt is then refused. That happens where the baseline density is
 infinite at an end of the support (`Beta(0.3, 0.3)` and `Beta(2, 0.5)` refuse a mean and
 indicators; `Beta(0.5, 0.5)` refuses a probability of 0.01 for the last 1e-9 below 1, though not
-for the last 0.001), and for targets very far from what the baseline gives (the same probability
-on `Beta(0.5, 2)`, which gives that stretch 4e-19). A score whose jumps crowd together, more
+for the last 0.001). A score whose jumps crowd together, more
 than a thousand of them or a staircase with steps closer and closer to a point, is refused with
 a request for its jumps as `breakpoints`.
 

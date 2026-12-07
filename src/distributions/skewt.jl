@@ -45,10 +45,12 @@ for `|α| ≤ 10` and `4e-4` for `|α|` of 20 and 30; `logpdf` loses digits wher
 below about `1e-38`, and below about `1e-45` it can be `-Inf` though its logarithm is
 representable. A quantile beyond `floatmax(Float32)`, about `3.4e38`, is `∓Inf`.
 
-`BigFloat` parameters work in part: `cdf`, `ccdf`, `logcdf`, `logccdf`, the moments and `rand`
-work, and with `ν = Inf` every function of the distribution (`pdf`, `quantile`, …). For a finite
-`ν`, `pdf`, `logpdf`, `quantile` and `cquantile` need a Student-t function of StatsFuns that
-exists only for `Float32` and `Float64`, and throw a `MethodError`. The distribution function is
+`BigFloat` parameters work in part: `pdf`, `logpdf`, `cdf`, `ccdf`, `logcdf`, `logccdf`, the
+moments and `rand` work, and with `ν = Inf` every function of the distribution (`quantile`, …).
+For a finite `ν`, `quantile` and `cquantile` need the Student-t quantile function of StatsFuns,
+which exists only for `Float32` and `Float64` from StatsFuns 2 on, and throw a `MethodError`
+there (StatsFuns 1 computes it in `Float64` through Rmath, and the quantile is then found in
+`BigFloat`). The distribution function is
 computed to a relative tolerance of `1e-13` in `BigFloat` as in `Float64`: `BigFloat` brings no
 extra accuracy. `tilt` throws a `MethodError` for a `BigFloat` skew-t, and so does `synthesize`
 with one as the baseline when a scenario is a tilt or the backstop is on (the backstop is a
@@ -167,15 +169,60 @@ end
 
 # The Student-t c.d.f. of StatsFuns has relative error of about eps·s²/ν at argument s. Here
 # |s| ≤ |α|√(ν+1), so the density is accurate to about eps·α² in relative terms: 1e-13 or better
-# for |α| ≤ 30.
+# for |α| ≤ 30. Where its logarithm is below about -700 it underflows to -Inf (ν = 10⁴, α = 50 at
+# z = -1), and the lower tail of the Student-t with α = 0 is taken instead, which does not.
 function _std_logpdf(z::T, α::T, ν::T) where {T<:Real}
     isnan(z) && return T(NaN)
     isinf(z) && return T(-Inf)
-    if isinf(ν)
-        return T(logtwo) + normlogpdf(z) + normlogcdf(α * z)
-    else
-        return T(logtwo) + tdistlogpdf(ν, z) + tdistlogcdf(ν + 1, _tilt_argument(z, α, ν))
+    isinf(ν) && return T(logtwo) + normlogpdf(z) + normlogcdf(α * z)
+    return T(logtwo) + _tdist_logpdf(ν, z) + _tdist_logcdf(ν + 1, _tilt_argument(z, α, ν))
+end
+
+# The Student-t log c.d.f.: that of StatsFuns, which has methods for Float32 and Float64 only and
+# is near its underflow below about -600; there, and for other types, `_student_logcdf`.
+function _tdist_logcdf(n::T, s::T) where {T<:Real}
+    if T <: Union{Float32,Float64}
+        l = tdistlogcdf(n, s)
+        l > _LOGT_FLOOR && return l
     end
+    return _STUDENT_LOGCDF[](n, s)::T
+end
+
+const _LOGT_FLOOR = -600
+
+# log T_n(s), as the skew-t with α = 0 computes its distribution function (`_loglower`), but near
+# 0 from the Student-t density itself rather than from the skew-t's, which would call back here.
+# In Float32 in Float64, as the skew-t's own (`_std_logcdf`).
+function _student_logcdf(n::T, s::T) where {T<:Real}
+    T === Float32 && return Float32(_student_logcdf(Float64(n), Float64(s)))
+    z = -abs(s)
+    rtol = max(T(1.0e-13), 100 * eps(T))
+    if iszero(z)
+        l = log(one(T) / 2)
+    elseif -z <= _NEAR_LOCATION
+        I, _ = quadgk(t -> exp(_tdist_logpdf(n, t)), z, zero(T); rtol)
+        l = log(one(T) / 2 - I)
+    else
+        l = _loglower_tail(z, zero(T), n, rtol)
+    end
+    return s > 0 ? _log1mexp(l) : l
+end
+
+# `_student_logcdf` integrates (QuadGK), and inference stops where a quadrature is reachable from
+# inside another: with it reachable from the density, every QuadGK integral of a skew-t density
+# (a tilt, a moment, the distribution function near the location) had its return type inferred
+# as `Any`. The density calls it through this, which inference does not follow; it is rarely
+# reached.
+const _STUDENT_LOGCDF = Ref{Any}(_student_logcdf)
+
+# The Student-t log density. That of StatsFuns subtracts log Γ((ν+1)/2) from log Γ(ν/2) and loses
+# a digit for every factor of ten in ν beyond about 10⁵: the density integrated to 1.18 at
+# ν = 10¹⁴, and at 10¹⁵ its value at 0 was e². The ratio is a beta function, whose logarithm
+# SpecialFunctions computes without the difference. log(1 + z²/ν) as in `_loglower`, also where
+# z²/ν overflows.
+function _tdist_logpdf(ν::T, z::T) where {T<:Real}
+    logfactor = isfinite(z^2 / ν) ? log1p(z^2 / ν) : 2 * log(abs(z)) - log(ν)
+    return -logbeta(ν / 2, one(T) / 2) - log(ν) / 2 - (ν + 1) / 2 * logfactor
 end
 
 # P(Z ≤ 0) = 1/2 − atan(α)/π, without cancellation for large positive α. In the type of α: a
@@ -186,39 +233,102 @@ _mass_below_location(α) = α > 0 ? atan(inv(α)) / π : one(α) / 2 - atan(α) 
     _loglower(z, α, ν)
 
 `log P(Z ≤ z)` for the standardised skew-t and `z ≤ 0`, from the one-dimensional representation
-(methodology eq. 5.4)
+(methodology eq. 5.4) with `u = cot φ`:
 
-    P(Z ≤ z) = (1 + z²/ν)^(-ν/2) · (1/π) ∫₀^φ̄ (1 + c cot²φ)^(-ν/2) dφ,
-    c = z²/(ν + z²),    φ̄ = π/2 − atan(α),
+    P(Z ≤ z) = (1 + z²/ν)^(-ν/2) · (1/π) ∫_α^∞ (1 + c u²)^(-ν/2) / (1 + u²) du,    c = z²/(ν + z²),
 
-which for `ν = Inf` reads `exp(-z²/2) · (1/π) ∫₀^φ̄ exp(-(z²/2) cot²φ) dφ`. The integrand lies in
-`[0, 1]` on a finite interval, so both tails keep full relative accuracy; the leading factor is
-kept in logs so that far tails do not underflow.
+which for `ν = Inf` reads `exp(-z²/2) · (1/π) ∫_α^∞ exp(-(z²/2) u²) / (1 + u²) du`. The integrand
+is largest at `u* = max(α, 0)`. It is divided by its value there, which is kept in logs with the
+leading factor, and integrated in `s = (u − u*)/σ`, `σ` the scale on which it falls off at `u*`:
+both tails keep full relative accuracy, up to the rounding of the logarithm itself. Integrated
+in `φ` as it stands, the integrand underflowed in the lower tail of a skewed distribution
+(`log P(Z ≤ -8)` for `α = 5`, `-842`, was `-Inf`), and a peak narrower than the first nodes was
+missed (`-1.1e6` at `z = -1500` for `α = -2`, also `-Inf`).
+
+Within `1e-5 / (1 + |α|)` of the location, `P(Z ≤ 0)` less the integral of the density from `z` to
+0 (`_loglower_near`).
 """
 function _loglower(z::T, α::T, ν::T) where {T<:Real}
     isnan(z) && return T(NaN)
     z == -Inf && return T(-Inf)
-    φmax = π * _mass_below_location(α)
-    iszero(z) && return log(φmax / π)
+    F0 = _mass_below_location(α)
+    iszero(z) && return log(F0)
     rtol = max(T(1.0e-13), 100 * eps(T))
-    isinf(ν) && return _loglower_normal(z^2 / 2, T(φmax), rtol)
+    -z * (1 + abs(α)) <= _NEAR_LOCATION && return _loglower_near(z, α, ν, F0, rtol)
+    return _loglower_tail(z, α, ν, rtol)
+end
+
+# The integral above, for z < 0 away from the location.
+function _loglower_tail(z::T, α::T, ν::T, rtol::T) where {T<:Real}
+    us = max(α, zero(T))
+    b = 1 / (1 + us^2)
+    if isinf(ν)
+        k = z^2 / 2
+        isfinite(k) || return T(-Inf)
+        σ = min(inv(sqrt(2k + 2b)), us > 0 ? inv(2us * (k + b)) : T(Inf))
+        J = _lower_integral(_NormalTail(k, us, σ, b), α, σ, rtol)
+        return -k * (1 + us^2) - log1p(us^2) + log(σ * J / T(π))
+    end
     h = ν / 2
+    c = 1 / (1 + ν / z^2)
+    a = c / (1 + c * us^2)
+    σ = min(inv(sqrt(2h * a + 2b)), us > 0 ? inv(2us * (h * a + b)) : T(Inf))
+    J = _lower_integral(_StudentTail(h, us, σ, a, b), α, σ, rtol)
     # log(1 + z²/ν), also when z²/ν overflows (for ν < 1 before z² does).
     logfactor = isfinite(z^2 / ν) ? log1p(z^2 / ν) : 2 * log(abs(z)) - log(ν)
-    return -h * logfactor + log(_loglower_integral(1 / (1 + ν / z^2), h, T(φmax), rtol) / π)
+    return -h * (logfactor + log1p(c * us^2)) - log1p(us^2) + log(σ * J / T(π))
 end
 
-# The two integrals, each in a function of its own: a variable assigned in both branches of one
-# function and used inside the integrand is boxed, which made every evaluation allocate.
-function _loglower_normal(c::T, φmax::T, rtol::T) where {T<:Real}
-    I, _ = quadgk(φ -> exp(-c / tan(φ)^2), zero(T), φmax; rtol)
-    return -c + log(I / π)
+# Within this of the location, in units of 1/(1 + |α|), the integral above misses the change of
+# its integrand near u = 1/√c and gives P(Z ≤ 0): the distribution function was flat for
+# |z| ≲ 5e-8, and quantiles near P(Z ≤ 0) converged to the edge of the flat stretch (2.05e-8 for
+# 2.7e-10).
+const _NEAR_LOCATION = 1.0e-5
+
+# Near the location: P(Z ≤ 0) less the integral of the density, smooth there, from z to 0. For
+# |z| (1 + |α|) ≤ 1e-5 that integral is at most a few times 1e-5 of P(Z ≤ 0), so the difference
+# loses nothing.
+function _loglower_near(z::T, α::T, ν::T, F0::T, rtol::T) where {T<:Real}
+    I, _ = quadgk(t -> exp(_std_logpdf(t, α, ν)), z, zero(T); rtol)
+    return log(F0 - I)
 end
 
-# exp(-h log1p(·)) rather than (1 + ·)^(-h): accurate when c is tiny and h is large.
-function _loglower_integral(c::T, h::T, φmax::T, rtol::T) where {T<:Real}
-    I, _ = quadgk(φ -> exp(-h * log1p(c / tan(φ)^2)), zero(T), φmax; rtol)
-    return I
+# The integrands, divided by their value at u*, as functions of s; t = u² − u*², formed as a
+# product so that it is exact near s = 0. Callable structs: a closure over variables assigned in
+# two branches of one function is boxed, which made every evaluation allocate.
+struct _StudentTail{T}
+    h::T
+    us::T
+    σ::T
+    a::T              # c / (1 + c u*²)
+    b::T              # 1 / (1 + u*²)
+end
+@inline function (f::_StudentTail)(s)
+    t = f.σ * s * (2 * f.us + f.σ * s)
+    return exp(-f.h * log1p(f.a * t) - log1p(f.b * t))
+end
+
+struct _NormalTail{T}
+    k::T
+    us::T
+    σ::T
+    b::T
+end
+@inline function (f::_NormalTail)(s)
+    t = f.σ * s * (2 * f.us + f.σ * s)
+    return exp(-f.k * t - log1p(f.b * t))
+end
+
+# ∫ over s from (α − u*)/σ to ∞. For α < 0 the integrand is largest at s = 0, inside: the part
+# below it gets breakpoints at a geometric spread, so that a long interval does not leave every
+# first node where the integrand has died out.
+function _lower_integral(f, α::T, σ::T, rtol::T) where {T<:Real}
+    J, _ = quadgk(f, zero(T), T(Inf); rtol)
+    α < 0 || return J
+    lo = α / σ
+    J2, _ = lo < -64 ? quadgk(f, lo, T(-64), T(-16), T(-4), T(-1), zero(T); rtol) :
+            lo < -4 ? quadgk(f, lo, T(-4), T(-1), zero(T); rtol) : quadgk(f, lo, zero(T); rtol)
+    return J + J2
 end
 
 # The upper tail follows from the reflection P(Z > z; α) = P(Z ≤ −z; −α).
@@ -379,10 +489,12 @@ end
 
 _delta(α) = α / hypot(one(α), α)
 
-# E|T_ν|-type constant b_ν = √(ν/π) Γ((ν−1)/2)/Γ(ν/2); √(2/π) in the normal limit.
+# E|T_ν|-type constant b_ν = √(ν/π) Γ((ν−1)/2)/Γ(ν/2) = √ν B((ν−1)/2, 1/2)/π; √(2/π) in the
+# normal limit. As a beta function: the difference of the two log-gamma values lost a digit for
+# every factor of ten in ν beyond about 10⁵, and at ν = 10¹⁵ the variance was negative.
 function _bnu(ν::T) where {T<:Real}
     isinf(ν) && return sqrt(2 / T(π))
-    return sqrt(ν / T(π)) * exp(loggamma((ν - 1) / 2) - loggamma(ν / 2))
+    return sqrt(ν) * exp(logbeta((ν - 1) / 2, one(T) / 2)) / T(π)
 end
 
 # ν/(ν − k), equal to one in the normal limit.

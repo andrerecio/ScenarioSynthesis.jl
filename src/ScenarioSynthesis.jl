@@ -38,14 +38,14 @@ module ScenarioSynthesis
 
 using Distributions: Distributions, ContinuousMultivariateDistribution,
                      ContinuousUnivariateDistribution, Chisq, MixtureModel
-using LinearAlgebra: Diagonal, I, Symmetric, UpperTriangular, cholesky, diag, dot, eigen, issuccess, logdet,
-                     norm, qr
+using LinearAlgebra: Diagonal, I, Symmetric, UpperTriangular, cholesky, diag, dot, eigen, eigmin, issuccess,
+                     logdet, norm, qr
 using Printf: @sprintf
 using QuadGK: gauss, quadgk
 using Random: AbstractRNG, default_rng
-using SpecialFunctions: loggamma
+using SpecialFunctions: logbeta, loggamma
 using StatsFuns: logtwo, normccdf, normcdf, norminvlogccdf, norminvlogcdf, normlogcdf, normlogpdf,
-                 tdistinvcdf, tdistlogcdf, tdistlogpdf
+                 tdistinvcdf, tdistlogcdf
 
 import Distributions: ccdf, cdf, cquantile, dof, insupport, kurtosis, location, logccdf, logcdf,
                       logpdf, mean, params, partype, pdf, quantile, scale, shape, skewness, var
