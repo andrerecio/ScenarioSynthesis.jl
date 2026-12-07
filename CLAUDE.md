@@ -21,7 +21,7 @@ it the second was explicitly not a source):
 The two share the mixture, the EMR and the weights. Keep them apart everywhere else: a default,
 an input or a table of one is never taken from the other, and each has its own data module.
 
-**Status: versions 0.1.0, 0.1.1, 0.2.0, 0.2.1 and 0.3.0 are released (tags `v0.1.0` to `v0.3.0`);
+**Status: versions 0.1.0, 0.1.1, 0.2.0, 0.2.1, 0.3.0 and 0.3.1 are released (tags `v0.1.0` to `v0.3.1`);
 between releases `main` is `0.4.0-DEV`. Milestones M1–M8 and M10–M14 of the first fourteen (M9,
 tilting a joint density, is not started), and the four of the vector autoregression, M15–M18,
 two of them matching the authors' code on the authors' data but not the results they saved (below)
@@ -62,7 +62,7 @@ Implemented:
 - the documentation site (`docs/make.jl`, `docs/src/`) and CI (`.github/workflows/CI.yml`:
   tests on Julia 1.10 and the current release, docs build, deployment to `gh-pages` from
   `main` and from tags). The site is live: `https://andrerecio.github.io/ScenarioSynthesis.jl/`
-  with `/stable/`, `/dev/` and one folder a release (`/v0.3.0/`); GitHub redirects that address to the author's own
+  with `/stable/`, `/dev/` and one folder a release (`/v0.3.1/`); GitHub redirects that address to the author's own
   domain, so a link check sees a 301 first;
 - `docs/src/tealbook_2019.md`: the method on the November 2019 Tealbook, which the paper does
   not cover. The page reads its results in words (which scenarios are tied with the baseline,
@@ -142,7 +142,7 @@ Releases: between releases `main` carries the next version with `-DEV` (`0.4.0-D
 is a pull request that sets the version in `Project.toml`, dates the entry in `CHANGELOG.md` and
 updates the pinned install command in the README; then a signed tag `vX.Y.Z` on the merge
 commit, pushed, and a GitHub release with the changelog entry as notes. Released so far: 0.1.0, 0.1.1,
-0.2.0, 0.2.1, 0.3.0. After a release a second pull request puts the development version on `main`: the next
+0.2.0, 0.2.1, 0.3.0, 0.3.1. After a release a second pull request puts the development version on `main`: the next
 minor one after a minor release, the one `main` carried before after a patch release.
 The package is not in Julia's General registry, by the author's decision (2 December 2026): do
 not propose registering it or add TagBot; it is installed from its URL.
