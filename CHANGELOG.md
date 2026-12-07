@@ -342,7 +342,9 @@ code written for the one before.
   of the plotting box only, the redundancy rules of both papers, the skew-normal branch, the
   copula's far tails, the conditional forecast with several draws); bvar.md corrects what it
   said of the authors' sampler, normalising constant and normal equations, and the numbers of
-  its §12.1 and §12.3.
+  its §12.1 and §12.3, where the correlation of growth with core PCE inflation is now compared
+  over nine runs of the authors' script: the package's is 0.9 standard errors from theirs, not
+  two, as four runs had suggested.
 
 ## 0.3.0 — 2026-12-03
 
