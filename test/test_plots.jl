@@ -107,10 +107,13 @@ end
     @test issorted(levels)
     # The same from the density of any joint distribution, node by node.
     mvn = MvNormal(zeros(2), [1.0 0.0; 0.0 1.0])
-    @test _density_grid(mvn, xs[1:40:end], ys[1:40:end]) ≈ density[1:40:end, 1:40:end] rtol = 1e-10
+    # Each node to 1e-10 of itself: `≈` on the matrices compared the norm of the difference, and
+    # the values span 3.7e-17 to 0.16.
+    @test all(isapprox.(_density_grid(mvn, xs[1:40:end], ys[1:40:end]), density[1:40:end, 1:40:end]; rtol = 1e-10))
     correlated = GaussianCopulaDistribution([Normal(0, 1), Normal(0, 2)], 0.5)
-    @test _density_grid(correlated, [0.3, -1.0], [0.5]) ≈
-          [pdf(MvNormal(zeros(2), [1.0 1.0; 1.0 4.0]), [x, 0.5]) for x in [0.3, -1.0], _ in 1:1] rtol = 1e-10
+    @test all(isapprox.(_density_grid(correlated, [0.3, -1.0], [0.5]),
+                        [pdf(MvNormal(zeros(2), [1.0 1.0; 1.0 4.0]), [x, 0.5]) for x in [0.3, -1.0], _ in 1:1];
+                        rtol = 1e-10))
 
     # Levels from a table of densities: the cells are taken from the highest down.
     pad(t) = [zeros(1, size(t, 2) + 2); zeros(size(t, 1)) t zeros(size(t, 1)); zeros(1, size(t, 2) + 2)]
@@ -338,10 +341,20 @@ end
 
 @testitem "Plots: the Makie extension" tags = [:plots] begin
     # Before a backend is loaded the functions have no methods, and the error says what to do.
+    # The hint exists only while the extension is absent: if an earlier item has loaded Makie,
+    # the check runs in a fresh process instead of being skipped without a word.
     if Base.get_extension(ScenarioSynthesis, :ScenarioSynthesisMakieExt) === nothing
         err = try plot_synthesis(nothing) catch e; e end
         @test err isa MethodError
         @test occursin("Makie backend", sprint(showerror, err))
+    else
+        script = """
+            using ScenarioSynthesis
+            err = try plot_synthesis(nothing) catch e; e end
+            print(err isa MethodError && occursin("Makie backend", sprint(showerror, err)))
+            """
+        fresh = `$(Base.julia_cmd()) --startup-file=no --project=$(Base.active_project()) -e $script`
+        @test read(fresh, String) == "true"
     end
 
     using CairoMakie

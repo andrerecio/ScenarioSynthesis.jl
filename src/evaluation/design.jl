@@ -4,8 +4,8 @@
     EvaluationMethod
 
 Supertype of the ways to build an [`EvaluationDesign`](@ref) with [`discretize`](@ref).
-[`Quadrature`](@ref) is deterministic and for one variable; [`MonteCarlo`](@ref) is the sampling
-method of the paper.
+[`Quadrature`](@ref) is deterministic, for one variable or two on a Gaussian copula;
+[`MonteCarlo`](@ref) is the sampling method of the paper, in any number of variables.
 """
 abstract type EvaluationMethod end
 
@@ -25,7 +25,8 @@ a common set of `n` nodes — everything the concordance measures and the weight
   [`captured_mass`](@ref). The same as `mass` unless the weights were normalised.
 - `refmass`: mass of the reference captured by the design.
 - `C`: `K × K` matrix of cross moments `∫ p_j p_k / p`, from which the effective sample size of any
-  mixture follows. An entry is `Inf` when the integral diverges.
+  mixture follows. An entry is `Inf` when the integral diverges in an infinite tail; for a
+  divergence at a finite end of the support see [`ess`](@ref).
 - `converged`: `false` when the method that built the design could not reach its tolerance.
 
 With weights `α` and `F = M α`, the expected misclassification rate of the mixture is

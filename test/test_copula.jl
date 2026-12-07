@@ -55,6 +55,16 @@ end
     # Far in the tails the density is still finite and consistent.
     @test logpdf(independent, [-60.0, 45.0]) ≈ logpdf(SKEWED.marginals[1], -60.0) + logpdf(SKEWED.marginals[2], 45.0) rtol = 1e-12
     @test isfinite(logpdf(SKEWED, [-60.0, 45.0]))
+    # And correct there with correlation, where the normal scores matter: the points are built
+    # from the scores through the marginals' quantiles, a route independent of the density. A
+    # clamp of the scores at ±8, as in the authors' code, moves the three by 19, 20 and 2 nats.
+    for z in ([-9.0, 8.5], [-12.0, -10.0], [7.5, -8.2])
+        point = [z[k] < 0 ? quantile(SKEWED.marginals[k], cdf(Normal(), z[k])) :
+                 cquantile(SKEWED.marginals[k], ccdf(Normal(), z[k])) for k in 1:2]
+        joint = sum(logpdf(SKEWED.marginals[k], point[k]) for k in 1:2) +
+                logpdf(MvNormal(zeros(2), SKEWED.correlation), z) - sum(logpdf.(Normal(), z))
+        @test logpdf(SKEWED, point) ≈ joint rtol = 1e-12
+    end
     # Columns of a matrix are outcomes.
     X = [0.0 -0.7; 1.0 1.4]
     @test logpdf(SKEWED, X) ≈ [logpdf(SKEWED, X[:, 1]), logpdf(SKEWED, X[:, 2])]
@@ -187,6 +197,20 @@ end
     coarse = discretize(NORMALS, [moved], Quadrature(order = 5))
     @test length(coarse.β) < length(design.β)
     @test emr(coarse, 1) ≈ emr(design, 1) atol = 1e-8
+
+    # A grid too large for memory is refused, with the ways out: 41 densities on axes of about
+    # 5000 nodes each.
+    many = [location_shift(NORMALS, [0.1k, -0.05k]) for k in 1:40]
+    @test_throws "the grid would have" discretize(NORMALS, many)
+
+    # A coarse `rtol` converges as the quadrature of one variable does: the grid held the
+    # masses to 1 within 1e-6 whatever `rtol` was, and flagged this design at 1e-4 (its masses
+    # are 3.8e-6 off). It holds them to ten times `rtol` when that is larger.
+    heavy = GaussianCopulaDistribution([TDist(3.0), Normal()], 0.3)
+    shifted = location_shift(heavy, [0.4, 0.2])
+    coarse = @test_logs discretize(heavy, [shifted], Quadrature(rtol = 1e-4))
+    @test coarse.converged
+    @test emr(coarse, 1) ≈ emr(discretize(heavy, [shifted]), 1) atol = 1e-4
 
     # What quadrature does not cover says so, and names the method that does.
     three = GaussianCopulaDistribution([Normal(), Normal(), Normal()], Matrix(1.0I, 3, 3))
@@ -490,7 +514,7 @@ end
     @test named.variables == ["growth", "inflation"]
     @test named.mode.weights == result.mode.weights
     @test_throws "P15_x" synthesize(reference, baseline, scenarios; backstop = false, variables = ["x", "x"])
-    @test synthesize(Normal(), Normal(0.1, 1), [Scenario("a"; median = 0.5)]; variables = "growth").variables == ["growth"]
+    @test synthesize(Normal(), Normal(0.1, 1), [Scenario("a"; median = 0.5)]; variables = "growth", backstop = false).variables == ["growth"]
     printed = sprint(show, MIME"text/plain"(), result)
     @test occursin("P50_inflation", printed) && occursin("Stagflation", printed)
 

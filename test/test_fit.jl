@@ -73,6 +73,13 @@ end
     @test dof(light.distribution) == 50 && light.at_bound == [:dof]
     @test light.dof_interval == (8.0, 50.0)
     @test occursin("weakly identified", sprint(show, MIME"text/plain"(), light))
+    # At the default tolerance the best fit misses it (0.0268), and the interval holds the
+    # degrees of freedom within the tolerance of the best fit. It collapsed to (50, 50), which
+    # read as sharp identification of a flat profile (0.0268 at 50, 0.0286 at 30).
+    default = fit_skewt(TB.dec2018.tealbook_risk)
+    @test default.rmse > 0.005
+    @test default.dof_interval == (20.0, 50.0)
+    @test occursin("weakly identified", sprint(show, MIME"text/plain"(), default))
     @test issorted(light.profile.rmse; rev = true)               # the more normal the better
 
     # Baselines: three percentiles, degrees of freedom fixed at 50, so the fit is exact.
@@ -86,6 +93,9 @@ end
     # A symmetric interval gives the closed form (5.7): no skewness, scale (P85 - P15) / (2 t).
     symmetric = fit_skewt(TB.dec2007.baseline; fixed = (dof = 50,)).distribution
     @test within(collect(params(symmetric)), [1.3, 1.2 / quantile(TDist(50), 0.85), 0.0, 50.0], 1e-6)
+    # Exactly 0, not a shape of 1e-8 that fits as well: a shift of it then puts the location
+    # exactly at the forecast, and a scenario at the baseline's forecast is the baseline itself.
+    @test shape(symmetric) === 0.0
     # An asymmetric one a skewed density, here to the right.
     @test shape(fit_skewt(TB.dec2018.baseline; fixed = (dof = 50,)).distribution) > 2
 end
@@ -173,6 +183,11 @@ end
     bounded = fit_skewt(probs => q; lower = (shape = -1.0,))
     @test shape(bounded.distribution) == -1.0 && :shape in bounded.at_bound
     @test bounded.rmse > fit_skewt(probs => q).rmse
+    # Next to a bound the objective can be flat to rounding: this search stopped at
+    # -29.999997749 with nothing in `at_bound`, though the sum of squares at -30 is no larger.
+    near = fit_skewt([0.1, 0.25, 0.5, 0.75, 0.9] => [-5.410084132375122, -4.275750527656872, -2.8231126704819958,
+                                                     -2.241082402888504, -1.7096735707032475])
+    @test shape(near.distribution) == -30.0 && near.at_bound == [:shape]
     capped = fit_skewt(probs => q; upper = (dof = 3,))
     @test dof(capped.distribution) == 3.0 && :dof in capped.at_bound
     @test maximum(capped.profile.dof) == 3.0

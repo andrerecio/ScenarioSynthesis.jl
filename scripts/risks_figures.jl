@@ -18,9 +18,13 @@
 # synthesis is the baseline.
 #
 # The curves are exact densities. For two variables the lines are the outlines of the regions of
-# highest density that hold 5, 25, 50, 75 and 95 percent of the probability, as in the paper,
-# which shades the regions of the reference; here they are outlined, in dashes. Figure 8 marks
-# with a hollow point the scenario the paper leaves out as too close to the baseline.
+# highest density that hold 5, 25, 50, 75 and 95 percent of the probability, as the paper's
+# captions say; the paper shades the regions of the reference, and here they are outlined, in
+# dashes. They are not the paper's regions: the authors' code holds each probability of the mass
+# inside the plotting box, which holds 97% of the reference, so that its "95 percent" region holds
+# 92% and is narrower (growth from -2.52 to 6.26, here from -3.44 to 7.00; methodology §14,
+# item 14). Figure 8 marks with a hollow point the scenario the paper leaves out as too close to
+# the baseline.
 #
 # Usage, from the root of the repository (the plotting packages are in the docs environment):
 #

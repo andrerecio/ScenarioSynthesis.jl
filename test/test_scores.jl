@@ -765,6 +765,11 @@ end
     for baseline in (TDist(5), BASELINE, SkewT(2.7, 2.2, -0.5, 3.4))
         @test occursin("too heavy", message(() -> tilt(baseline, identity => 0.5)))
     end
+    # Next to the mean only the test on the tails refuses: the tilting vector is so small that
+    # the integrals come out finite, and without that test these were built in two steps.
+    for (baseline, target) in ((TDist(5), 1e-4), (TDist(5), 1e-8), (BASELINE, mean(BASELINE) + 1e-6))
+        @test occursin("too heavy", message(() -> tilt(baseline, identity => target)))
+    end
     @test occursin("no finite variance", message(() -> tilt(TDist(1.5), identity => 0.5)))
     # One-sided: a log-normal mean can be lowered, not raised.
     @test occursin("too heavy", message(() -> tilt(LogNormal(0, 0.5), identity => 2.0)))

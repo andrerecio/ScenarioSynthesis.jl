@@ -14,6 +14,11 @@ are then extended outwards, by pieces of doubling width, until two in a row cont
 `rtol`; what lies beyond is added to the integrals behind the effective sample size as a geometric
 series, which matters for tails that decay slowly. There is no sampling noise.
 
+The tolerance is relative to those totals, so an expected misclassification rate far below the
+masses is accurate in absolute terms, not relative to itself; and since pieces holding less than
+1e-18 of every mass are not kept, a rate below that is not resolved: that of `Normal(20, 1)`
+against `Normal()`, 1.2e-23, comes out as 2.7e-27.
+
 Beyond the outermost cuts of each density the pieces grow geometrically, as in the tails: the
 integral behind an effective sample size can lie there, outside every density, and a single
 piece reaching to a far breakpoint, or across a much wider density, would place all its nodes

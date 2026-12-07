@@ -193,10 +193,17 @@ end
     @test MonteCarlo(10) isa EvaluationMethod
     @test MonteCarlo(10).rng === Random.default_rng()
     @test MonteCarlo(10).normalize
-    @test discretize(p, components, MonteCarlo(10)) isa EvaluationDesign{Float64}
-    @test discretize(p, (components[1],), MonteCarlo(10)) isa EvaluationDesign      # a tuple
+    @test discretize(p, components, MonteCarlo(10; rng = StableRNG(1))) isa EvaluationDesign{Float64}
+    @test discretize(p, (components[1],), MonteCarlo(10; rng = StableRNG(2))) isa EvaluationDesign      # a tuple
     @test_throws ArgumentError MonteCarlo(1)
     @test_throws ArgumentError discretize(p, [], MonteCarlo(10))
+    # Weights that are not normalised overflow when a density ratio exceeds about e^709: here a
+    # spike of width 1e-306 on the farthest of the draws. Normalised, they do not.
+    draws = rand(StableRNG(3), Normal(), 10^4)
+    spike = Normal(draws[argmax(abs.(draws))], 1e-306)
+    @test logpdf(spike, mean(spike)) - logpdf(Normal(), mean(spike)) > 710
+    @test_throws "use `normalize = true`" discretize(Normal(), [spike], MonteCarlo(10^4; rng = StableRNG(3), normalize = false))
+    @test discretize(Normal(), [spike], MonteCarlo(10^4; rng = StableRNG(3))).mass ≈ [1.0]
     @test sprint(show, MonteCarlo(500; rng = StableRNG(1))) == "MonteCarlo(500 draws, self-normalised weights)"
     @test sprint(show, MonteCarlo(500; normalize = false)) == "MonteCarlo(500 draws, weights not normalised)"
 
@@ -280,7 +287,9 @@ end
     # Tolerances by column: percentiles, ET%, IS%, EMR and the two sets of weights. They are
     # several times the largest error seen over thirty runs of this size.
     tolerance = [0.25, 0.25, 0.25, 3.0, 3.0, 0.01, 0.02, 0.02]
-    distance(a, b) = [maximum(x -> isnan(x) ? 0.0 : abs(x), a[:, c] .- b[:, c]) for c in 1:8]
+    # Cells blank in the second table are skipped; a NaN in the first where the second has a
+    # number makes the distance NaN, and the test fail.
+    distance(a, b) = [maximum(i -> isnan(b[i, c]) ? 0.0 : abs(a[i, c] - b[i, c]), axes(a, 1)) for c in 1:8]
     for r in 1:runs
         @test all(distance(result.authors[:, :, r], result.exact) .< tolerance)
         @test all(isnan, result.authors[(K + 1):rows, [4, 7, 8], r])     # blank in the paper
@@ -289,7 +298,9 @@ end
         @test sum(result.authors[1:K, 8, r]) ≈ 1
     end
     @test all(distance(result.sampled, result.exact) .< tolerance)
-    # The exact table against the published one, to the printed digit.
+    # The exact table against the published one: within 0.6 units of the last printed digit for
+    # the percentiles, the EMR and the weights, 1.5 for ET% and 2 for IS%. The counts below are
+    # what pins the agreement to the printed digit.
     @test all(distance(result.exact, result.published) .< [0.06, 0.06, 0.06, 0.15, 0.2, 0.006, 0.006, 0.006])
 
     text = Core.eval(replication, :(sprint(io -> report(io, $result; n = $n, runs = $runs))))

@@ -80,7 +80,8 @@ when the two coincide, falls towards 0 as they separate, and is symmetric in `p`
   be non-negative and sum to one.
 - `emr(design, j)`: `f` is component `j` alone.
 - `emr(design)`: the vector of the EMR of each component alone.
-- `emr(p, f)`: two univariate densities, discretised with `method`.
+- `emr(p, f)`: two densities, discretised with `method`: by quadrature for one variable, or two
+  when both are built on a Gaussian copula; otherwise with [`MonteCarlo`](@ref).
 
 # Examples
 
@@ -111,9 +112,17 @@ reference `p`, as a fraction in `[0, 1]` (the paper reports it as a percentage):
 
     ESS = 1 / ∫ f(y)² / p(y) dy.
 
-It is 1 only when the two coincide. It is exactly 0 when the integral diverges: when `f` has tails
+It is 1 only when the two coincide. It is 0 when the integral diverges: when `f` has tails
 sufficiently heavier than those of `p`, or puts mass where `p` has none. For a synthesis,
 `1 - ess` measures how incomplete the scenario set is relative to the reference.
+
+By [`Quadrature`](@ref), a divergence in an infinite tail gives exactly 0. One at a finite end of
+the support (a gamma component against a log-normal reference, near zero) gives
+exactly 0 when the cross moment overflows at once, a tiny number such as 1e-283 when it is only
+astronomically large, both with `converged = true`; and, for a divergence that is a small power
+or a logarithm, a plausible-looking small value with `converged = false` and a warning
+(`Uniform(0, 1)` against a `Beta(2, 2)` reference gives 0.06, which is really 0). Check
+`converged` of the design before reading a small effective sample size.
 
 The arguments are as for [`emr`](@ref). Unlike the EMR, the ESS is not symmetric: `p` is the
 density the draws come from.

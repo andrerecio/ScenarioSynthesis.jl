@@ -139,7 +139,9 @@ optimal decision under the utility $\Pr(H_f\mid y)$ when $y\sim p$.
   chosen, unlike with Kullback–Leibler divergence.
 - **Ratio form.** With $r(y)=f(y)/p(y)$,
 
-  $$\pi_{pf}=E_p\!\left[\frac{r(y)}{1+r(y)}\right],\qquad E_p[r(y)]=1. \tag{3.2}$$
+  $$
+  \pi_{pf}=E_p\!\left[\frac{r(y)}{1+r(y)}\right],\qquad E_p[r(y)]=1. \tag{3.2}
+  $$
 
 - **Range.** $\pi_{pf}\in(0,\,0.5]$, with $\pi_{pf}=0.5$ if and only if $f\equiv p$. Proof: $r/(1+r)$ is
   concave on $r>0$, so by Jensen $\pi_{pf}\le E_p[r]/(1+E_p[r])=1/2$, with equality iff $r\equiv 1$.
@@ -148,12 +150,16 @@ optimal decision under the utility $\Pr(H_f\mid y)$ when $y\sim p$.
 - **It is an $f$-divergence in disguise** *(own derivation)*. Since
   $\tfrac14(p+f)-\tfrac{pf}{p+f}=\tfrac{(p-f)^2}{4(p+f)}$,
 
-  $$0.5-\pi_{pf}=\frac14\int\frac{\{p(y)-f(y)\}^2}{p(y)+f(y)}\,dy, \tag{3.3}$$
+  $$
+  0.5-\pi_{pf}=\frac14\int\frac{\{p(y)-f(y)\}^2}{p(y)+f(y)}\,dy, \tag{3.3}
+  $$
 
   one quarter of the triangular discrimination (Vincze–Le Cam distance) between $p$ and $f$. The
   standard bounds for that distance in terms of total variation $\mathrm{TV}=\tfrac12\int|p-f|$ give
 
-  $$\tfrac12\,\mathrm{TV}^2\ \le\ 0.5-\pi_{pf}\ \le\ \tfrac12\,\mathrm{TV}. \tag{3.4}$$
+  $$
+  \tfrac12\,\mathrm{TV}^2\ \le\ 0.5-\pi_{pf}\ \le\ \tfrac12\,\mathrm{TV}. \tag{3.4}
+  $$
 
   So $0.5-\pi_{pf}$ is a proper statistical distance: zero only for identical densities, and $0.5$ for
   densities with disjoint supports.
@@ -463,7 +469,7 @@ of the percentiles. The profile of the fit over $\nu$ (best fit for each fixed $
 
 - *Outlook-at-Risk references* (percentiles to two decimals): a sharp minimum, with a
   root-mean-square residual of 0.001 at $\hat\nu=3.39$ (Dec 2007), $3.04$ (Dec 2018) and $3.00$
-  (Dec 2019), against 0.014–0.019 at the neighbouring grid values $\nu=3$ or $4$ and about 0.04
+  (Dec 2019), against 0.014–0.019 at the neighbouring grid values $\nu=3$ or $4$ and 0.04–0.08
   at $\nu=2$ or $6$. The degrees of freedom are identified to a few tenths.
 - *Tealbook reference* (percentiles to one decimal): the residual falls monotonically as
   $\nu$ grows and the fit ends at the upper bound $\nu=50$ "as a result of the optimization
@@ -664,7 +670,9 @@ the baseline or one other scenario" (for $\epsilon=0$ only the sum of their weig
 
 [M] (`cutscen`) implements this as: drop a scenario whose point forecast is within 0.1 of the baseline
 median (rounded to one decimal), or within 0.1 of an earlier scenario's. See
-[§11](#11-the-paper-and-the-matlab-code-discrepancies-and-quirks), item 8, for a floating-point issue.
+[§11](#11-the-paper-and-the-matlab-code-discrepancies-and-quirks), item 8, for a floating-point issue,
+and item 13 for a reversed test that, with two groups of close scenarios, drops both members of the
+second.
 
 **A diagnostic on the densities** *(own note; as built)*. Equal point forecasts matter because they
 give equal densities. The same condition can be stated for any pair of components, however they
@@ -747,6 +755,15 @@ supported under the statistical reference": Dec 2007, weight 0.27; Dec 2018, wei
 included in all results of [P]. An over-dispersed backstop has general benefits, "but in application
 other choices are possible and may be preferred"; the examples suggest backstops with more support in
 both tails of the anticipated reference.
+
+*(Own note.)* The backstop is not always more dispersed than every scenario. A tilt on the median
+is reproduced exactly by tilting the baseline to its own 15th, 50th and 85th percentiles, and so
+is a band at $(0.15, 0.85)$: with a single such scenario, (7.1) gives that scenario again, and
+with three the same happens when the middle one is also the widest. The mixture then holds the
+same density twice, the modal constraint caps each copy and not their sum (in one case with a
+single scenario the maximum-likelihood weights are $(0.42, 0.29, 0.29)$, 0.58 on the scenario's
+density, against $(0.5, 0.5)$ without the backstop), and a weight on the backstop says nothing
+about what the scenarios miss. `synthesize` keeps the backstop and warns, naming the scenario it copies.
 
 ---
 
@@ -1120,7 +1137,7 @@ KL-based bound in the Gaussian example).
 *(Own check.)* The Dec-2007 panel of Table 4 was recomputed from this specification alone — no Monte
 Carlo, no MATLAB: reference $\mathrm{ST}(2.7,2.2,-0.5,3.4)$ (published one-decimal parameters),
 baseline $\mathrm{ST}(1.3,1.146,0,50)$, scenario medians of [§10.1](#101-inputs-tealbook-baselines-and-scenarios)
-unrounded, closed-form tilts (6.6), backstop (7.1), quadrature design (8.3), weights from (4.2)–(4.3)
+unrounded, closed-form tilts (6.6), backstop (7.1), quadrature design (§8.3), weights from (4.2)–(4.3)
 with $\epsilon=0$ and $\epsilon=0.005/8$.
 
 | Dec 2007 | P15 | P50 | P85 | ET% | IS% | $\pi_j^*$ | $\hat\alpha_j$ | $\alpha_j^*$ |
@@ -1248,7 +1265,7 @@ parameters), EMR within 0.006 and both sets of weights within 0.005. The synthes
 $\alpha^*=(.89,.01,.05,.02,.02,.01)$ to two decimals, EMR $.49,.33,.47,.44,.45,.40$. The IS-ESS
 column does not, and the comparison now isolates the estimator:
 
-| Table 5, IS% | Quadrature | Monte Carlo (8.2), $n=10^6$, eight replications | Published |
+| Table 5, IS% | Quadrature | Monte Carlo (8.2), $n=10^6$, eight unseeded replications (M5) | Published |
 |---|---|---|---|
 | 0 Baseline | 67.8 | 73.7 – 79.7 | 77.7 |
 | 1 Financial-based recession | 0.8 | 0.8 | 0.8 |
@@ -1256,6 +1273,10 @@ column does not, and the comparison now isolates the estimator:
 | 3 Greater interest rate sensitivity | 54.0 | 35.1 – 56.4 | 56.3 |
 | 4 Foreign slowdown | 58.3 | 53.8 – 61.5 | 61.3 |
 | 5 Backstop | 3.3 | 3.2 – 3.5 | 3.2 |
+
+The same estimator on the seeded runs of `scripts/replicate_paper.jl` below spreads further for
+the baseline, 60.2–78.7: it has a long lower tail, which eight runs may or may not show. Its
+mean there, 73.9, is still well above the exact 67.8, and the published 77.7 near its top.
 
 The paper's estimator applied to the fitted densities reproduces the published figures, and the
 exact values are lower: by ten points for the baseline, and for the synthesis, whose ESS is 67.8%
@@ -1351,7 +1372,7 @@ What this shows:
 |---|---|---|
 | 1 | Optimiser options (`optimoptions`, tolerances $10^{-15}$) are defined but not passed to `fmincon` | results are at MATLAB's default tolerances |
 | 2 | The baseline's shape is meant to be fixed at 0 when the interval is symmetric, but the test `TBd==TBu` compares a negative with a positive distance and never fires | harmless: a symmetric input yields shape ≈ 0 anyway |
-| 3 | The shipped `qsn.m` is a *split-normal* quantile with a different signature; `psn`, `sn_cumulants` are missing | the skew-normal branch ($\nu=\infty$) of the skew-$t$ functions does not run; not used, since $\nu\le 50$ |
+| 3 | The shipped `qsn.m` is a *split-normal* quantile with a different signature; `psn`, `sn_cumulants` are missing | in the skew-normal branch ($\nu=\infty$) of the skew-$t$ functions `dskt` is right, `pskt` and `skt_cumulants` stop on the missing functions, and `qskt` runs and silently returns split-normal quantiles, which take the scale as the left standard deviation and the shape as the right one (with shape 2: $-0.755$, $0.674$, $2.427$ where the skew-normal has $0.006$, $0.655$, $1.439$; NaN below the median for a negative shape); not used, since $\nu\le 50$ |
 | 4 | Sampling by c.d.f. inversion of $10^6$ uniforms (`parfor`) | (5.2) is exact and fast |
 | 5 | $\tau_j$ is estimated on an independent sample from the baseline, then applied to the reference sample | two sources of Monte Carlo noise; (6.6) removes both |
 | 6 | Newton for $\tau_j$ runs 20 iterations without a convergence test | a convergence criterion and safeguards are needed for general scores |
@@ -1361,6 +1382,7 @@ What this shows:
 | 10 | Baseline fit: residuals wrapped in `abs()`, three residuals for four variables, $\nu$ pinned by equal bounds with a start (30) outside them | the fit is exactly identified once $\nu$ is fixed; formulate it that way |
 | 11 | Dirichlet penalty uses $\epsilon=0.005/J$ with `J` = total number of components | equals (4.4) |
 | 12 | No random seed is set anywhere | published digits are not reproducible bit-for-bit |
+| 13 | The redundancy loop (`AGLW_main.m`) skips excluded scenarios with `if ismember(exc,jj)`, arguments reversed: true only while every excluded index equals `jj`. Once two are excluded, excluded scenarios are visited again and exclude their neighbours, earlier ones included | $[1, 1.05, 2, 2.05]$ with baseline 3.0 keeps only 1, and $[1, 1.03, 1.06]$ keeps nothing, where the rule of [§6.4](#64-redundant-scenarios) keeps $[1, 2]$ and $[1]$ *(own check)*; the paper's three sets are not affected |
 
 ---
 
@@ -1369,7 +1391,7 @@ What this shows:
 [P2] applies the synthesis of [P] to the December 2007 Greenbook against two references of the
 time and to the December 2018 Tealbook, for growth alone and for growth and core inflation
 jointly. The objects and the criterion are those of [§2](#2-setting)–[§4](#4-synthesis-weights):
-the mixture (2.1), the expected misclassification rate (3.1), the posterior-mode weights (4.1)
+the mixture (2.1), the expected misclassification rate (3.1), the posterior-mode weights (4.2)–(4.3)
 with the modal-baseline constraint. What differs is how the densities are built, and that there
 are two variables.
 
@@ -1427,7 +1449,7 @@ Shift and tilt use the same information and give different scenarios *(own note)
   percentile is $0.85$ under the shift and about $2.0$ under the tilt;
 - the shifted density is smooth; the tilted one has a jump at $m_j$;
 - the distance from the baseline, measured by the effective sample size
-  $1/\int p_j^2/p_0$, is the tilting ESS $1/\sum_k m_k^2/P_0(R_k)$ of (6.8) for a tilt and has no
+  $1/\int p_j^2/p_0$, is the tilting ESS $1/\sum_k m_k^2/P_0(R_k)$ of (6.7) for a tilt and has no
   such form for a shift; for a normal baseline it is $\exp\{-(m_j-m_0)^2/\omega_0^2\}$. The
   tilt is by construction the density with that median closest to the baseline in
   Kullback–Leibler divergence, and the shift is further away: for the Credit crunch the
@@ -1547,7 +1569,7 @@ baseline *(own construction)*; [M2] has a different one, never used in a publish
 [P2, appendix A] evaluates everything on $n=10^6$ draws $y^i$ from the reference, as [P] does
 ([§8](#8-monte-carlo-implementation)), with one simplification: the scenario densities are known
 in closed form, so the importance weights $w_j^i\propto p_j(y^i)/p(y^i)$ are computed directly
-and nothing is estimated on a sample of the baseline. The estimators are (8.3) and (8.4). The
+and nothing is estimated on a sample of the baseline. The estimators are (8.1) and (8.2). The
 Monte Carlo evaluator of the package does this for joint distributions in any number of
 variables.
 
@@ -1590,9 +1612,9 @@ designs of one variable.
   An integral of two variables can need more: a component with correlation 0.99 against
   independent variables has $\int p_j^2/p$ running out along the diagonal, far beyond where
   either marginal integral has died out. The design is flagged as not converged, not extended,
-  when a density does not integrate to one on the grid within $10^{-6}$, when the outermost
-  pieces hold more than that share of a mass, a misclassification rate or a finite
-  $\int p_j^2/p$, when a cell still disagrees with its quarters after eight cuts, or when the
+  when a density does not integrate to one on the grid within $\max(10^{-6}, 10\,\text{rtol})$,
+  when the outermost pieces hold more than that share of a mass, a misclassification rate or a
+  finite $\int p_j^2/p$, when a cell still disagrees with its quarters after eight cuts, or when the
   cells whose nodes are dropped hold more than the tolerance of a mass or a misclassification
   rate.
 
@@ -1942,12 +1964,13 @@ adapted here.
 | 5 | [P2, appendix B] and [M2] | The paper centres the converted percentiles with Blue Chip forecasts; [M2] uses the Tealbook projections of the two inflation rates (both 2.0 in December 2018, so the step moves nothing). | The shift is an argument. |
 | 6 | [P2, §7.1] and [P] | Of the two December 2007 scenarios with forecast 1.9, [P2] keeps *More room to grow*, [P] *With better export performance*. | Each data module follows its paper. |
 | 7 | [P2, footnote in §7.1] and [P] | [P2] notes that the Outlook-at-Risk did not exist in real time in 2007, and uses the Blackbook and the survey; [P] uses the Outlook-at-Risk for that date. | None needed. |
-| 8 | [M2], `AGLW_CutScen` | Scenarios are dropped when the rounded absolute difference from the baseline, or from another scenario, is at most 0.05 in one variable; in several variables when the sum over variables is at most 0.1. *Lower oil prices* $(2.4, 1.9)$ against the baseline $(2.4, 2.0)$ is exactly at 0.1 and is dropped, so the rule rests on how 0.1 is rounded. | No automatic rule; `redundant` reports pairs by EMR ([§6.4](#64-redundant-scenarios)). That pair has EMR 0.4979: not flagged at the default tolerance, flagged at $5\times10^{-3}$. |
+| 8 | [M2], `AGLW_CutScen`, and `AGLW_Multiivariate_v1.m` | A scenario is flagged in a variable when its forecast, rounded to two decimals, is within 0.05 of the baseline's or of an earlier scenario's; in one variable that flag drops it. In several variables it is dropped when it is flagged in every variable *and* its distances from the baseline, summed over the variables and rounded to one decimal, are at most 0.1 (`kj=find(sum([exc excJ],2)==nV+1)`). *Lower oil prices* $(2.4, 1.9)$ is flagged in growth by the baseline (2.4), in inflation only because *Financial-based recession* also forecasts 1.9 (the baseline has 2.0), and on the sum, at 0.1. With that scenario's inflation at 1.8 it would be kept, its distance from the baseline unchanged; so are $(2.4, 2.1)$ and $(2.5, 2.0)$, also 0.1 away. | No automatic rule; `redundant` reports pairs by EMR ([§6.4](#64-redundant-scenarios)). That pair has EMR 0.4979: not flagged at the default tolerance, flagged at $5\times10^{-3}$. |
 | 9 | [M2], backstop | With `Backstop = true` (never, in the published tables) the backstop is a skew-t *fitted* to the three percentiles (min P15, median P50, max P85), symmetric with $\nu=50$, not a tilt of the baseline as in [P]. | Tilt, as in [§7](#7-backstop-scenario); variable by variable for several. |
-| 10 | [M2], copula density | Normal scores clamped to $\pm 8$; distribution function by `pskt`. | Scores from log tail probabilities ([§12.4](#124-several-variables-marginals-and-a-gaussian-copula)). |
+| 10 | [M2], copula density | Normal scores clamped to $\pm 8$; distribution function by `pskt`. That function (twice `mvtcdf`) has an absolute error of about $10^{-16}$ and is not monotone in the far tails of the marginals with $\nu=50$ (0 at $-45$, $-30$ and $-15$, $5.6\times10^{-17}$ at $-60$, where the truth is $10^{-17}$ to $10^{-55}$): beyond $\vert z\vert=8$ the clamp hides it, and it matters only for $7.5\lesssim\vert z\vert<8$, about $5\times10^{-5}$ in log density. The sampler's `qskt(normcdf(z))` saturates (105104.63 for 110282.74 at $z=8$, Inf at 8.5). On $2\times10^4$ joint draws the weights differ only where $\vert z\vert>8$, with a share below $10^{-13}$, and ESS and EMR agree to six digits *(own check)*. | Scores from log tail probabilities ([§12.4](#124-several-variables-marginals-and-a-gaussian-copula)). |
 | 11 | [M2] | No random seed; an option for a t copula for the reference, estimated from the model draws and not used in the published results (file names carry `_n_`, the normal copula). | Gaussian copula only. |
-| 12 | [M2], effective sample size | `100/(nd*sum(w.^2))` with normalised weights: the estimator (8.4), whose bias is discussed in [§10.5](#105-check-of-table-4-by-deterministic-quadrature). | Exact integrals by quadrature; the sample estimator on draws. |
+| 12 | [M2], effective sample size | `100/(nd*sum(w.^2))` with normalised weights: the estimator (8.2), whose bias is discussed in [§10.5](#105-check-of-table-4-by-deterministic-quadrature). | Exact integrals by quadrature; the sample estimator on draws. |
 | 13 | [P2, Figures 4, 6 and 9] and [M2] | The figures draw the synthesis with the maximum-likelihood weights $\hat\alpha$ (`alphaS` in the three scripts), while the tables and the text report the posterior mode $\alpha^*$. The published curves equal the maximum-likelihood mixture of the package to $4\times10^{-5}$ *(own check)*. Against the Tealbook reference of 2018 those weights are all on the baseline, so the synthesis drawn in Figure 6 is the baseline; the posterior-mode mixture peaks at 0.301 instead of 0.308. | `scripts/risks_figures.jl` draws the maximum-likelihood mixture, as the figures do. |
+| 14 | [P2, Figures 8 and 9] and [M2], `ML_contourf3`, `ML_contourf4` | The regions of highest density hold their probability of the mass *inside the plotting box*: the cumulative mass on a $201\times201$ grid is normalised by its total over the box, the floor and ceiling of the pooled 1st and 99th percentiles, $((-3, 7), (0, 4))$ for December 2018, which holds 0.970 of the reference. The published 5, 25, 50, 75 and 95% regions hold 4.9, 24.3, 48.5, 72.8 and 92.2% of the distribution; that rule reproduces their extents to 0.01–0.03 *(own check)*. | Regions of the stated probability of the whole distribution, as the captions say: the outer region of the reference spans growth from $-3.44$ to $7.00$, the paper's from $-2.52$ to $6.26$. |
 
 ---
 

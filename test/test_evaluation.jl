@@ -514,7 +514,11 @@ end
     @test sum(design.β) ≈ design.refmass atol = 1e-12
     @test captured_mass(design) ≈ ones(3) atol = 1e-9
     @test vec(sum(design.M; dims = 1)) ≈ captured_mass(design) atol = 1e-12
-    @test captured_mass(design) !== design.mass          # a copy, not the field
+    # A copy, not the field: changing it leaves the design as it was.
+    copied = captured_mass(design)
+    @test copied == design.captured && copied !== design.captured
+    copied[1] = -1.0
+    @test design.captured[1] ≈ 1 atol = 1e-9
 
     # Cross moments: symmetric, equal to M' diag(1/β) M when the far tails carry nothing, and
     # consistent with the Cauchy–Schwarz inequality that keeps the ESS below one.

@@ -232,9 +232,12 @@ How many of the published numbers `values` reproduces: to the printed digit, wit
 the last printed digit, further away.
 
 The distance is that between the published number and the unrounded value. "To the printed
-digit" is half a unit of the last printed digit or less, so that the published number is the
-value rounded; "within one unit" is one unit or less. The same rule counts the tables of the
-second paper, in `scripts/replicate_risks.jl`.
+digit" is half a unit of the last printed digit or less, ties included (with a margin of 1e-9 of
+a unit for the rounding of the arithmetic), so that the published number is the value rounded
+one way or the other: an unrounded input such as the median 0.95 counts as reproducing a
+printed 0.9 as well as a 1.0. "Within one unit" is one unit or less. Inputs reproduced by
+construction (scenario medians, bands) are counted with the rest. The same rule counts the
+tables of the second paper, in `scripts/replicate_risks.jl`.
 """
 function agreement(published, values)
     counts = [0, 0, 0]

@@ -123,7 +123,8 @@ julia +1.10 --project=. -e 'using Pkg; Pkg.test()'           # the oldest suppor
 ```
 
 Tests are `@testitem`s (TestItems + TestItemRunner) in `test/test_*.jl`; `test/runtests.jl` applies the
-`TI_TAGS` / `TI_NAME` filters. `JuliaTestItems.toml`, at the root, restricts discovery to `test/`:
+`TI_TAGS` / `TI_NAME` filters, and stops with an error when `TI_TAGS` names a tag no item has
+or nothing matches (a typo used to pass with no tests run). `JuliaTestItems.toml`, at the root, restricts discovery to `test/`:
 the runner reads every test snippet and module it finds before it filters the items, so without
 it those of a worktree under `.claude/` would replace ours (same names). It needs TestItemRunner
 1.3, where the worktree's own copy of the file cannot widen it; a test item runs a mock package
@@ -230,7 +231,9 @@ line by line. Its known quirks are listed in methodology §11, those of [M2] in 
    densities by **entropic tilting** of the baseline. For percentile regions the tilt has a closed
    form: the baseline rescaled piecewise so that each region carries its target probability.
 3. The **backstop** is a tilt of the baseline to (median of the scenario P50s, min of their P15s, max
-   of their P85s).
+   of their P85s). For a single median tilt (or three whose middle one is the widest) it is that
+   scenario again; `synthesize` keeps it and warns (`_warn_copied_backstop`: identical columns
+   of the design), as the author decided on 7 December 2026, and methodology §7 says why.
 4. Concordance: `π(α) = ∫ f p / (f + p) ∈ (0, 0.5]` (EMR), plus importance-sampling ESS;
    `100 − ESS` of the synthesis is the scenario-set incompleteness measure.
 5. Weights: maximise `log π(α) + ε Σ log α_j` on the simplex, with `α_0 ≥ α_j` in all published
@@ -258,7 +261,10 @@ Facts that are easy to get wrong:
   The degrees of freedom are well identified for the Outlook-at-Risk references (two-decimal
   percentiles, ν̂ ≈ 3.0–3.4) and weakly for the Tealbook reference (one decimal, ends at the bound
   50). Near zero the shape is weakly identified too; `fit_skewt` returns exactly 0 when that fits
-  as well.
+  as well, and the bound ±30 when the search stops next to it and the bound fits as well (it
+  stopped at −29.999998 with `at_bound` empty). `dof_interval` holds the degrees of freedom
+  within `tolerance`, or within `tolerance` of the best fit when the best misses it: with the
+  first rule alone the Tealbook reference of 2018 had (50, 50), now (20, 50).
 - `fit_skewt` names its parameters in ASCII (`location`, `scale`, `shape`, `dof`) and returns a
   `SkewTFit`; the distribution is `.distribution`. Its search (`_levenberg_marquardt`) holds a
   variable on a bound whose gradient points outward and solves the step for the other, and
@@ -361,9 +367,10 @@ Facts that are easy to get wrong:
   the jump.
 - `mean`, `var`, `skewness`, `kurtosis` of `PercentileTilt` and `ScoreTilt` are computed by
   quadrature (`src/distributions/moments.jl`; `test/test_moments.jl`), with the conventions of
-  Distributions.jl when a moment does not exist (`NaN`; `Inf` for a variance with a finite mean
-  and for a kurtosis with a finite variance). Three things there are not optional: the tails are
-  integrated in the logarithm of the outcome (in the outcome itself the variance of a Student-t
+  the Student-t of Distributions.jl, whatever the baseline, when a moment does not exist (`NaN`;
+  `Inf` for a variance with a finite mean and for a kurtosis with a finite variance). Three
+  things there are not optional: the tails are integrated in the logarithm of the outcome (in
+  the outcome itself the variance of a Student-t
   with 2.05 degrees of freedom came out 16% low); density times power is formed in logs (the
   density underflows long before the product does); and what lies beyond 1e140 is added from the
   rate of decay there (densities square the outcome, so they return zero beyond 1e154 — 70% of
@@ -404,9 +411,13 @@ Facts that are easy to get wrong:
     tail of 1e-300 refused `floor` on Gamma(2, 1) for its thousand steps.
 - The methodology page of the site is `docs/method/methodology.md`, converted by
   `docs/make.jl` at build time (`docs/src/methodology.md` is generated and ignored). Keep its
-  display formulas between double dollar signs on their own, its tables free of blank lines
-  between rows, and its section links in GitHub's anchor form; a link to a section that does
-  not exist stops the build. `[text](@ref)` to a heading that occurs on two pages (Plots,
+  display formulas between double dollar signs on lines of their own (a formula on the line of
+  its dollar signs showed as inline code, "math\pi_{pf}=…", and now stops the build), its
+  tables free of blank lines between rows, and its section links in GitHub's anchor form; a
+  link to a section that does not exist stops the build. Inline math that opens a paragraph or
+  a list item is a display formula to Julia's Markdown, which splits the sentence: `make.jl`
+  writes it as ``` ``x`` ``` on those lines only (the built page has as many math blocks as the
+  text has `$$` pairs). `[text](@ref)` to a heading that occurs on two pages (Plots,
   Scenarios) fails: link to the file instead.
 - In an `@example` block of the docs a figure is shown by ending the block with it; the
   examples run at every build, so keep them fast (no `MonteCarlo(10^6)`).
@@ -433,7 +444,8 @@ Facts that are easy to get wrong:
   result for a component heavier-tailed than the reference.
 - The IS% column of the paper's Table 5 (Tealbook reference) is not a target for quadrature: the
   published Monte Carlo ESS is biased upwards there (baseline: 77.7 published, 67.8 exact with the
-  fitted densities, 74–80 from the paper's estimator on the same densities; methodology §10.5).
+  fitted densities, mostly 74–80 and as low as 60 from the paper's estimator on the same
+  densities, which has a long lower tail; methodology §10.5).
   EMR and weights of that table are targets and agree. That ESS is also very sensitive to the
   reference scale (49% at 1.10, 82% at 1.20), which is why one-decimal parameters give 40–50%.
 - The weight optimiser is an active-set Newton method, not the barrier method first planned. Three
@@ -492,10 +504,13 @@ Facts that are easy to get wrong:
   the reference, or with mass outside its support, gives a plausible number. The tests in
   `test/test_montecarlo.jl` ("what a sample cannot see") pin these cases; they are documented
   pitfalls, not bugs to fix in the evaluator.
-- Quadrature returns a huge finite cross moment (ESS about 1e-283), not `Inf`, when `∫ p_j²/p`
-  diverges as a power at a finite end of the support; only divergence in an infinite tail gives
-  exactly 0. A logarithmic divergence there (Beta(0.5, 2) against a normal, near 0) gives a
-  plausible-looking ESS, 0.004, with `converged = false`.
+- When `∫ p_j²/p` diverges at a finite end of the support quadrature does not see it, and gives
+  one of three: an ESS of exactly 0 when the first pass already overflows (Gamma(0.7, 1.5)
+  against LogNormal(0, 0.6)); a huge finite cross moment, ESS about 1e-283, with
+  `converged = true`; or, for a small power or a logarithm, a plausible-looking ESS with
+  `converged = false` (Uniform(0, 1) against Beta(2, 2): 0.061; Beta(0.5, 2) against a normal:
+  0.004). Only divergence in an infinite tail is detected as such. The `ess` docstring lists
+  the three; keep it in step.
 - A new distribution type with jumps or a nested baseline needs a `_mesh_points!` method in
   `src/evaluation/quadrature.jl` (see the one for `PercentileTilt`), or quadrature will find the
   jumps the slow way. `location_shift` of anything but a skew-t returns Distributions'
@@ -606,7 +621,8 @@ And for the second paper:
   those that hold something on each side: the test on the outermost pieces needs the true
   outermost ones (without it an exact design had `converged = false`). `converged = false` when a cell cannot be
   resolved in eight cuts, when the dropped cells hold more than rtol of a total, when a mass is
-  not 1 to 1e-6, or when the outermost pieces hold a share of a mass or a rate. On the joint
+  not 1 to max(1e-6, 10 rtol) (with 1e-6 alone a coarse `rtol` was flagged: masses 3.8e-6
+  off at 1e-4), or when the outermost pieces hold that share of a mass or a rate. On the joint
   panel of [P2] no cell is cut but most are compared: the design takes 0.31 s instead of 0.13 s.
   `converged = true` does not bound the error of the whole at strong correlation: each cell is
   held to rtol of a first-pass total, and across the ridge a converged rate is up to 3.5e-8 off
@@ -615,7 +631,8 @@ And for the second paper:
 - Quadrature for joint distributions is for two variables and for distributions built on a
   copula (and mixtures of them); anything else, and three or more variables, goes to
   `MonteCarlo`, and the error message says so. Sample ESS on few draws is noisy (70.2 exact,
-  65.8 on 2×10⁴ draws for one component) while the weights are within 0.002.
+  65.8 on 2×10⁴ draws for one component) while the weights are typically within 0.003 of the
+  grid's and 0.01 at worst (over 30 seeds; the docs example, `Xoshiro(1)`, 0.008).
 - A closure that captures a variable assigned in two branches is boxed, and every call
   allocates: `SkewT`'s `_loglower` was eight times slower for that reason until its two
   integrals were moved to functions of their own. The same care applies in `grid.jl`, where

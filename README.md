@@ -186,7 +186,7 @@ Scenario("Credit crunch"; percentiles = [0.15, 0.5, 0.85] => [-1.6, -0.35, 0.9])
 Scenario("Model B", Normal(1.2, 1.5))                             # a full predictive density
 Scenario("Deep recession"; score = y -> y < 0, target = 0.8)      # an expected value: here a probability
 Scenario("Credit crunch"; mean = -0.35)                           # a point forecast, taken as the mean
-Scenario("Credit crunch"; median = -0.35, method = :shift)        # the baseline moved, not tilted (on main)
+Scenario("Credit crunch"; median = -0.35, method = :shift)        # the baseline moved, not tilted
 ```
 
 **Entropic tilting.** A scenario known by a few percentiles gets the density closest to the baseline
@@ -256,7 +256,7 @@ published percentiles, and reports how well they determine it.
 fit = fit_skewt([0.10, 0.25, 0.50, 0.75, 0.90] => [-1.69, 0.23, 1.84, 3.31, 4.80])
 fit.distribution                         # SkewT(2.68, 2.17, -0.51, 3.39)
 fit.rmse                                 # 0.0009: the five percentiles are reproduced to the third decimal
-fit.dof_interval                         # degrees of freedom that fit within the tolerance: tails identified?
+fit.dof_interval                         # degrees of freedom that fit about as well: tails identified?
 
 fit_skewt([0.15, 0.5, 0.85] => [1.2, 2.4, 3.9]; fixed = (dof = 50,))    # near-normal tails, skewed if the interval is
 fit_skewt(probs => values; fixed = (shape = 0, dof = Inf))              # a normal distribution

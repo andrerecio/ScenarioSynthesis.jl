@@ -310,6 +310,39 @@ code written for the one before.
   one whose smallest eigenvalue is below 1e-10, in two variables a correlation beyond
   ±(1 − 1e-10). Ninety of two hundred random singular 3×3 matrices were accepted, as their
   Cholesky factorisation succeeded on rounding, and the densities that followed were meaningless.
+- **`synthesize` warns when the backstop is one of the scenarios again.** A scenario tilted on
+  its median, or on a band at the 15th and 85th percentiles, is the tilt of the baseline to its
+  own three percentiles, and so is the backstop built from it alone (or from three scenarios
+  whose middle one is also the widest). The mixture then held the same density twice, each copy
+  capped by the baseline's weight but not their sum, and a weight on the backstop said nothing
+  about the scenarios. The backstop is kept, and the warning names the scenario it copies
+  (methodology §7).
+- **`fit_skewt` puts the shape on its bound when the bound fits as well.** Next to ±30 the
+  objective can be flat to rounding, and the search stopped at −29.999998 with `at_bound`
+  empty. **`dof_interval` no longer collapses when the best fit misses the tolerance**: it held
+  the degrees of freedom whose residual is within `tolerance`, so a best fit outside it gave its
+  own alone, (50, 50) for the Tealbook reference of December 2018, which read as sharp
+  identification of a flat profile. It now holds those within `tolerance` of the best fit in that case, (20, 50)
+  there; where the best fit is within the tolerance nothing changes.
+- **The two-variable grid accepts a coarse `rtol`.** It required every mass to be 1 within 1e-6
+  whatever `rtol` was, and flagged designs at `rtol = 1e-4` whose masses were 4e-6 off. The
+  limit is now the larger of 1e-6 and ten times `rtol`.
+- **The test suite refuses a selection that runs nothing.** `TI_TAGS` naming a tag no test item
+  has (a typo) and filters that match no item now stop the run with an error, which lists the
+  tags; before, the run passed with no tests.
+- **Documentation.** Among the corrections: the effective sample size by quadrature when
+  `∫ p_j²/p` diverges at a finite end of the support has three outcomes, which the `ess`
+  docstring now lists, with the advice to check `converged`; the EMR of a design is accurate to
+  `rtol` in absolute terms, not relative to itself; the error of `MonteCarlo`'s EMR grows as a
+  component's effective sample size falls; `Quadrature` covers two variables on a copula too;
+  the example of `tilt` gives the numbers the code gives; the display formulas (3.2)–(3.4) of
+  the methodology page, which the site showed as code, and five sentences that it split at an
+  opening formula, are fixed, and the build now stops on the first kind; the methodology lists
+  more quirks of the authors' code (the regions of [P2]'s joint figures hold their probability
+  of the plotting box only, the redundancy rules of both papers, the skew-normal branch, the
+  copula's far tails, the conditional forecast with several draws); bvar.md corrects what it
+  said of the authors' sampler, normalising constant and normal equations, and the numbers of
+  its §12.1 and §12.3.
 
 ## 0.3.0 — 2026-12-03
 
