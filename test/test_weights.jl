@@ -488,6 +488,14 @@ end
     @test_throws ArgumentError synthesis_weights(design; epsilon = -0.1)
     @test_throws ArgumentError synthesis_weights(design; epsilon = NaN)
     @test_throws ArgumentError synthesis_weights(design; epsilon = Inf)
+    # Weights of the order of epsilon must square: with 1e-300 the smallest one shrank a
+    # hundredfold a step until its square underflowed, and the search ended with a NaN residual
+    # and the other weights wrong. 1e-150 is the smallest accepted, and it converges.
+    @test_throws "epsilon = 0 for the maximum-likelihood" synthesis_weights(design; epsilon = 1e-300)
+    @test_throws ArgumentError synthesis_weights(design; epsilon = 9e-151)
+    @test synthesis_weights(design; epsilon = 1e-150).converged
+    @test_throws ArgumentError synthesize(Normal(), Normal(0.2, 1.1), [Scenario("a", Normal(0.9, 0.8))];
+                                          backstop = false, epsilon = 1e-200)
     @test_throws ArgumentError synthesis_weights(design; baseline = 0)
     @test_throws ArgumentError synthesis_weights(design; baseline = 5)
     @test_throws ArgumentError synthesis_weights(design; maxiter = 0)

@@ -70,6 +70,23 @@ end
     @test logpdf(d, Inf) == -Inf
     @test isnan(pdf(d, NaN))
     @test isfinite(logpdf(SkewT(0, 1, 2, 50), -1.0e150))
+
+    # Large ν, towards the skew-normal: the Student-t density of StatsFuns subtracts two log-gamma
+    # values and lost a digit for every factor of ten in ν beyond about 1e5 (at 1e15 the density
+    # at 0 was e²; at 1e14 it integrated to 1.18). The difference from ν = Inf is below 15/ν here.
+    for ν in (1e6, 1e10, 1e14, 1e15), z in (-2.0, 0.0, 1.5)
+        @test pdf(SkewT(0, 1, 1, ν), z) ≈ pdf(SkewT(0, 1, 1), z) rtol = 20 / ν + 1e-13
+    end
+    @test quadgk(x -> pdf(SkewT(0, 1, 1, 1e14), x), -Inf, 0, Inf; rtol = 1e-11)[1] ≈ 1 rtol = 1e-9
+    # Far on the light side of a large shape the Student-t c.d.f. in the density underflowed with
+    # ν = 1e4 (it was -Inf from 1e4 to 1e6 at α = 50, z = -1): it agrees with the distribution
+    # function, a different integral.
+    for (α, ν, z) in ((50.0, 1e4, -1.0), (50.0, 1e6, -1.0), (5.0, 40.0, -30.0))
+        heavy = SkewT(0, 1, α, ν)
+        L = logcdf(heavy, z)
+        @test isfinite(logpdf(heavy, z)) && isfinite(L)
+        @test quadgk(x -> exp(logpdf(heavy, x) - L), -Inf, 1.01z, z; rtol = 1e-12)[1] ≈ 1 rtol = 1e-9
+    end
 end
 
 @testitem "SkewT: distribution function" tags = [:skewt] setup = [SkewTSetup] begin
@@ -106,8 +123,10 @@ end
             # log(F) through whichever of F and 1 − F is the small one.
             logF = cdf(d, x) <= 0.5 ? log(cdf(d, x)) : log1p(-ccdf(d, x))
             logS = ccdf(d, x) <= 0.5 ? log(ccdf(d, x)) : log1p(-cdf(d, x))
-            @test logcdf(d, x) ≈ logF rtol = 1e-11
-            @test logccdf(d, x) ≈ logS rtol = 1e-11
+            # Where the probability underflows (the light tail of α = -4, ν = Inf at 40) its
+            # logarithm is still finite, below that of the smallest number; tested further down.
+            isfinite(logF) ? (@test logcdf(d, x) ≈ logF rtol = 1e-11) : (@test -Inf < logcdf(d, x) < log(floatmin()))
+            isfinite(logS) ? (@test logccdf(d, x) ≈ logS rtol = 1e-11) : (@test -Inf < logccdf(d, x) < log(floatmin()))
         end
         # Monotone.
         xs = range(-30, 30; length = 61)
@@ -132,6 +151,38 @@ end
         # Direct integral of the density over the tail, mapped to a finite interval.
         standard = SkewT(0, 1, α, ν)
         @test cdf(standard, z) ≈ quadgk(u -> pdf(standard, -1 / u) / u^2, 0, -1 / z; rtol = 1e-13)[1] rtol = 1e-12
+    end
+
+    # Where the integrand of (5.4) peaks far below one: the light lower tail of a positive shape,
+    # and, far out, the heavy one of a negative shape, where the peak is narrower than the first
+    # nodes of a quadrature in φ. Both gave -Inf. Against (5.4) integrated in BigFloat, where
+    # nothing underflows, with the peak at max(α, 0) as a breakpoint; and against the normal tail
+    # for α < 0, which is the skew-normal's to within 2Φ(αz) → 2 there.
+    function bigtail(z, α)
+        z, α = big(z), big(α)
+        I = quadgk(u -> exp(-z^2 * u^2 / 2) / (1 + u^2), α, max(α, 0), max(α, 0) + 1, big(Inf); rtol = 1e-25)[1]
+        return Float64(-z^2 / 2 + log(I / π))
+    end
+    for (α, z) in ((5.0, -8.0), (2.0, -25.0), (0.5, -95.0), (50.0, -2.0), (-2.0, -40.0))
+        @test logcdf(SkewT(0, 1, α), z) ≈ bigtail(z, α) rtol = 1e-14
+    end
+    @test logcdf(SkewT(0, 1, -2.0), -1500.0) ≈ log(2) + log(cdf(Normal(), big(-1500.0))) rtol = 1e-14
+    @test logccdf(SkewT(0, 1, -5.0), 8.0) ≈ bigtail(-8.0, 5.0) rtol = 1e-14
+    for ν in (3.4, 1e4)
+        light = SkewT(0, 1, 5.0, ν)
+        z = -60.0 / sqrt(1 + 1 / ν)
+        L = logcdf(light, z)
+        @test isfinite(L)
+        @test quadgk(x -> exp(logpdf(light, x) - L), -Inf, 1.01z, z; rtol = 1e-12)[1] ≈ 1 rtol = 1e-9
+    end
+
+    # Near the location the distribution function moves with the density. The integral (5.4)
+    # misses the change of its integrand near u = 1/√c there: it was flat within about 5e-8 of
+    # the location (0.49999999999999295 at -1e-8 for ν = 3, against 0.499999996324474).
+    @test cdf(SkewT(0, 1, 0, 3.0), -1e-8) ≈ cdf(TDist(3.0), -1e-8) rtol = 1e-15
+    for (α, ν) in CASES, δ in (-1e-9, -1e-10, 1e-10, 1e-9)
+        near = SkewT(0, 1, α, ν)
+        @test cdf(near, δ) ≈ cdf(near, 0.0) + pdf(near, 0.0) * δ atol = 4e-16
     end
 
     # Published parameters of the paper (Table 3): the NY Fed reference for December 2007 puts
@@ -197,6 +248,19 @@ end
         @test S._solve_quantile(log(p), α, ν, exact - 9.0, exact - 0.5) ≈ exact rtol = 1e-11
     end
 
+    # Near the probability of the location: the quantile stopped at the edge of the flat stretch
+    # of the distribution function (2.05e-8 for 2.7e-10 at F(0) + 1e-10).
+    for (α, ν) in CASES
+        d0 = SkewT(0, 1, α, ν)
+        F0, f0 = cdf(d0, 0.0), pdf(d0, 0.0)
+        for δ in (-1e-10, 1e-10)
+            p = F0 + δ
+            @test quantile(d0, p) ≈ (p - F0) / f0 rtol = 1e-6
+        end
+    end
+    # The median of a shape of 1e-8: P(Z ≤ 0) is 1/2 − atan(α)/π, and the density there t_ν(0).
+    @test median(SkewT(0, 1, 1e-8, 50)) ≈ atan(1e-8) / π / pdf(TDist(50), 0) rtol = 1e-6
+
     @test_throws DomainError quantile(d, -0.1)
     @test_throws DomainError quantile(d, 1.1)
     @test_throws DomainError quantile(d, NaN)
@@ -242,6 +306,14 @@ end
     @test isnan(skewness(SkewT(0, 1, 1, 3))) && isfinite(skewness(SkewT(0, 1, 1, 3.01)))
     @test isnan(kurtosis(SkewT(0, 1, 1, 2))) && kurtosis(SkewT(0, 1, 1, 4)) == Inf
     @test var(TDist(1.5)) == var(SkewT(0, 1, 0, 1.5)) && isnan(var(TDist(1.0)))
+
+    # Large ν, towards the skew-normal, about 1/ν away. The constant b_ν was a difference of
+    # log-gamma values: at ν = 1e15 the mean was 1.42 for 0.564, the variance -1.02.
+    for ν in (1e6, 1e10, 1e12, 1e15)
+        @test mean(SkewT(0, 1, 1, ν)) ≈ mean(SkewT(0, 1, 1)) rtol = 1 / ν + 1e-14
+        @test var(SkewT(0, 1, 1, ν)) ≈ var(SkewT(0, 1, 1)) rtol = 4 / ν + 1e-14
+        @test skewness(SkewT(0, 1, 1, ν)) ≈ skewness(SkewT(0, 1, 1)) rtol = 20 / ν + 1e-12
+    end
 end
 
 @testitem "SkewT: sampling" tags = [:skewt] setup = [SkewTSetup] begin
@@ -324,13 +396,21 @@ end
     @test rand(StableRNG(3), GaussianCopulaDistribution([d, other], 0.4), 5) ==
           rand(StableRNG(3), GaussianCopulaDistribution([d64, other], 0.4), 5)
 
-    # BigFloat: the distribution function, the moments and draws work, and with ν = Inf every
-    # function of the distribution; the density and the quantiles of a finite ν need a Student-t
-    # function that StatsFuns has only for Float32 and Float64 (the docstring says so). The
+    # BigFloat: the distribution function, the density, the moments and draws work, and with
+    # ν = Inf every function of the distribution; the quantiles of a finite ν need the Student-t
+    # quantile function, which StatsFuns 2 has only for Float32 and Float64 (the docstring says
+    # so). StatsFuns 1, which the bounds allow, has it in Float64 through Rmath, and the quantile
+    # is then found in BigFloat. The density takes the Student-t c.d.f. from the skew-t's own with α = 0. The
     # distribution function is computed to the same relative tolerance, 1e-13, whatever the type.
     b = SkewT(big(0.4), big(1.3), big(1.0), big(5.0))
     @test cdf(b, big(0.5)) isa BigFloat
     @test cdf(b, big(0.5)) ≈ cdf(SkewT(0.4, 1.3, 1.0, 5.0), 0.5) rtol = 1e-12
+    for x in (-3.0, 0.4, 0.400001, 2.0)
+        @test pdf(b, big(x)) isa BigFloat
+        @test pdf(b, big(x)) ≈ pdf(SkewT(0.4, 1.3, 1.0, 5.0), x) rtol = 1e-12
+    end
+    q = try quantile(b, big(0.3)) catch problem; problem end
+    @test q isa MethodError || (q isa BigFloat && abs(cdf(b, q) - big(0.3)) < 1e-40)
     @test mean(b) isa BigFloat && rand(StableRNG(1), b) isa BigFloat
     n = SkewT(big(0.4), big(1.3), big(1.0))
     @test n isa SkewT{BigFloat}

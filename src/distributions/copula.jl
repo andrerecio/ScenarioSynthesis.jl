@@ -5,7 +5,9 @@
 
 Joint distribution of several variables with the given `marginals` (continuous univariate
 distributions, one for each variable) tied together by a Gaussian copula with the given
-`correlation`: a matrix, or a single number for two variables.
+`correlation`: a matrix, or a single number for two variables. Its smallest eigenvalue must be at
+least `1e-10` (in two variables, `|ρ| ≤ 1 − 1e-10`): a correlation of variables that are linearly
+dependent, or nearly, is refused.
 
 Each variable keeps exactly its marginal distribution, whatever the correlation. The dependence
 is that of a normal vector: with `z` normal with unit variances and correlations `correlation`,
@@ -57,15 +59,26 @@ struct GaussianCopulaDistribution <: Distributions.ContinuousMultivariateDistrib
         for i in 1:d
             R[i, i] = 1.0
         end
-        C = cholesky(Symmetric(R); check = false)
-        issuccess(C) ||
-            throw(ArgumentError("the correlation matrix must be positive definite"))
+        # Positive definite with a margin. Whether a Cholesky factor exists decides nothing for a
+        # matrix of rank below d: rounding made about half of them pass, with a log determinant
+        # near -35 and a density of +14.6 at the origin and -1e11 a hundredth away from the
+        # subspace. The smallest eigenvalue does not depend on the order of the variables; in two
+        # it is 1 - |ρ|.
+        λ = eigmin(Symmetric(R))
+        λ >= _MIN_EIGENVALUE ||
+            throw(ArgumentError("the correlation matrix must be positive definite, with a smallest " *
+                                "eigenvalue of at least $_MIN_EIGENVALUE (in two variables, |ρ| up " *
+                                "to 1 - $_MIN_EIGENVALUE); got $λ: the variables are linearly " *
+                                "dependent, or nearly"))
+        C = cholesky(Symmetric(R))
         L = Matrix(C.L)
         form = inv(Symmetric(R)) - I
         return new(collect(ContinuousUnivariateDistribution, marginals), R, L, Matrix(form),
                    2 * sum(log, diag(L)))
     end
 end
+
+const _MIN_EIGENVALUE = 1.0e-10   # smallest eigenvalue of a correlation matrix
 
 function GaussianCopulaDistribution(marginals::AbstractVector, correlation::Real)
     length(marginals) == 2 ||

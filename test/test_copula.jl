@@ -101,6 +101,26 @@ end
     @test_throws ArgumentError GaussianCopulaDistribution([Normal(), Normal()], [1.0 1.0; 1.0 1.0])
     @test_throws ArgumentError GaussianCopulaDistribution([Normal(), Poisson(2.0)], 0.5)
     @test_throws ArgumentError GaussianCopulaDistribution(Normal[], zeros(0, 0))
+
+    # Correlations of three variables that depend on two: rounding let about half of them through
+    # a Cholesky factor, with a density of +14.6 at the origin. None passes the smallest
+    # eigenvalue, whatever the rounding; in two variables the margin is |ρ| ≤ 1 - 1e-10.
+    rng = StableRNG(18)
+    singular = map(1:100) do _
+        A = randn(rng, 3, 2)
+        S = A * A'
+        return S ./ sqrt.(diag(S) * diag(S)')
+    end
+    refused(ρ) = try
+        GaussianCopulaDistribution([Normal(), Normal(), Normal()], ρ)
+        false
+    catch err
+        err isa ArgumentError && occursin("smallest eigenvalue", err.msg)
+    end
+    @test all(refused, singular)
+    @test_throws "linearly dependent" GaussianCopulaDistribution([Normal(), Normal()], 1 - 1e-11)
+    @test GaussianCopulaDistribution([Normal(), Normal()], 1 - 1e-9).correlation[1, 2] == 1 - 1e-9
+    @test GaussianCopulaDistribution([Normal(), Normal()], -0.9999).logdet ≈ log(1 - 0.9999^2)
 end
 
 @testitem "Joint: quadrature in two variables against closed forms" tags = [:copula, :joint, :evaluation] setup = [JointSetup] begin
@@ -131,6 +151,15 @@ end
     @test ess(thin, heavy) == 0
     @test 0.3 < emr(thin, heavy) < 0.5
     @test 0.3 < ess(heavy, thin) < 1
+    # A component a little wider than the reference: ∫ p_j² / p lies beyond the reference's mass,
+    # and the outermost piece used for the axis held 2.9e-5 of it, a share of an integral that had
+    # converged (1.2e-17 on the next piece out). The design was flagged although it was exact.
+    narrow = GaussianCopulaDistribution([Normal(), Normal(0.025, 0.004)], 0.0)
+    wide = GaussianCopulaDistribution([Normal(), Normal(0.027, 0.0055)], 0.0)
+    exact = @test_logs discretize(narrow, [wide])
+    @test exact.converged
+    v = 2 * 0.004^2 - 0.0055^2
+    @test exact.C[1, 1] ≈ 0.004^2 / (0.0055 * sqrt(v)) * exp(0.002^2 / v) rtol = 1e-9
     # The two-density forms take joint distributions too.
     @test ess(NORMALS, moved) == ess(design, 1)
     @test emr(NORMALS, moved) == emr(design, 1)

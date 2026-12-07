@@ -231,11 +231,34 @@ constraint on/off cost nothing once the masses exist.
 
 **As built (M1, `src/distributions/skewt.jl`).**
 
-- The c.d.f. integral (5.4) is evaluated after the substitution $\varphi=\pi/2-\theta$ and with the
-  factor $(1+z^2/\nu)^{-\nu/2}$ taken out and kept in logs:
-  $P(Z\le z)=(1+z^2/\nu)^{-\nu/2}\,\pi^{-1}\int_0^{\bar\varphi}(1+c\cot^2\varphi)^{-\nu/2}d\varphi$ with
-  $c=z^2/(\nu+z^2)$, $\bar\varphi=\pi/2-\arctan\alpha$. The integrand lies in $[0,1]$; `logcdf` and
-  `logccdf` stay finite hundreds of log-units into the tails. The upper tail uses the reflection.
+- The c.d.f. integral (5.4) is evaluated after the substitutions $\varphi=\pi/2-\theta$ and
+  $u=\cot\varphi$, with the factor $(1+z^2/\nu)^{-\nu/2}$ taken out and kept in logs:
+  $P(Z\le z)=(1+z^2/\nu)^{-\nu/2}\,\pi^{-1}\int_\alpha^\infty(1+cu^2)^{-\nu/2}(1+u^2)^{-1}du$ with
+  $c=z^2/(\nu+z^2)$. The integrand is largest at $u^*=\max(\alpha,0)$; it is divided by its value
+  there, which joins the leading factor in logs, and integrated in $s=(u-u^*)/\sigma$, $\sigma$
+  the scale on which it falls off at $u^*$. `logcdf` and `logccdf` are then accurate as far into
+  the tails as the logarithm can be represented. The upper tail uses the reflection.
+  Until December 2026 the integral was taken in $\varphi$, on $[0,\bar\varphi]$ with
+  $\bar\varphi=\pi/2-\arctan\alpha$, and not divided by its peak: on the light side of a skewed
+  distribution the peak, $(1+c\alpha^2)^{-\nu/2}$, underflowed, and $\log P(Z\le-8)$ for
+  $\alpha=5$, $\nu=\infty$, which is $-842$, was $-\infty$ (the first $-\infty$ came at
+  $\log F$ of about $-3630$ for $\alpha=0.5$ and $-735$ for $\alpha=50$); on the heavy side far
+  out the peak, at $\varphi=\pi/2$, was narrower than the first nodes, and $\log P(Z\le-1500)$
+  for $\alpha=-2$, $-1.1\times10^6$, was $-\infty$ too.
+- Within $10^{-5}/(1+|\alpha|)$ of the location the c.d.f. is $P(Z\le0)=\bar\varphi/\pi$ less
+  the integral of the density from $z$ to 0. There the integral above misses the change of its
+  integrand near $u=1/\sqrt c$: until December 2026 the c.d.f. was flat within about $5\times
+  10^{-8}$ of the location ($0.49999999999999295$ at $z=-10^{-8}$ for $\alpha=0$, $\nu=3$,
+  against $0.499999996324474$), and quantiles near $P(Z\le0)$ converged to the edge of the flat
+  stretch ($2.05\times10^{-8}$ for $2.7\times10^{-10}$).
+- The density takes $\log t_\nu$ as $-\log B(\nu/2,1/2)-\tfrac12\log\nu-\tfrac{\nu+1}2\log(1+z^2/\nu)$,
+  and the constant of the moments as $b_\nu=\sqrt\nu\,B(\frac{\nu-1}2,\frac12)/\pi$. Both were
+  differences of log-gamma values (StatsFuns' `tdistlogpdf` for the first), which lose a digit
+  for every factor of ten in $\nu$ beyond about $10^5$: until December 2026 the density at
+  $\nu=10^{14}$ integrated to 1.18, and at $10^{15}$ the mean of $\alpha=1$ was 1.42 for 0.564
+  and the variance $-1.02$. Where `tdistlogcdf` of StatsFuns in the density is below $-600$, near
+  its underflow (it was $-\infty$ at $\alpha=50$, $z=-1$ for $\nu$ from $10^4$ to $10^6$), the
+  Student-$t$ c.d.f. is the skew-$t$'s own with $\alpha=0$.
 - The quantile is Newton on $\log F(x)-\log p$ (not on $F$: far better conditioned in the tails),
   with bisection as safeguard, solved on the smaller tail. If the half-$t$ bracket turns out not to
   contain the root it is widened and the solve repeated. The library's $T_\nu^{-1}(p/2)$ can be
@@ -259,7 +282,9 @@ constraint on/off cost nothing once the masses exist.
   a reference for tail tests; the tests use closed forms instead.
 - Timings (Apple silicon, one thread): density 0.3 µs, c.d.f. about 20 µs, quantile about 135 µs,
   $10^6$ draws in 0.02 s, when first written; in December 2026 the c.d.f. takes 2.3–3.7 µs and
-  a quantile 14–56 µs (four shapes, below). The c.d.f. costs 200–600 integrand evaluations at relative tolerance
+  a quantile 14–56 µs (four shapes, below). The integral in $u$ costs about a third more than
+  the one in $\varphi$ did: on 2,000 random points with $|\alpha|\le2$, $3\le\nu\le50$, the
+  c.d.f. 5.6 µs on average for 4.1, a quantile 38 µs for 35, the density 0.54 µs for 0.46. The c.d.f. costs 200–600 integrand evaluations at relative tolerance
   $10^{-13}$ and allocates; two reformulations were tried and did not help uniformly. It is not on
   the critical path — the evaluators need densities, and the tilt needs a handful of c.d.f. values —
   but the quantile fit (M5) will call it a few thousand times, which is where to revisit it.
@@ -312,9 +337,12 @@ constraint on/off cost nothing once the masses exist.
   or quantile now takes what a `Float64` one does, 2.3–3.7 µs for the c.d.f. (0.45–0.75 µs
   before) and 14–56 µs for a quantile (3–12 µs before), for four shapes with $\xi=0.4$,
   $\omega=1.3$. `Float64` costs do not change.
-- `BigFloat` parameters get the distribution function, the moments and draws, and with
-  $\nu=\infty$ every function of the distribution. For a finite $\nu$ the density and the
-  quantile need `tdistlogcdf` and `tdistinvcdf` of StatsFuns, which have no `BigFloat` methods.
+- `BigFloat` parameters get the distribution function, the density, the moments and draws, and
+  with $\nu=\infty$ every function of the distribution. For a finite $\nu$ the quantile needs
+  `tdistinvcdf` of StatsFuns, which has no `BigFloat` method from StatsFuns 2 on (StatsFuns 1
+  gives one in `Float64` through Rmath, from which the quantile is found in `BigFloat`, to
+  $3\times10^{-48}$ in probability); the density takes the Student-$t$
+  c.d.f. from the skew-$t$'s own with $\alpha=0$ (until December 2026 it threw too).
   `tilt` throws a `MethodError` for a `BigFloat` skew-t whatever $\nu$, and so does `synthesize`
   with one as baseline when a scenario is a tilt or the backstop (a tilt) is on. A `BigFloat`
   skew-normal can be shifted, and be the baseline of a synthesis with shifted scenarios and no
@@ -738,10 +766,16 @@ $\beta_i$, mass matrix $M$; $\pi_{pf}(\alpha)=\sum_i\beta_iF_i/(\beta_i+F_i)$ wi
   Undeclared jumps are found by the halving, with no loss of accuracy, at the cost of more nodes
   (about 700 instead of 400 in the test case).
 - **Tails.** Beyond the outermost cut, pieces of doubling width are added until two in a row are
-  negligible and shrinking. A power-law tail then gives a geometric sequence of contributions; when
-  it has not died out after 120 doublings, the rest is summed as a geometric series if its ratio is
-  below one and set to infinity otherwise. This is what returns ESS $=0$ for a divergent $\int
-  p_j^2/p$ and the right value just short of divergence.
+  negligible and shrinking. A power-law tail then gives a geometric sequence of contributions, and
+  the rest of $C$ beyond the last piece is added as a geometric series in the ratio of the last
+  two; the tail is extended until that rest is negligible too. Until December 2026 the rest was
+  dropped: for a tail that falls slowly it is many times the last piece (seven times for
+  $y^{-1.2}$), and $C$ came out up to about 11 `rtol` short with `converged = true`. Added as soon
+  as two pieces were negligible, it overshot at coarse tolerances (32 `rtol` at $10^{-3}$), where
+  their ratio is not yet that of the tail. The masses are not extrapolated. When the tail has not
+  died out after 120 doublings, the rest is summed as a geometric series if its ratio is below one
+  and set to infinity otherwise. This is what returns ESS $=0$ for a divergent $\int p_j^2/p$ and
+  the right value just short of divergence.
 - **Grading.** Beyond the outermost cuts of each density, and of each part of a mixture, no
   piece is more than 16 times as wide as its distance from them plus an eighth of the range
   between them. A wider piece is cut where the tail extension would cut: one, three, seven, …
@@ -952,6 +986,12 @@ separate polish.
 - **Linear dependence.** If the reduced Hessian is singular (duplicated scenarios with
   $\epsilon=0$) a ridge is added, the result carries `unique = false`, and a warning is issued. With
   $\epsilon>0$ duplicates get equal weights and the solution is unique.
+- **A smallest $\epsilon$.** A positive $\epsilon$ below $10^{-150}$ is refused (ten thousand times
+  the square root of the smallest normal number, rounded to a power of ten). The weights it keeps
+  positive are of its order and the curvature it adds is $\epsilon/\alpha^2$: below about
+  $10^{-161}$, $\alpha^2$ underflowed, a weight shrank a hundredfold a step, and the search ended
+  with NaN. A Hessian with a non-finite entry now gives a NaN direction at once, and the search
+  ends unconverged, instead of a ridge loop that a stricter LAPACK would never leave.
 - **Three things found by testing**, each now covered by a test:
   1. with a very small $\epsilon$ ($10^{-9}$) an absolute step tolerance stopped while the small
      weights were still far from their optimum;
@@ -1143,7 +1183,9 @@ joint distributions in `montecarlo.jl`, `scenario.jl`, `synthesis.jl`, `plots.jl
   normal whose upper tail is computed as $\log(1-F)$ has density times distance nine times its
   tail at 9). $\rho^{-1}-I$, the Cholesky
   factor and $\log|\rho|$ are computed once in the constructor, which refuses a matrix that is
-  not a positive definite correlation matrix.
+  not a correlation matrix with a smallest eigenvalue of at least $10^{-10}$. Whether a Cholesky
+  factor exists does not decide it: for matrices of rank below their size, rounding let about
+  half through, with densities of $+14.6$ at the origin and $-10^{11}$ a hundredth away.
 - **Draws.** $z=L\varepsilon$, then the quantile of each marginal at $\Phi(z_k)$, from the upper
   tail when $z_k>0$. The cost is the quantile of the marginals: about 20 µs for a skew-$t$.
 - **Skew-$t$ distribution function, eight times faster.** Its integrand closed over a variable
@@ -1166,6 +1208,11 @@ joint distributions in `montecarlo.jl`, `scenario.jl`, `synthesis.jl`, `plots.jl
   breakpoint at 50 meant for growth in percent cut the axis of an interest rate in decimals 5000
   standard deviations out, and widened the first piece of both its tails: the effective sample
   size came out 0.5% too large (1.9% with breakpoints at $\pm10^4$), and the design was flagged.
+  Of the pieces of one variable an axis keeps those that hold a share of a mass, a rate or a
+  finite $\int p_j^2/p$, and one more on each side, the next one out. The test below on the
+  outermost pieces needs the true outermost ones: until December 2026 the outermost piece kept
+  held $2.9\times10^{-5}$ of a converged $\int p_j^2/p$ (the next one out $1.2\times10^{-17}$),
+  and an exact design had `converged = false`.
 - **Cells.** The pieces are chosen for the marginals; the grid then compares each cell with its
   four quarters on the integrals of one variable (`_tracked`: masses, misclassification rates,
   $\int p_j^2/p$, the rate of the equal-weight mixture) and cuts it in four where they disagree

@@ -72,6 +72,10 @@ const _PIVOT_TOL = 1.0e-11       # smallest pivot of the scaled Hessian before i
 const _BOUNDARY_SHARE = 0.99     # of the way to zero, when the prior keeps the weights positive
 const _SNAP_TO_ZERO = 1.0e-13    # maximum-likelihood weights below this are zero
 
+# The smallest positive epsilon: ten thousand times the square root of the smallest normal
+# number, rounded to a power of ten (1e-150 in Float64), so that weights of its order square.
+_epsilon_floor(::Type{T}) where {T} = T(10)^(round(Int, log10(sqrt(floatmin(T)))) + 4)
+
 # Components that share one value: the baseline with those tied to it, then every other
 # component that is not at zero.
 function _blocks(K::Int, b::Int, modal::Bool, tied::BitVector, atzero::BitVector)
@@ -99,6 +103,10 @@ function _newton_direction(g::Vector{T}, H::Matrix{T}, blocks::Vector{Vector{Int
     # Scale to a unit diagonal, so that singularity can be read off the pivots.
     s = [A[i, i] > 0 ? inv(sqrt(A[i, i])) : one(T) for i in 1:m]
     As = Symmetric(s .* A .* s')
+    # A matrix with a non-finite entry has no factor, whatever the ridge below: the direction is
+    # NaN, as OpenBLAS gives it (it reports success on a NaN pivot), and the search ends
+    # unconverged instead of in a ridge loop that a stricter LAPACK would never leave.
+    all(isfinite, As) || return fill(T(NaN), m), T(NaN), false, gr
     F = cholesky(As; check = false)
     singular = !issuccess(F) || minimum(abs2, diag(F.U)) < _PIVOT_TOL
     ridge = T(1.0e-8)
@@ -515,7 +523,9 @@ where `π(α)` is the expected misclassification rate of the mixture ([`emr`](@r
 
 - `epsilon`: strength of the Dirichlet prior that keeps every weight positive. The default,
   `0.005 / K` for `K` components, gives the posterior mode of the paper. `epsilon = 0` gives the
-  maximum-likelihood weights, which are typically zero for several components.
+  maximum-likelihood weights, which are typically zero for several components. A positive value
+  below `1e-150` is refused: the weights it keeps positive are of its order, and their squares
+  would underflow.
 - `modal_baseline`: require that no component outweighs the baseline, `α_baseline ≥ α_j`.
 - `baseline`: index of the baseline among the components.
 - `maxiter`: limit on the number of Newton steps.
@@ -555,6 +565,14 @@ function synthesis_weights(design::EvaluationDesign{T}; epsilon::Real = default_
     # The tests of the search are set for double precision, below what a Float32 can resolve: a
     # design in a lower precision is solved in Float64, and the weights rounded back.
     W = eps(T) > eps(Float64) ? Float64 : T
+    # The weights the prior keeps off zero are of the order of epsilon, and the curvature it adds
+    # is epsilon / α²: below about 1e-161 in Float64 α² underflows, the Hessian is -Inf and the
+    # search ended with NaN and wrong weights. No such epsilon means anything; zero is the
+    # maximum likelihood.
+    epsilon == 0 || epsilon >= _epsilon_floor(W) ||
+        throw(ArgumentError("epsilon must be 0 or at least $(_epsilon_floor(W)): below that the " *
+                            "weights it keeps positive are too small to square in $W. Use " *
+                            "epsilon = 0 for the maximum-likelihood weights; got $epsilon"))
     β, M = W === T ? (design.β, design.M) : (Vector{W}(design.β), Matrix{W}(design.M))
     s = _solve_weights(β, M, W(epsilon), modal_baseline, Int(baseline), Int(maxiter))
     converged = s.solved && s.residual <= 1.0e-8 * max(1, abs(s.ν))

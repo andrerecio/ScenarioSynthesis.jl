@@ -266,6 +266,17 @@ Facts that are easy to get wrong:
   only. Do not go back to clamping the full step (with the shape at ±30 it stopped short, once
   with a residual 17% too high) or drop the correction (Gauss–Newton's step in the shape is
   twice too long where residuals are large).
+- The skew-t distribution function (`_loglower` in `skewt.jl`) is (5.4) with u = cot φ, its
+  integrand divided by its peak and integrated in units of the scale on which it falls there
+  (`_loglower_tail`): in φ the peak underflowed (`logcdf(SkewT(0, 1, 5), -8)` was −Inf, not
+  −842.17) or fell between nodes. Within 1e-5/(1 + |α|) of the location it is F(0) less the
+  integral of the density (`_loglower_near`): the integral missed the change of its integrand
+  there and the c.d.f. was flat within 5e-8. The Student-t log density and b_ν use `logbeta`,
+  not differences of `loggamma` (the density integrated to 1.18 at ν = 1e14). Below −600, and
+  for types StatsFuns lacks, the Student-t log c.d.f. is `_student_logcdf`, which the density
+  calls through `_STUDENT_LOGCDF`, a `Ref{Any}`: called directly, the quadrature it holds made
+  inference give up, and every QuadGK integral of a skew-t density had return type `Any` (the
+  `@inferred` tests fail in a fresh process, not in a warm session).
 - `SkewT` computes in its parameter type widened to its argument's only when the result is
   `Float32` or `Float64` (`_evaltype`, `_standardised`); otherwise in the parameter type, with
   `(x − ξ)/ω` or the probability rounded to it. StatsFuns has its Student-t functions for those
@@ -421,6 +432,8 @@ Facts that are easy to get wrong:
   Hessian had −Inf and NaN, and the weights came out wrong). Above the threshold the arithmetic
   is the old one, kept for speed.
 - The keyword is ASCII `epsilon`, on purpose: `\epsilon` in the Julia REPL gives `ϵ`, not `ε`.
+  A positive `epsilon` below 1e-150 (`_epsilon_floor`) is refused: the weights it keeps positive
+  are of its order and their squares underflow (below about 1e-161 the search ended in NaN).
 - `≈` on vectors compares the Euclidean norm of the difference, and on Julia 1.13 ignores the
   `norm` keyword. Tests that mean "each element within tol" use an explicit helper (`within`).
 - The replication tests build the densities from the raw percentiles with `fit_skewt`
@@ -482,6 +495,9 @@ Facts that are easy to get wrong:
 - In the quadrature evaluator the rounding-noise floor applies to the `C` integrals only. Any
   change to the refinement test must keep the captured masses at 1 to the tolerance for densities
   of very different widths (`test/test_evaluation.jl`).
+- Quadrature extends each tail by doubling pieces until two in a row add less than rtol, and
+  then adds the rest of `∫ p_j²/p` as a geometric series of the last two (`_rest_negligible`,
+  `_add_rest!`); without it a slowly falling tail left C about 11 rtol short.
 - Quadrature grades its mesh (`_grade!`, `_tail_width`): beyond the 1e-11 quantiles of each
   density no piece is more than `_GRADE = 16` times as wide as its distance from them plus an
   eighth of their range. A far breakpoint or a much wider component used to leave a piece whose
@@ -537,6 +553,9 @@ And for the second paper:
   the two differ. For a symmetric skew-t the new location is the forecast exactly (no rounding),
   and a scenario with the forecast of the baseline is the baseline object itself (`===`), which
   is what makes `redundant` report an EMR of exactly 0.5.
+- A `GaussianCopulaDistribution` refuses a correlation matrix whose smallest eigenvalue is below
+  1e-10 (`_MIN_EIGENVALUE`; in two variables |ρ| > 1 − 1e-10): a Cholesky factorisation
+  succeeds on rounding for many singular matrices (90 of 200 rank-2 3×3 ones).
 - The correlation of a `GaussianCopulaDistribution` is that of the normal scores, not the
   Pearson correlation of the variables. Its normal scores are computed from the log of the
   nearer tail probability (`norminvlogcdf` / `norminvlogccdf`); do not replace that by
@@ -552,7 +571,9 @@ And for the second paper:
   of a shifted component was 1–4% off with `converged = true`. Nodes are kept or dropped cell by
   cell, counting the cell's masses and misclassification rates (`_GRID_DROP_SHARE` times rtol of
   a total); do not go back to a floor on the mass at each node, which dropped the cut cells and
-  made rates of 1e-12 and below up to 99.9% low. `converged = false` when a cell cannot be
+  made rates of 1e-12 and below up to 99.9% low. `_axis_pieces` keeps one empty piece beyond
+  those that hold something on each side: the test on the outermost pieces needs the true
+  outermost ones (without it an exact design had `converged = false`). `converged = false` when a cell cannot be
   resolved in eight cuts, when the dropped cells hold more than rtol of a total, when a mass is
   not 1 to 1e-6, or when the outermost pieces hold a share of a mass or a rate. On the joint
   panel of [P2] no cell is cut but most are compared: the design takes 0.31 s instead of 0.13 s.

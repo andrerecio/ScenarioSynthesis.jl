@@ -164,14 +164,21 @@ function _axis_pieces(reference, components, method::Quadrature)
     K = length(components)
     acc = _quadrature(reference, components, method; keep = true, clip = true)
     divergent = [!isfinite(acc.C[j, j]) for j in 1:K]
-    pieces = NTuple{2,Float64}[]
-    for P in acc.panels
-        used = any(m -> P.q[m] > _GRID_PIECE_SHARE * acc.q[m], 1:(K + 1)) ||
+    panels = sort(acc.panels; by = P -> P.a)
+    used = map(panels) do P
+        return any(m -> P.q[m] > _GRID_PIECE_SHARE * acc.q[m], 1:(K + 1)) ||
                any(j -> !divergent[j] && P.q[2K + 1 + j] > _GRID_PIECE_SHARE * acc.C[j, j], 1:K)
-        used && push!(pieces, (P.a, P.b))
     end
-    isempty(pieces) && throw(ArgumentError("the densities have no mass to integrate over"))
-    return sort!(pieces), divergent, acc.converged
+    any(used) || throw(ArgumentError("the densities have no mass to integrate over"))
+    # And one piece more on each side, the next one out, if there is one. The share of the
+    # integrals on the outermost pieces says whether the grid reaches far enough; the outermost
+    # piece used can hold a share that is part of an integral that has converged (the tail
+    # extension doubles its pieces: 2.9e-5 of ∫ p_j² / p on it, 1.2e-17 on the next), and the
+    # design was flagged although it was exact.
+    lo, hi = findfirst(used), findlast(used)
+    lo > 1 && (used[lo - 1] = true)
+    hi < length(used) && (used[hi + 1] = true)
+    return [(P.a, P.b) for (P, u) in zip(panels, used) if u], divergent, acc.converged
 end
 
 # One piece of an axis: its Gauss–Legendre nodes, the logarithms of their weights, and the terms
