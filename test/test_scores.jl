@@ -191,8 +191,12 @@ end
     # found, and millions of knots followed: the tilts were refused after seconds, or took minutes.
     lbeta(a, b) = ScenarioSynthesis.loggamma(a) + ScenarioSynthesis.loggamma(b) - ScenarioSynthesis.loggamma(a + b)
     ys = [0.01, 0.1, 0.5, 0.9, 0.99, 1 - 1e-6]
+    # The bounds on time are on the work, the second of two identical calls: the first compiles
+    # for a new baseline (3–5 s on an M4 with Julia 1.13, 10.1 s for the far gamma on CI's runner
+    # with 1.10), the work takes about 0.01 s.
+    timed(f) = (value = f(); (value, @elapsed f()))
     # A log tilt of a beta baseline moves its first shape: Beta(0.8, 0.8) to Beta(1.2, 0.8).
-    elapsed = @elapsed d = tilt(Beta(0.8, 0.8), log => meanlogx(Beta(1.2, 0.8)))
+    d, elapsed = timed(() -> tilt(Beta(0.8, 0.8), log => meanlogx(Beta(1.2, 0.8))))
     @test elapsed < 10
     @test length(d.knots) <= 30
     @test d.tilting ≈ [0.4] rtol = 1e-9
@@ -210,12 +214,12 @@ end
     @test moved.tilting ≈ same.tilting rtol = 1e-12
     @test within([cdf(moved, y) for y in ys], [cdf(same, y) for y in ys], 1e-12)
     # A gamma far from 0 tilted on the log of the distance from its end: the shape moves.
-    elapsed = @elapsed far = tilt(1e5 + Gamma(3.0, 0.4), (y -> log(y - 1e5)) => 8 / 3 - 2 * log(2) - Base.MathConstants.eulergamma + log(0.4))
+    far, elapsed = timed(() -> tilt(1e5 + Gamma(3.0, 0.4), (y -> log(y - 1e5)) => 8 / 3 - 2 * log(2) - Base.MathConstants.eulergamma + log(0.4)))
     @test elapsed < 10
     @test length(far.knots) <= 30
     @test within([cdf(far, 1e5 + x) for x in (0.01, 0.1, 1.0, 3.0)], [cdf(Gamma(2.5, 0.4), x) for x in (0.01, 0.1, 1.0, 3.0)], 1e-10)
     # A smooth score between two breakpoints 1e-12 apart: 4.4 GB and two and a half minutes.
-    elapsed = @elapsed between = tilt(Normal(), (y -> y - 0.3) => 0.0; breakpoints = [0.3, 0.3 + 1e-12])
+    between, elapsed = timed(() -> tilt(Normal(), (y -> y - 0.3) => 0.0; breakpoints = [0.3, 0.3 + 1e-12]))
     @test elapsed < 10
     @test length(between.knots) <= 30
     @test within([cdf(between, y) for y in -3:0.5:3], [cdf(Normal(0.3, 1.0), y) for y in -3:0.5:3], 1e-10)
