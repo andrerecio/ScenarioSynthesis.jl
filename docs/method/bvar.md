@@ -878,14 +878,17 @@ and 0.069: those of the posterior on a grid (§12.1).
 
 The standard errors are those of the difference between two means, the draws taken as
 independent, each with its own standard deviation (20,000 saved draws, 80,000 of the script,
-120,000 of the package), the means unrounded. Over the nine quantiles of the five variables the script is within 0.016 of the
-package and up to 0.066 from the saved results. The correlation of growth with core PCE
-inflation is −0.001 on average and between −0.004 and 0.005 over the four runs, with a standard
-deviation of 0.004 between them (0.005 between the package's six). The saved 0.005 is about one
-standard error of the difference from the script's average (0.7 with the draws taken as
-independent, 1.2 with the spreads between runs), the package's −0.009 about two (1.9 and 2.8):
-a correlation this close to zero is estimated loosely by any run, and neither number is far
-from what the script gives.
+120,000 of the package), the means unrounded. Over the nine quantiles of the five variables
+the script is within 0.016 of the package and up to 0.066 from the saved results.
+
+The correlation of growth with core PCE inflation, the one the package uses, needs more runs
+than the table has. Over the four runs of the table it is −0.001 on average, from −0.004 to
+0.005; over nine, those four and five more of the same script (seeds 1 and 5 to 8), it is
+−0.006, from −0.018 to 0.005. One run of 20,000 draws estimates it with a standard deviation of
+about 0.007, close to the spread between the nine (0.008). Against the nine the package's
+−0.009, the mean of its six runs, is 0.9 standard errors away, and the saved 0.005, taken as
+one run, is 1.45. The four runs of the table happen to lie at the top of that range: against
+them alone the package would look two standard errors off, and the nine do not bear that out.
 
 So the package reproduces what the authors' code does with the authors' data, and the saved
 results are not a run of the shipped script on the shipped data.
