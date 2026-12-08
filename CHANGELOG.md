@@ -25,6 +25,12 @@ code written for the one before.
   half of the baseline the probability above the point is now inverted, counted from the upper
   target. Sampling inverts the quantile in intervals the baseline rarely visits, and gains the
   same (`docs/method/implementation.md`, §4.3).
+- **An `EvaluationDesign` built from masses no longer loses cross moments to underflow.** A
+  term of `C` came from the product of two masses, which underflowed to zero and was dropped.
+  A component with a mass of 1e-200 where the reference has none had an ESS of 1 instead of 0,
+  and Float16 masses of 1/8192, the reference's own, an ESS of `Inf` instead of 1. Designs that
+  `discretize` builds in Float64 change by rounding only: `MonteCarlo` gives the reference mass
+  at every draw, and quadrature computes `C` itself (`docs/method/implementation.md`, §4.4).
 
 ## 0.3.1 — 2026-12-07
 

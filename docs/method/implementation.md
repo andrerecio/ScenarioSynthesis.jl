@@ -424,7 +424,10 @@ One representation for all evaluators (§8.3): nodes, base probabilities $\beta_
 $M$; $\pi_{pf}(\alpha)=\sum_i\beta_iF_i/(\beta_i+F_i)$ with $F=M\alpha$. `EvaluationDesign` also
 holds the captured masses and the $K\times K$ matrix of cross moments $C_{jk}=\int p_jp_k/p$ of
 (8.5). EMR is a sum over the nodes; ESS is $(m'\alpha)^2/\alpha'C\alpha$, with no pass over the
-nodes.
+nodes. From masses computed elsewhere, and by Monte Carlo, $C$ is summed over the nodes, each
+term formed as the smaller mass over $\beta_i$ times the larger, in Float64 at least; a node
+where $\beta_i=0$ and both masses are positive makes it infinite, however small they are. With
+the product of the masses formed first, the term underflowed and was dropped.
 
 **Quadrature in one variable** (`src/evaluation/quadrature.jl`), the default.
 

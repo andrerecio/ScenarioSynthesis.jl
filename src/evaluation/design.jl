@@ -81,17 +81,27 @@ function EvaluationDesign(nodes::AbstractVector, β::AbstractVector{<:Real}, M::
 end
 
 # C[j, k] = Σ_i M[i, j] M[i, k] / β[i]. Mass placed by two components where the reference has
-# none makes the moment infinite.
+# none makes the moment infinite, however small the masses. A term is formed as
+# (smaller mass / β[i]) × larger mass, and summed in Float64 at least. The product of the two
+# masses, formed first, underflowed to zero and the term was dropped: masses of 1e-200 where the
+# reference has none gave an ESS of 1 for one of 0, and Float16 masses of 1/8192, the
+# reference's own, an ESS of Inf.
 function _cross_moments(β::Vector{T}, M::Matrix{T}) where {T}
     n, K = size(M)
+    W = promote_type(T, Float64)
     C = zeros(T, K, K)
     @inbounds for k in 1:K, j in 1:k
-        s = zero(T)
+        s = zero(W)
         for i in 1:n
-            num = M[i, j] * M[i, k]
-            num > 0 && (s += num / β[i])
+            smaller, larger = minmax(W(M[i, j]), W(M[i, k]))
+            smaller > 0 || continue
+            if iszero(β[i])
+                s = W(Inf)
+                break
+            end
+            s += (smaller / W(β[i])) * larger
         end
-        C[j, k] = C[k, j] = s
+        C[j, k] = C[k, j] = T(s)
     end
     return C
 end
