@@ -18,6 +18,13 @@ code written for the one before.
   nothing said, once the percentiles were 3e9 spreads from the origin or their spread was below
   1e-10; at a spread of 1e-9 the search stopped early. It now runs on the percentiles measured
   from the middle one in units of their spread (`docs/method/implementation.md`, §4.2).
+- **The quantile of a `PercentileTilt` is no longer `Inf` just below a finite target.** Between
+  two targets it inverted the baseline's probability below the point, which next to an upper
+  target far in the tail rounds to 1: `quantile(tilt(Normal(), [0.15, 0.85] => [0.0, 12.0]),
+  prevfloat(0.85))` was `Inf`, and the quantiles before it were up to 0.04 off. In the upper
+  half of the baseline the probability above the point is now inverted, counted from the upper
+  target. Sampling inverts the quantile in intervals the baseline rarely visits, and gains the
+  same (`docs/method/implementation.md`, §4.3).
 
 ## 0.3.1 — 2026-12-07
 
