@@ -11,7 +11,7 @@ using Printf: @sprintf
 using ScenarioSynthesis: ScenarioSynthesis, ContinuousMultivariateDistribution,
                          ContinuousUnivariateDistribution, Scenario, SynthesisResult, cdf, mixture,
                          pdf, _as_density, _contour_data, _curve, _labelled,
-                         _labelled_joint, _marginal, _plot_limits, _variable_label,
+                         _labelled_joint, _marginal, _plot_limits, _univariate, _variable_label,
                          _contour_limits, _widen_to_regions
 
 import ScenarioSynthesis: plot_cdfs, plot_cdfs!, plot_contours, plot_contours!, plot_densities,
@@ -153,17 +153,19 @@ function plot_synthesis(result::SynthesisResult; limits = nothing, npoints::Inte
                         figure = (;), probs = (0.5, 0.9))
     length(result.variables) == 1 ||
         return _synthesis_joint(result; limits, npoints, probs, figure)
-    baseline = result.densities[result.mode.baseline]
-    mode = mixture(result; weights = :mode)
-    mle = mixture(result; weights = :mle)
-    lo, hi = _plot_limits([result.reference, baseline, mode], limits)
+    # One variable, possibly in a multivariate type: drawn by its marginal.
+    reference = _univariate(result.reference)
+    baseline = _univariate(result.densities[result.mode.baseline])
+    mode = _univariate(mixture(result; weights = :mode))
+    mle = _univariate(mixture(result; weights = :mle))
+    lo, hi = _plot_limits([reference, baseline, mode], limits)
 
     fig = Figure(; size = (900, 420), figure...)
     panels = (Axis(fig[1, 1]; title = "Density", xlabel = "Outcome"),
               Axis(fig[1, 2]; title = "Cumulative probability", xlabel = "Outcome"))
     for (ax, f) in zip(panels, (pdf, cdf))
         curve!(d; kwargs...) = lines!(ax, _curve(f, d, lo, hi, npoints)...; linewidth = LINEWIDTH, kwargs...)
-        curve!(result.reference; color = INK, linestyle = :dash, label = "Reference")
+        curve!(reference; color = INK, linestyle = :dash, label = "Reference")
         curve!(baseline; color = BLUE, label = result.names[result.mode.baseline])
         curve!(mode; color = ORANGE, label = "Synthesis, posterior mode")
         # On top and dashed: where the two syntheses coincide, both colours show.
@@ -239,15 +241,22 @@ function plot_scenarios(result::SynthesisResult; kwargs...)
     base = result.mode.baseline
     others = setdiff(eachindex(result.densities), base)
     headings = [@sprintf("weight %.2f", result.mode.weights[j]) for j in others]
-    extra = length(result.variables) == 1 ? (;) : (; variables = result.variables)
-    return _scenario_panels(result.names[base], result.densities[base], result.names[others],
-                            result.densities[others], headings; extra..., kwargs...)
+    one = length(result.variables) == 1
+    # One variable, possibly in a multivariate type: drawn by its marginal.
+    densities = one ? map(_univariate, result.densities) : result.densities
+    extra = one ? (;) : (; variables = result.variables)
+    return _scenario_panels(result.names[base], densities[base], result.names[others],
+                            densities[others], headings; extra..., kwargs...)
 end
 
 function plot_scenarios(baseline::ContinuousMultivariateDistribution, scenarios;
                         baseline_name::AbstractString = "Baseline", kwargs...)
     names = [s isa Scenario ? s.name : "Scenario $j" for (j, s) in enumerate(scenarios)]
     densities = ContinuousMultivariateDistribution[_as_density(baseline, s) for s in scenarios]
+    length(baseline) == 1 &&
+        return _scenario_panels(baseline_name, _univariate(baseline), names,
+                                ContinuousUnivariateDistribution[_univariate(d) for d in densities],
+                                fill("", length(names)); kwargs...)
     return _scenario_panels(baseline_name, baseline, names, densities, fill("", length(names));
                             kwargs...)
 end

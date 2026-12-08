@@ -91,6 +91,14 @@
     @test _labelled(:b => baseline) == ("b", baseline)
     @test _labelled(baseline) == (nothing, baseline)
     @test_throws ArgumentError _labelled(1.0)
+
+    # A distribution of one variable in a multivariate type is drawn by its marginal.
+    using ScenarioSynthesis: _univariate
+    @test _univariate(crunch) === crunch
+    @test _univariate(MvNormal([0.5], fill(4.0, 1, 1))) == Normal(0.5, 2.0)
+    mix = MixtureModel([MvNormal([0.0], ones(1, 1)), MvNormal([1.0], ones(1, 1))], [0.3, 0.7])
+    @test cdf(_univariate(mix), 0.4) ≈ 0.3 * cdf(Normal(), 0.4) + 0.7 * cdf(Normal(1, 1), 0.4)
+    @test_throws "marginal is not known" _univariate(MvTDist(3.0, [0.0], ones(1, 1)))
 end
 
 @testitem "Plots: regions of highest density" tags = [:plots, :copula] begin
@@ -429,6 +437,20 @@ end
     @test renders(fig)
     @test_throws ArgumentError plot_scenarios(baseline, Scenario[])
     @test_throws ArgumentError plot_scenarios(result; ncols = 0)
+
+    # One variable in a multivariate type, drawn by its marginal. `plot_synthesis` failed with a
+    # MethodError, and `plot_scenarios` refused one variable as not one or two.
+    using StableRNGs
+    p, alternative = MvNormal([0.0], ones(1, 1)), MvNormal([0.5], ones(1, 1))
+    one_variable = synthesize(p, p, [alternative]; backstop = false, method = MonteCarlo(500; rng = StableRNG(1)))
+    fig = plot_synthesis(one_variable)
+    @test length(axes_of(fig)) == 2
+    @test all(ax -> curves(ax) == 4, axes_of(fig))
+    @test renders(fig)
+    fig = plot_scenarios(one_variable)
+    @test curves(only(axes_of(fig))) == 2
+    @test renders(fig)
+    @test renders(plot_scenarios(p, [alternative]))
 end
 
 @testitem "Plots: two variables" tags = [:plots, :copula, :joint] begin

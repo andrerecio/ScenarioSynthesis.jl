@@ -58,6 +58,10 @@ code written for the one before.
   Julia's default convention, type 7 of Hyndman and Fan; MATLAB's `prctile`, which the authors
   call, is type 5. The 15th percentile of `[1, 2, 3, 4]` is 1.45 in the one and 1.1 in the
   other. On 10^6 draws the difference is far below the printed digits.
+- **`plot_synthesis` and `plot_scenarios` draw a synthesis of one variable in a multivariate
+  type.** With an `MvNormal` of length one, say, `summary_table` worked, while `plot_synthesis`
+  failed with a `MethodError` and `plot_scenarios` refused one variable as not one or two. Each
+  distribution is now drawn by its marginal, as the table takes it.
 
 ## 0.3.1 — 2026-12-07
 
