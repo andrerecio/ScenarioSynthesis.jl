@@ -62,6 +62,12 @@ code written for the one before.
   type.** With an `MvNormal` of length one, say, `summary_table` worked, while `plot_synthesis`
   failed with a `MethodError` and `plot_scenarios` refused one variable as not one or two. Each
   distribution is now drawn by its marginal, as the table takes it.
+- **The documents say where the papers, the authors' code and the Federal Reserve documents are
+  published.** The sources table of the method (§1) gave paths to local copies. It now links arXiv
+  and the FEDS pages for the papers, federalreserve.gov for the Greenbook and the Tealbooks,
+  Matteo Luciani's site for the code of [P] and GitHub for that of [P2]. The README and the
+  site's front page link the code too, and say that the repository contains none of this
+  material.
 
 ## 0.3.1 — 2026-12-07
 

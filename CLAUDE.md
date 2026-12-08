@@ -114,6 +114,10 @@ replication files for each ([M], [M2]), the three Federal Reserve documents the 
 (`pdftotext -layout -f N -l N file.pdf -`; PDF page = printed page + 3 for the two Tealbooks),
 and background on the scenarios (FEDS 2026-033, no method in it).
 
+- Committed files (method documents, site, README, docstrings, comments) cite this material by
+  its tag and its public address, listed in methodology §1, never by a path under
+  `docs/reference/` or `replication/`: a reader has neither. A computation that needs them is
+  described as local.
 - The MATLAB code is a source of input numbers and a black box for comparing outputs. Do not
   port it. [M2] is licensed **CC BY-ND 4.0**: adapt no code from it, the vector autoregression
   included, which is written from the formulas of [GLP] and differs from [M2] on purpose where
