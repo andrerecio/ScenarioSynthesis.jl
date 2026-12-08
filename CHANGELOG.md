@@ -68,6 +68,12 @@ code written for the one before.
   Matteo Luciani's site for the code of [P] and GitHub for that of [P2]. The README and the
   site's front page link the code too, and say that the repository contains none of this
   material.
+- **The method measures what the authors' optimiser changes.** It concluded, from weights that
+  stay put across sampled runs, that the default tolerances of `fmincon` in the authors' code did
+  not matter. On the package's exact designs, `fmincon` called as the authors call it stops
+  within 1.5e-3 of the package's weights and below their objective, and no printed number of
+  either paper that depends on the weights changes its agreement with the tables (methodology
+  §10.5, §13.5).
 
 ## 0.3.1 — 2026-12-07
 
