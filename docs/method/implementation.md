@@ -250,11 +250,18 @@ not do. Times are on Apple silicon, one thread.
 - **Parameters by name**, in ASCII: `location`, `scale`, `shape`, `dof`, for `fixed`, `lower`,
   `upper`. Default bounds as in [M] for `shape`, $[-30,30]$, and `dof`, $[1,50]$; location and
   scale are unrestricted.
+- **Units.** The search runs on the targets measured from the middle one in units of their
+  spread, the last minus the first, and its result is taken back to the units given; a
+  parameter held fixed is returned as given. The fit therefore moves and stretches with the
+  targets, and every tolerance is relative to their spread. Taken in the units given, the
+  tolerances were absolute: a shape of 3 came out 0, with a residual of 0.118 spreads, once the
+  targets were $3\times10^{9}$ spreads from the origin or their spread was below $10^{-10}$; at a
+  spread of $10^{-9}$ the search stopped early on the floor of its sum of squares.
 - **Symmetry.** Near $\alpha=0$ the shape acts like a shift of location, so symmetric
-  percentiles are fitted by any $|\alpha|\lesssim10^{-5}$. When $\alpha=0$ fits as well it is
-  returned: the Dec-2007 baseline is exactly $\mathrm{ST}(1.3,\,1.1458,\,0,\,50)$, the closed
-  form (5.7). In the same way the bound $\pm30$ is returned when the search stops next to it and
-  the bound fits as well.
+  percentiles are fitted by any $|\alpha|\lesssim10^{-5}$. When $\alpha=0$ fits as well (to
+  $10^{-10}$ of the spread, or to the rounding of the targets) it is returned: the Dec-2007
+  baseline is exactly $\mathrm{ST}(1.3,\,1.1458,\,0,\,50)$, the closed form (5.7). In the same way
+  the bound $\pm30$ is returned when the search stops next to it and the bound fits as well.
 - **Diagnostics.** `at_bound`; the profile (`dof`, `shape`, `rmse`); `dof_interval`, the range
   of profile values of $\nu$ whose residual is within `tolerance`, or within `tolerance` of the
   best fit's when the best fit itself misses it. `converged` is that of the search whose result

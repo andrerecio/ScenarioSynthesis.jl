@@ -13,6 +13,11 @@ code written for the one before.
   shortens a draw but keeps its direction. The start is now one draw, reflected at the bounds
   it crosses. Such a chain mixes badly; fixing `psi` (`estimate_psi = false`), or data in other
   units, remains the remedy (`docs/method/bvar.md`, §7.3).
+- **`fit_skewt` gives the same fit, moved or stretched, for percentiles moved or stretched.**
+  Its tolerances were absolute. A shape of 3 came out 0, with a residual of 0.118 spreads and
+  nothing said, once the percentiles were 3e9 spreads from the origin or their spread was below
+  1e-10; at a spread of 1e-9 the search stopped early. It now runs on the percentiles measured
+  from the middle one in units of their spread (`docs/method/implementation.md`, §4.2).
 
 ## 0.3.1 — 2026-12-07
 

@@ -190,6 +190,9 @@ With as many free parameters as percentiles the fit is exact when one exists. Wi
 percentiles and four free parameters it is nearly exact but the degrees of freedom are only weakly
 determined: check `dof_interval` before reading anything into the fitted tails.
 
+The fit does not depend on the units of the quantiles or on their origin: quantiles moved or
+stretched give the same skew-t, moved or stretched.
+
 # Examples
 
 ```julia
@@ -239,13 +242,24 @@ function fit_skewt(probs, quantiles; fixed::NamedTuple = (;), lower::NamedTuple 
     m >= nfree ||
         throw(ArgumentError("$m percentiles cannot determine $nfree free parameters; fix some of them with `fixed`"))
 
-    ξfixed, ωfixed = get(held, :location, NaN), get(held, :scale, NaN)
-    ξbounds, ωbounds = (lo.location, hi.location), (lo.scale, hi.scale)
+    # The search runs on the targets measured from the middle one in units of their spread, and
+    # so do location, scale and their bounds: the fitted skew-t moves and stretches with the
+    # targets, and every tolerance below is relative to their spread (implementation §4.2). In the
+    # units given, a shape of 3 was set to 0 once the targets were 3e9 spreads from the origin or
+    # their spread was below 1e-10, and at a spread of 1e-9 the search stopped on the absolute
+    # floor of its sum of squares.
+    centre = q[(m + 1) ÷ 2]
+    spread = m > 1 ? q[end] - q[1] : 1.0
+    qs = (q .- centre) ./ spread
+    ξfixed = haskey(held, :location) ? (held.location - centre) / spread : NaN
+    ωfixed = haskey(held, :scale) ? held.scale / spread : NaN
+    ξbounds = ((lo.location - centre) / spread, (hi.location - centre) / spread)
+    ωbounds = (lo.scale / spread, hi.scale / spread)
     standardised(α, ν) = [quantile(SkewT(0.0, 1.0, α, ν), p) for p in τ]
     function solve(α, ν)                       # best location and scale, and the residuals
         z = standardised(α, ν)
-        ξ, ω = _location_scale(q, z, ξfixed, ωfixed, ξbounds, ωbounds)
-        return ξ, ω, q .- ξ .- ω .* z
+        ξ, ω = _location_scale(qs, z, ξfixed, ωfixed, ξbounds, ωbounds)
+        return ξ, ω, qs .- ξ .- ω .* z
     end
     ssr(α, ν) = sum(abs2, solve(α, ν)[3])
 
@@ -275,7 +289,7 @@ function fit_skewt(probs, quantiles; fixed::NamedTuple = (;), lower::NamedTuple 
             α, value, _ = best_shape(ν, starts)
             push!(profile.dof, ν)
             push!(profile.shape, α)
-            push!(profile.rmse, sqrt(value / m))
+            push!(profile.rmse, spread * sqrt(value / m))
             freeshape && abs(α) > 0.1 && (starts = [α, -α])       # follow the branch along the profile
         end
         i = argmin(profile.rmse)
@@ -294,40 +308,51 @@ function fit_skewt(probs, quantiles; fixed::NamedTuple = (;), lower::NamedTuple 
         α, _, converged = best_shape(ν, [-1.0, 1.0])
     end
 
+    # Two shapes fit as well when their residuals differ by less than 1e-10 of the spread, or by
+    # less than the rounding of the targets themselves.
+    slack = 1.0e-10 * (1 + maximum(abs, qs)) + eps(maximum(abs, q)) / (2 * spread)
+    as_good(a, b, ν) = sqrt(ssr(a, ν) / m) <= sqrt(ssr(b, ν) / m) + slack
     # Near zero the shape acts on the quantiles like a shift of location (their asymmetry grows
     # with its cube), so symmetric percentiles are fitted equally well by any tiny shape. Take
     # exact symmetry when it does as well.
-    if freeshape && α != 0 && lo.shape <= 0 <= hi.shape &&
-       sqrt(ssr(0.0, ν) / m) <= sqrt(ssr(α, ν) / m) + 1.0e-10 * (1 + maximum(abs, q))
+    if freeshape && α != 0 && lo.shape <= 0 <= hi.shape && as_good(0.0, α, ν)
         α = 0.0
     end
     # Next to a bound of the shape the objective can be flat to rounding, and the search stops a
     # few millionths short of it: -29.999997749, with the sum of squares at -30 lower by 2e-15,
-    # and nothing in `at_bound`, while the same percentiles shifted by 1 ended at -30 exactly.
-    # Take the bound when it does as well.
+    # and nothing in `at_bound`. Take the bound when it does as well.
     if freeshape
         for bound in (lo.shape, hi.shape)
-            if isfinite(bound) && α != bound && abs(α - bound) <= 1.0e-4 * (1 + abs(bound)) &&
-               sqrt(ssr(bound, ν) / m) <= sqrt(ssr(α, ν) / m) + 1.0e-10 * (1 + maximum(abs, q))
+            if isfinite(bound) && α != bound && abs(α - bound) <= 1.0e-4 * (1 + abs(bound)) && as_good(bound, α, ν)
                 α = bound
             end
         end
     end
 
-    ξ, ω, residuals = solve(α, ν)
+    ξs, ωs, rs = solve(α, ν)
     if !haskey(held, :scale) && all(iszero, standardised(α, ν))
         # Only the median of a symmetric skew-t, which is its location whatever the scale.
         throw(ArgumentError("these percentiles do not determine the scale: the median of a symmetric skew-t is its location whatever the scale" *
-                            (ξ == q[1] ? ", so every scale fits" : ", so no scale fits") *
+                            (ξs == qs[1] ? ", so every scale fits" : ", so no scale fits") *
                             ". Give other percentiles, or fix the scale"))
     end
-    ω > 0 || throw(ArgumentError("no skew-t with a positive scale fits these percentiles within the bounds"))
+    ωs > 0 || throw(ArgumentError("no skew-t with a positive scale fits these percentiles within the bounds"))
+    # Back to the units of the targets. A parameter held fixed is returned as it was given, and
+    # one on a bound of the search on the bound that was given.
+    ξ = haskey(held, :location) ? held.location : clamp(centre + spread * ξs, lo.location, hi.location)
+    ω = haskey(held, :scale) ? held.scale : clamp(spread * ωs, lo.scale, hi.scale)
+    residuals = spread .* rs
     rmse = sqrt(sum(abs2, residuals) / m)
     at_bound = Symbol[]
     near(value, bound) = value == bound || (isfinite(bound) && abs(value - bound) <= 1.0e-9 * (1 + abs(bound)))
-    for (name, value) in zip(_FIT_NAMES, (ξ, ω, α, ν))
+    # Location and scale are compared with their bounds in the units of the search, in which a
+    # scale of 1e-10 is near zero only when the spread is not as small.
+    searched = (location = (ξs, ξbounds), scale = (ωs, ωbounds), shape = (α, (lo.shape, hi.shape)),
+                dof = (ν, (lo.dof, hi.dof)))
+    for name in _FIT_NAMES
         haskey(held, name) && continue
-        (near(value, lo[name]) || near(value, hi[name])) && push!(at_bound, name)
+        value, (a, b) = searched[name]
+        (near(value, a) || near(value, b)) && push!(at_bound, name)
     end
     # When the best fit misses the tolerance, the degrees of freedom within the tolerance of it:
     # collapsed to (ν̂, ν̂), the interval read as sharp identification on a flat profile (the
