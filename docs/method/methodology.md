@@ -38,15 +38,17 @@ are marked *(own derivation)*, *(own note)* or *(own check)*.
 
 | Tag | Source | Where |
 |---|---|---|
-| **[P]** | Adrian, Giannone, Luciani, West (2025), *Scenario Synthesis and Macroeconomic Risk*. arXiv:2505.05193; also Finance and Economics Discussion Series 2025-036, Federal Reserve Board, doi:10.17016/FEDS.2025.036 | LaTeX source: `docs/reference/paper/arXiv-2505.05193v1/ScenarioSynthesis2025.tex`; FEDS PDF: `docs/reference/code/AGLW_ReplicationFiles/` |
-| **[M]** | The authors' MATLAB replication files for [P] (`AGLW_CreateDistributions.m`, `AGLW_main.m`, `auxfiles/`) | `docs/reference/code/AGLW_ReplicationFiles/` |
-| **[T]** | The Federal Reserve documents the inputs come from: Greenbook Part 1 of 5 Dec 2007, Tealbook A of 7 Dec 2018, Tealbook A of 26 Nov 2019 | `docs/reference/tealbook/` (`FOMC20071211gbpt120071205.pdf`, `FOMC20181219tealbooka20181207.pdf`, `FOMC20191211tealbooka20191126.pdf`, from `federalreserve.gov/monetarypolicy/files/`) |
-| **[H]** | Herbst, Konzem, Scofield (2026), *Alternative Scenarios at the Federal Reserve from 1968 to 2020: Data, Interpretation, and Evaluation*, FEDS 2026-033, doi:10.17016/FEDS.2026.033 — background on the scenarios themselves, **not** a source for the method | `docs/reference/paper/feds2026033/2026033pap.pdf` |
-| **[P2]** | Adrian, Giannone, Luciani, West (2026), *Risks and Uncertainty in Monetary Policy*. arXiv:2606.16708; also Finance and Economics Discussion Series 2026-061, Federal Reserve Board | LaTeX source: `docs/reference/paper/arXiv-2606.16708v1/AGLW_RisksAndUncertaintyInMonetaryPolicy_WP.tex` |
-| **[M2]** | The authors' MATLAB replication package for [P2] (`AGLW_Univariate2007.m`, `AGLW_Univariate_v1.m`, `AGLW_Multiivariate_v1.m`, `AGLW_LargeBVAR.m`, `functions/`, `LargeBVAR/results/*.mat`), distributed under CC BY-ND 4.0 | `docs/reference/code/RiskAndUncertaintyInMonetaryPolicy/` |
+| **[P]** | Adrian, Giannone, Luciani, West (2025), *Scenario Synthesis and Macroeconomic Risk*. arXiv:2505.05193; also Finance and Economics Discussion Series 2025-036, Federal Reserve Board, doi:10.17016/FEDS.2025.036 | [arXiv](https://arxiv.org/abs/2505.05193), with the LaTeX source; [FEDS](https://doi.org/10.17016/FEDS.2025.036) |
+| **[M]** | The authors' MATLAB replication files for [P] (`AGLW_CreateDistributions.m`, `AGLW_main.m`, `auxfiles/`) | [Matteo Luciani's MATLAB codes](https://sites.google.com/site/lucianimatteo/matlab-codes), under the title of [P] |
+| **[T]** | The Federal Reserve documents the inputs come from: Greenbook Part 1 of 5 Dec 2007, Tealbook A of 7 Dec 2018, Tealbook A of 26 Nov 2019 | federalreserve.gov: [Greenbook, December 2007](https://www.federalreserve.gov/monetarypolicy/files/FOMC20071211gbpt120071205.pdf); [Tealbook A, December 2018](https://www.federalreserve.gov/monetarypolicy/files/FOMC20181219tealbooka20181207.pdf); [Tealbook A, November 2019](https://www.federalreserve.gov/monetarypolicy/files/FOMC20191211tealbooka20191126.pdf) |
+| **[H]** | Herbst, Konzem, Scofield (2026), *Alternative Scenarios at the Federal Reserve from 1968 to 2020: Data, Interpretation, and Evaluation*, FEDS 2026-033, doi:10.17016/FEDS.2026.033 — background on the scenarios themselves, **not** a source for the method | [FEDS](https://doi.org/10.17016/FEDS.2026.033) |
+| **[P2]** | Adrian, Giannone, Luciani, West (2026), *Risks and Uncertainty in Monetary Policy*. arXiv:2606.16708; also Finance and Economics Discussion Series 2026-061, Federal Reserve Board, doi:10.17016/FEDS.2026.061 | [arXiv](https://arxiv.org/abs/2606.16708), with the LaTeX source; [FEDS](https://doi.org/10.17016/FEDS.2026.061) |
+| **[M2]** | The authors' MATLAB replication package for [P2] (`AGLW_Univariate2007.m`, `AGLW_Univariate_v1.m`, `AGLW_Multiivariate_v1.m`, `AGLW_LargeBVAR.m`, `functions/`, `LargeBVAR/results/*.mat`), distributed under CC BY-ND 4.0 | [GitHub](https://github.com/matteoluciani81/RiskAndUncertaintyInMonetaryPolicy---Replication-Files) |
 
-The arXiv and FEDS versions of each paper are the same paper. `docs/reference/` is local only and is
-not part of the repository. [P2] and [M2] are sources from
+The arXiv and FEDS versions of each paper are the same paper. None of these sources is part of this
+repository. The documents cite the papers by section, equation and table, and the authors' code by
+file and function, as published at the addresses above; the package contains none of that code and
+adapts none from [M2]. [P2] and [M2] are sources from
 [§12](#12-the-second-paper-scenarios-by-location-shift-and-several-variables) on; sections 2 to 11
 follow [P] alone, and a default or a table there is never taken from [P2].
 

@@ -746,8 +746,8 @@ quarters ahead):
 ### 12.1 The package on the authors' data *(own check, 3 December 2026)*
 
 The model of §11.1 on the 34 series of §11.2 to 2018:Q4 ($T=235$), six runs of 20,000 draws
-after 5,000 discarded, each about forty seconds, seeds 1 to 6 (the run of `replication/bvar/make.jl`
-of 3 December 2026, with the package at 0.3.0; another run with the same seeds gives the same
+after 5,000 discarded, each about forty seconds, seeds 1 to 6 (a local run of 3 December 2026,
+with the package at 0.3.0; another run with the same seeds gives the same
 numbers to the seventh digit). The mode is $\lambda=0.205$, $\mu=0.364$; 36% of the proposals
 are accepted.
 
@@ -1042,13 +1042,11 @@ On simulated data only (`test/test_bvar.jl`, tag `bvar`):
   and the draws keep their order); weights that reach into the sample; what is refused;
 - what is refused: too few observations, a constant variable, missing values.
 
-The comparisons with [M2] (§12.1, §12.2) are local computations on data that are not in the
-repository (`replication/bvar/compare.jl` and `convert2007.jl`, in the local folder that is
-never committed; `make.jl` next to them computes both again, with what each does to the tables
-of [P2], for the local replication document). The runs of the authors' code (§12.3) are local
-too and need MATLAB: three drivers in `replication/bvar/matlab/`, run in a copy of [M2]. The
-first step of §10.2, from the histograms to a skew-t, needs no data and is tested
-(`test/test_risks.jl`).
+The comparisons with [M2] (§12.1, §12.2) are computed locally, on the authors' data. These ship
+with [M2] (§11.2) but are series of a commercial provider: neither they nor the scripts that read
+them are in this repository. The runs of the authors' code (§12.3) are local too and need MATLAB:
+three drivers, run in a copy of [M2] in which nothing is changed. The first step of §10.2, from
+the histograms to a skew-t, needs no data and is tested (`test/test_risks.jl`).
 
 ## 15. Milestones
 

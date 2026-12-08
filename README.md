@@ -261,16 +261,22 @@ contains in [`CHANGELOG.md`](CHANGELOG.md).
 Adrian, T., Giannone, D., Luciani, M. and West, M. (2025). *Scenario Synthesis and Macroeconomic Risk.*
 [arXiv:2505.05193](https://arxiv.org/abs/2505.05193). Also Finance and Economics Discussion Series
 2025-036, Board of Governors of the Federal Reserve System, <https://doi.org/10.17016/FEDS.2025.036>.
+The authors' MATLAB replication files are on
+[Matteo Luciani's site](https://sites.google.com/site/lucianimatteo/matlab-codes).
 
 Adrian, T., Giannone, D., Luciani, M. and West, M. (2026). *Risks and Uncertainty in Monetary Policy.*
 [arXiv:2606.16708](https://arxiv.org/abs/2606.16708). Also Finance and Economics Discussion Series
-2026-061, Board of Governors of the Federal Reserve System.
+2026-061, Board of Governors of the Federal Reserve System, <https://doi.org/10.17016/FEDS.2026.061>.
+The authors' MATLAB replication package is
+[on GitHub](https://github.com/matteoluciani81/RiskAndUncertaintyInMonetaryPolicy---Replication-Files).
 
 Giannone, D., Lenza, M. and Primiceri, G. E. (2015). Prior selection for vector autoregressions.
 *Review of Economics and Statistics* 97(2), 436–451.
 
 This package is an independent implementation and is not affiliated with the authors or their
-institutions.
+institutions. It contains none of the papers, of the authors' code or of the Federal Reserve
+documents it is compared with: the method cites them, and its
+[first section](docs/method/methodology.md#1-sources-and-notation) gives where each is published.
 
 ## License
 
