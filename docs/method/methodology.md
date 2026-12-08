@@ -1265,8 +1265,33 @@ one unit of the last printed digit from the exact value, and the median of −0.
   one sample.
 - **Everything else is stable.** Across the runs the EMR moves by at most 0.006 and the weights
   by at most 0.005, with the same components tied to the baseline and the same ones at exactly
-  zero in every run, as in the exact solution. The default tolerances of `fmincon` in [M]
-  therefore did not matter.
+  zero in every run, as in the exact solution.
+
+**The authors' optimiser** *(own check, a local computation with MATLAB R2026b)*. [M] computes
+the weights with `fmincon` at MATLAB's default options
+([§11](#11-the-paper-and-the-matlab-code-discrepancies-and-quirks), item 1): the interior-point
+algorithm, derivatives by forward finite differences, a first-order optimality tolerance of
+$10^{-6}$. To measure what that changes, `fmincon` was called as [M] calls it — from equal
+weights, on the simplex, with (4.3) as linear inequalities, minimising $-\pi_{pf}$ for
+$\hat\alpha$ and $-\log\pi_{pf}-\epsilon\sum_j\log\alpha_j$ for $\alpha^*$ — on the exact design
+of each panel, the masses of [§8.3](#83-implementation-note-one-representation-two-evaluators).
+All eight runs stop with exit flag 1 (first-order optimality within the tolerance), each at a
+value of $\lambda$ below that of the package's weights, by $3\times10^{-11}$ to $3\times10^{-6}$:
+
+- the weights differ by at most $1.4\times10^{-4}$, except the maximum-likelihood weights of the
+  Dec-2018 panel of Table 4, where `fmincon` puts $1.5\times10^{-3}$ more on "Foreign slowdown",
+  most of it taken from "Greater interest rate sensitivity", for $4\times10^{-7}$ less in
+  $\pi_{pf}$;
+- the EMR differs by at most $1.3\times10^{-6}$, the IS-ESS of the synthesis by less than 0.002
+  points, its percentiles by at most $1.3\times10^{-4}$;
+- of the 96 printed numbers of Tables 4–6 that depend on the weights (both columns of weights,
+  and the percentiles, IS% and EMR of both synthesis rows), either set of weights gives 92 to the
+  printed digit, 2 within one unit and 2 further away, the IS% of the synthesis rows of Table 5;
+- one printed digit changes, at a rounding boundary: the IS% of the posterior-mode synthesis of
+  Table 5 is 66.2502 with the package's weights and 66.2496 with `fmincon`'s, 66.3 or 66.2, ten
+  points from the published 76.1 either way.
+
+The optimiser accounts for none of the distances to the published tables.
 
 ### 10.6 Limits to exact replication
 
@@ -1274,7 +1299,7 @@ one unit of the last printed digit from the exact value, and the median of −0.
 |---|---|---|
 | Last digit of the published tables | Monte Carlo noise ($n=10^6$, no seed), resampled percentiles | tolerances of the order of the last published digit |
 | Fitted skew-$t$ parameters to several decimals | optimiser at default tolerances; the Tealbook reference is weakly identified in $\nu$ | compare fitted quantiles and downstream tables; parameters only to the printed decimal |
-| Weights to more than two decimals | `fmincon` run at default tolerances with numerical derivatives; flat objective | compare to two decimals and assert the structure (ties, zeros). In the event the published two decimals are reproduced exactly or within 0.006 |
+| Weights to more than two decimals | `fmincon` run at default tolerances with numerical derivatives, up to $1.5\times10^{-3}$ from the optimum ([§10.5](#105-check-of-table-4-by-deterministic-quadrature)); flat objective | compare to two decimals and assert the structure (ties, zeros). In the event the published two decimals are reproduced exactly or within 0.006 |
 | IS% in Table 5 (Tealbook reference) | reference lighter-tailed than the baseline on the right: the Monte Carlo ESS (8.2) is biased upwards, by ten points for the baseline ([§10.5](#105-check-of-table-4-by-deterministic-quadrature)) | compare EMR and weights; IS% is reproduced only on draws, within a spread of eighteen points across runs |
 | IS% of the Dec-2018 backstop; ET% of the Table 6 backstop | backstop targets are resampled percentiles in [M], of a tilt with ET-ESS 0.6% in Dec 2018 | compare within 2 points and 0.5 points; the published values are within the range of the authors' procedure |
 | P50 of a scenario with a low ET-ESS | resampled median lands above the target about half the time ([§8.2](#82-estimators)) | the exact median is the input; published $-0.6$ for an input of $-0.7$ |
@@ -1298,7 +1323,7 @@ one unit of the last printed digit from the exact value, and the median of −0.
 
 | # | In [M] | Note |
 |---|---|---|
-| 1 | Optimiser options (`optimoptions`, tolerances $10^{-15}$) are defined but not passed to `fmincon` | results are at MATLAB's default tolerances |
+| 1 | Optimiser options (`optimoptions`, tolerances $10^{-15}$) are defined but not passed to `fmincon` | results are at MATLAB's default tolerances: weights within $1.5\times10^{-3}$ of the optimum, which changes no comparison with the tables ([§10.5](#105-check-of-table-4-by-deterministic-quadrature)) |
 | 2 | The baseline's shape is meant to be fixed at 0 when the interval is symmetric, but the test `TBd==TBu` compares a negative with a positive distance and never fires | harmless: a symmetric input yields shape ≈ 0 anyway |
 | 3 | The shipped `qsn.m` is a *split-normal* quantile with a different signature; `psn`, `sn_cumulants` are missing | in the skew-normal branch ($\nu=\infty$) of the skew-$t$ functions `pskt` and `skt_cumulants` stop on the missing functions, and `qskt` silently returns split-normal quantiles; not used, since $\nu\le 50$ |
 | 4 | Sampling by c.d.f. inversion of $10^6$ uniforms (`parfor`) | (5.2) is exact and fast |
@@ -1810,6 +1835,20 @@ and 1.3 in the joint one.
   degrees of freedom of that reference: with 30, the value the authors' code uses, three of the
   five are to the printed digit (33.3, 39.9 and 62.9; [§13.2](#132-december-2018-growth)).
 
+**The authors' optimiser** *(own check, a local computation with MATLAB R2026b)*. [M2] calls
+`fmincon` as [M] does ([§14](#14-the-second-paper-and-its-code-discrepancies-and-quirks),
+item 4). The check of [§10.5](#105-check-of-table-4-by-deterministic-quadrature), repeated on
+the five panels, gives the same answer. Every run stops with exit flag 1, below the value of
+$\lambda$ at the package's weights. The posterior-mode weights differ by at most
+$1.2\times10^{-4}$ (the maximum-likelihood weights, which only the figures use, by
+$1.1\times10^{-3}$), the ESS of the synthesis by at most 0.0013 points and its EMR by
+$8\times10^{-7}$. Of the 40 printed numbers that depend on the weights, the weights and the
+synthesis rows, either set of weights gives 34 to the printed digit, 4 within one unit and 2
+further away, and no printed digit changes. The four within one unit are weights,
+$5.5\times10^{-4}$ to $8.2\times10^{-4}$ from the exact value, in panels where `fmincon` moves no
+weight by more than $1.1\times10^{-4}$; the two further away are the ESS of the synthesis in the
+Tealbook and joint panels, in the table above.
+
 What this agreement needs, none of it stated in [P2]: $\epsilon=0.005/K$; the references of
 December 2007 at the precision of [M2], not the printed one decimal; the *converted* percentiles
 for the inflation reference, with $\nu=30$ for its fit; and $\nu=30.8$, as [P2] prints it, for
@@ -1831,7 +1870,7 @@ adapted here.
 | 1 | [P2, §6.1] | The text sets $\epsilon=0.05$ and attributes the value to [P]. [P] uses $0.005/K$, and so does [M2] (`epsilon = 0.005/J`, $J$ the number of components). With $0.05$ no weight can be below $\epsilon/(1+K\epsilon)=0.037$ ([§4.5](#45-a-lower-bound-on-the-weights)); the table has $0.009$. *(Own check: with $0.05$ the Blackbook weights are between 0.12 and 0.16.)* | Default $0.005/K$. |
 | 2 | [P2, figure of the bivariate references] | The inset gives the inflation reference as $(0.9, 1.4, 1.0, 30.0)$. These are the parameters of the fit to the CPI percentiles *before* the conversion (12.5), with $\nu$ refitted at 30 by the rule of the univariate scripts (item 4): free, it runs to 49.5 *(own check, MATLAB R2026b)*. The published table is reproduced with the converted percentiles, $(1.31, 0.75, 1.01, 30)$, and not with those: the reference is then twice as wide, EMR of the baseline 0.437, weight of Supply constraints 0.14. The same inset gives the location of the growth reference as 2.6; the table of the analysis of growth alone prints 2.5, and the fit is 2.46. | Converted percentiles; for growth, the fit of [§13.2](#132-december-2018-growth). |
 | 3 | [P2, Table of skew-t parameters, 2007] | Blackbook degrees of freedom printed as 14.3; 14.43 in [M2]. | [M2]. |
-| 4 | [M2], `ML_FitSkewT` and the scripts | The fit starts $\nu$ at 30 with the bound 50. The two univariate scripts (`AGLW_Univariate_v1.m`, `AGLW_Univariate2007.m`) refit a reference whose fitted $\nu$ exceeds 49 with $\nu$ fixed at 30; the joint script does not. For the Tealbook reference of 2018 the search runs to the bound and the refit gives $\nu=30$; [P2] prints 30.8, which no run of the shipped code gives *(own check, MATLAB R2026b)*. For inflation the joint script fits $\nu$ freely and stops at 31.24, where the objective is flat. For the weights, `fmincon` options are defined and not passed, as in [M]. | $\nu$ given as input for those two references: 30.8 as printed, and 30 (`fixed = (dof = 30.8,)`, `fixed = (dof = 30,)`; [§13.2](#132-december-2018-growth), [§13.3](#133-december-2018-growth-and-core-pce-inflation)). |
+| 4 | [M2], `ML_FitSkewT` and the scripts | The fit starts $\nu$ at 30 with the bound 50. The two univariate scripts (`AGLW_Univariate_v1.m`, `AGLW_Univariate2007.m`) refit a reference whose fitted $\nu$ exceeds 49 with $\nu$ fixed at 30; the joint script does not. For the Tealbook reference of 2018 the search runs to the bound and the refit gives $\nu=30$; [P2] prints 30.8, which no run of the shipped code gives *(own check, MATLAB R2026b)*. For inflation the joint script fits $\nu$ freely and stops at 31.24, where the objective is flat. For the weights, `fmincon` options are defined and not passed, as in [M]; [§13.5](#135-how-close-the-replication-is) measures the effect. | $\nu$ given as input for those two references: 30.8 as printed, and 30 (`fixed = (dof = 30.8,)`, `fixed = (dof = 30,)`; [§13.2](#132-december-2018-growth), [§13.3](#133-december-2018-growth-and-core-pce-inflation)). |
 | 5 | [P2, appendix B] and [M2] | The paper centres the converted percentiles with Blue Chip forecasts; [M2] uses the Tealbook projections of the two inflation rates (both 2.0 in December 2018, so the step moves nothing). | The shift is an argument. |
 | 6 | [P2, §7.1] and [P] | Of the two December 2007 scenarios with forecast 1.9, [P2] keeps *More room to grow*, [P] *With better export performance*. | Each data module follows its paper. |
 | 7 | [P2, footnote in §7.1] and [P] | [P2] notes that the Outlook-at-Risk did not exist in real time in 2007, and uses the Blackbook and the survey; [P] uses the Outlook-at-Risk for that date. | None needed. |
