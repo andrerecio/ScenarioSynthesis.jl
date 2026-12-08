@@ -32,7 +32,20 @@ function _moment_end(d, k::Int, centre::Float64, spread::Float64, direction::Int
     return false
 end
 
+# The tail index of a density that falls like |y|^-(index + 1) in both infinite tails, where the
+# type says what it is: the moments of order k < index exist and no others. A tilt on percentiles
+# is its baseline times a constant in each outer interval, and has the baseline's index. `nothing`
+# where the type does not say, and the tails are then examined numerically.
+_tail_index(d) = nothing
+_tail_index(d::Union{Distributions.TDist,SkewT}) = Float64(d.ν)
+_tail_index(d::PercentileTilt) = _tail_index(d.baseline)
+
+# Whether the moment of order k exists. From the tail index where it is known: the margin of the
+# numerical test cannot tell an index just above k from k itself, and the variance of a tilt that
+# left a Student-t with 2.0000005 degrees of freedom unchanged, 4,000,001, was Inf.
 function _has_moment(d, k::Int, cuts::Vector{Float64})
+    index = _tail_index(d)
+    index === nothing || return (cuts[1] > -Inf && cuts[end] < Inf) || k < index
     centre = cuts[(length(cuts) + 1) ÷ 2]
     spread = cuts[end - 1] > cuts[2] ? cuts[end - 1] - cuts[2] : 1.0
     return (cuts[1] > -Inf || _moment_end(d, k, centre, spread, -1)) &&
@@ -52,7 +65,10 @@ end
 # can be computed: of the variance of a Student-t with 2.001 degrees of freedom, 70% lies beyond
 # 1e154, where the square of the outcome overflows. That far out the integrand is a pure power of
 # the outcome, an exponential in u, to more digits than are carried; what is left beyond the last
-# outcome used is added from its rate of decay there.
+# outcome used is added from its rate of decay there. Where the tail index is known the rate is:
+# in u the density falls at the rate index, and its product with the power at index − k.
+# Read off the integrand instead, the rate is a difference of two close numbers and loses digits
+# near the edge: the variance at 2 + 1e-10 degrees of freedom came out 1e-4 off.
 #
 # The result is refused if its error estimate is not small.
 function _expectation(d, k::Int, centre::Float64, cuts::Vector{Float64})
@@ -71,6 +87,8 @@ function _expectation(d, k::Int, centre::Float64, cuts::Vector{Float64})
                  quadgk(y -> weighted(y, 0.0), inner...; rtol = 1.0e-10, maxevals = _TILT_MAXEVALS) :
                  (zeros(3), 0.0)
     width = inner[end] > inner[1] ? inner[end] - inner[1] : 1.0
+    index = _tail_index(d)
+    known = index !== nothing && isfinite(index)
     for (edge, direction, open) in ((inner[1], -1, cuts[1] == -Inf), (inner[end], 1, cuts[end] == Inf))
         open || continue
         reach = log(_LARGEST_OUTCOME / (width + abs(edge)))
@@ -82,8 +100,13 @@ function _expectation(d, k::Int, centre::Float64, cuts::Vector{Float64})
         back = min(10.0, reach / 2)
         last, before = at(reach), at(reach - back)
         for i in 1:3
-            (last[i] == 0 || before[i] == 0) && continue
-            rate = log(abs(before[i]) / abs(last[i])) / back
+            last[i] == 0 && continue
+            if known
+                rate = i == 1 ? index : index - k
+            else
+                before[i] == 0 && continue
+                rate = log(abs(before[i]) / abs(last[i])) / back
+            end
             rate > 0 || error("a moment of order $k of $d could not be computed: its integrand does not fall in the tail")
             tail[i] += last[i] / rate
         end

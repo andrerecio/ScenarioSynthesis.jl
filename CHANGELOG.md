@@ -31,6 +31,14 @@ code written for the one before.
   and Float16 masses of 1/8192, the reference's own, an ESS of `Inf` instead of 1. Designs that
   `discretize` builds in Float64 change by rounding only: `MonteCarlo` gives the reference mass
   at every draw, and quadrature computes `C` itself (`docs/method/implementation.md`, §4.4).
+- **A tilt on percentiles of a Student-t or a skew-t has its baseline's moments, however close
+  to the edge.** Existence was decided by a numerical test with a margin, which took a tail
+  index within 1e-6 of the order for the order itself: `var(tilt(TDist(2.0000005), 0.5 => 0.0))`,
+  of a tilt that leaves the distribution unchanged, was `Inf` instead of 4,000,001. It now
+  follows from the degrees of freedom of the baseline, and so does the rate at which the tail
+  beyond 1e140 is added, which was read off the integrand and lost digits near the edge (1e-4 of
+  the variance at 2 + 1e-10 degrees of freedom). Other baselines, and tilts on scores, are
+  examined numerically as before (`docs/method/implementation.md`, §4.3).
 
 ## 0.3.1 — 2026-12-07
 

@@ -393,15 +393,23 @@ not do. Times are on Apple silicon, one thread.
 `kurtosis` of a `PercentileTilt` or a `ScoreTilt`, by quadrature of the density between its
 jumps and quantiles.
 
-- Existence is decided by the tail of the density times the power, with a margin. A moment that
-  does not exist is `NaN`, or `Inf` for a variance with a finite mean and for a kurtosis with a
-  finite variance, as for the Student-$t$ of Distributions.jl, whatever the baseline.
+- A tilt on percentiles is its baseline times a constant in each outer interval, and has the
+  baseline's tail index. For a Student-$t$ or a skew-$t$ baseline the index is the degrees of
+  freedom, and the moments of lower order exist. Otherwise existence is decided by the tail of
+  the density times the power, with a margin that takes an index within $10^{-6}$ of the order
+  for the order itself: so decided, the variance of a tilt that left a Student-$t$ with
+  2.0000005 degrees of freedom unchanged was `Inf`. A moment that does not exist is `NaN`, or
+  `Inf` for a variance with a finite mean and for a kurtosis with a finite variance, as for the
+  Student-$t$ of Distributions.jl, whatever the baseline.
 - Tails are integrated in the logarithm of the outcome, and density times power is formed in
   logarithms. The integral stops at $10^{140}$ and the rest is added from the rate of decay
   there: densities cannot be computed beyond about $10^{154}$, and close to the edge of
-  existence much of a moment lies beyond (70% of the variance at 2.001 degrees of freedom).
-- Accuracy $10^{-12}$ or better against closed forms away from the edge of existence; 3 ms a
-  moment with a skew-$t$ baseline.
+  existence much of a moment lies beyond (70% of the variance at 2.001 degrees of freedom). The
+  rate follows from the tail index where it is known; read off the integrand, it loses digits
+  near the edge (the variance at $2+10^{-10}$ degrees of freedom was $10^{-4}$ off).
+- Accuracy $10^{-12}$ or better against closed forms away from the edge of existence, and up to
+  it for tilts on percentiles of Student-$t$ and skew-$t$ baselines ($10^{-13}$ for the variance
+  at $2+10^{-14}$ degrees of freedom); 3 ms a moment with a skew-$t$ baseline.
 - Tilting on the median moves the mean much less than the median: the December 2007 "Credit
   crunch" has median −0.35 and mean 0.29, the baseline 1.3 for both.
 
