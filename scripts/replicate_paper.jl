@@ -133,6 +133,12 @@ function sample_tilt(x, probs, values)
     return target ./ share, inv(sum(target .^ 2 ./ share))
 end
 
+# The reported percentiles of a sample as MATLAB's `prctile` computes them, which the authors' code
+# calls: the order statistics placed at probabilities (i − 1/2) / n and interpolated linearly,
+# type 5 of Hyndman and Fan. Julia's default places them at (i − 1) / (n − 1), type 7: the 15th
+# percentile of [1, 2, 3, 4] is 1.1 in MATLAB and 1.45 by default in Julia.
+percentiles(x) = quantile(x, REPORTED; alpha = 0.5, beta = 0.5)
+
 # `n` draws with replacement from `values`, with probabilities proportional to `weights`.
 function resample(rng, values, weights)
     cumulative = cumsum(weights)
@@ -155,7 +161,7 @@ One run of the Monte Carlo procedure of the paper as coded in the authors' repli
    the synthesis from a resample of `y`.
 
 Only step 5 uses the package beyond its densities: the weights are found by `synthesis_weights`
-instead of MATLAB's `fmincon`.
+instead of MATLAB's `fmincon`. Sample percentiles are MATLAB's, as `percentiles` computes them.
 """
 function authors_procedure(case; n::Integer, rng::AbstractRNG)
     reference, baseline = case.reference, case.baseline
@@ -169,12 +175,12 @@ function authors_procedure(case; n::Integer, rng::AbstractRNG)
     W = Matrix{Float64}(undef, n, K)
     W[:, 1] = w0
     out = fill(NaN, K + 2, 8)
-    out[1, 1:3] = quantile(x, REPORTED)
+    out[1, 1:3] = percentiles(x)
     out[1, 4] = 100.0
 
     function add!(row, probs, values)
         factor, tilting_ess = sample_tilt(x, probs, values)
-        out[row, 1:3] = quantile(resample(rng, x, [factor[interval(values, v)] for v in x]), REPORTED)
+        out[row, 1:3] = percentiles(resample(rng, x, [factor[interval(values, v)] for v in x]))
         out[row, 4] = 100 * tilting_ess
         w = [w0[i] * factor[interval(values, y[i])] for i in 1:n]
         W[:, row] = w ./ sum(w)
@@ -199,7 +205,7 @@ function authors_procedure(case; n::Integer, rng::AbstractRNG)
     out[1:K, 7] = mle.weights
     out[1:K, 8] = mode.weights
     for (row, weights) in ((K + 1, mle), (K + 2, mode))
-        out[row, 1:3] = quantile(resample(rng, y, W * weights.weights), REPORTED)
+        out[row, 1:3] = percentiles(resample(rng, y, W * weights.weights))
         out[row, 5] = 100 * weights.ess
         out[row, 6] = weights.emr
     end

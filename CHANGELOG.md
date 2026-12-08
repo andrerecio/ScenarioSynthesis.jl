@@ -52,6 +52,12 @@ code written for the one before.
   between half the EMR and the EMR: for `Normal(0, 1)` and `Normal(1, 1)` the EMR is 0.398 and
   the smallest error rate 0.309. Methodology §3.1, the `emr` docstring, the README and the
   site's front page are corrected; the measure and the weights are unchanged.
+- **`scripts/replicate_paper.jl` computes sample percentiles as the authors' code does.** The
+  recreation of the authors' procedure took the percentiles of the baseline sample, of the
+  scenario resamples (from which the backstop is built) and of the synthesis resamples with
+  Julia's default convention, type 7 of Hyndman and Fan; MATLAB's `prctile`, which the authors
+  call, is type 5. The 15th percentile of `[1, 2, 3, 4]` is 1.45 in the one and 1.1 in the
+  other. On 10^6 draws the difference is far below the printed digits.
 
 ## 0.3.1 — 2026-12-07
 
