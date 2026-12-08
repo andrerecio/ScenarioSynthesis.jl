@@ -633,13 +633,8 @@ that stops varying: its standard deviation under the tilts the search goes throu
 refused as at the edge, or too close to it to compute: for the indicator of an event of baseline
 probability 1/2, targets below about $2.5\times10^{-13}$; for $y^2$ on a standard normal, below
 $10^{-6}$; for the mean of a gamma with shape 2 and scale 1, below $2\times10^{-6}$, though the tilt
-there is a gamma with scale $10^{-6}$. The search for $\tau$ is Newton's method on $K$ with a step
-no longer than to change $\tau's(y)$ by a reach between two of the points that cut the support, and
-halved until $K$ falls by a tenth of what its quadratic model predicts. The reach starts at 100 and
-grows fourfold each time a step cut to it is taken whole and achieves three quarters of the
-predicted fall: a tilt far narrower than its baseline is far from no tilt. A step can still overshoot
-to where a score hardly varies; the search refuses only when it meets that at a solution, or twice
-running with the score varying less each time.
+there is a gamma with scale $10^{-6}$. How the search for $\tau$ limits its steps, and when it
+refuses, is in [`implementation.md`](implementation.md#43-entropic-tilting-c3), §4.3.
 
 Inside $D$ the search may still have to stay away from its border: for a gamma baseline with scale
 $\theta$, $D=(-\infty,1/\theta)$ and the tilt on the mean is the gamma distribution with the same
@@ -709,8 +704,7 @@ $$
 
 linear in the distance unless the two medians are at the baseline's. *Check (own).* On the
 Dec-2007 baseline, medians at $-0.35$ and $-0.345$, 0.004 standard deviations apart, give
-$7.6\times10^{-4}$ by quadrature and by (6.9); as shifts, $2.3\times10^{-6}$. There $10^{-6}$ is
-reached at $6\times10^{-6}$ standard deviations apart.
+$7.6\times10^{-4}$ by quadrature and by (6.9); as shifts, $2.3\times10^{-6}$.
 
 The default tolerance, $10^{-6}$, flags densities that are equal for practical purposes. The rule
 of [M] is on the forecasts, and no tolerance on the EMR reproduces it. Against the baseline,
@@ -720,7 +714,6 @@ from the baseline's median. Of the pairs a tenth apart in [P]'s data, the Dec-20
 demand" (1.8) and "Lower long-run equilibrium federal funds rate" (1.9), against a baseline median
 of 2.1, give $7.9\times10^{-4}$ and are reported at $10^{-3}$; the Dec-2018 "Greater interest rate
 sensitivity" (1.5) and "Foreign slowdown" (1.6), against 2.4, give $5.6\times10^{-3}$ and are not.
-Near 1.5 on that baseline, $10^{-3}$ is reached about 0.017 apart.
 
 *Check.* With the excluded scenarios put back, the pairs reported at the default tolerance are
 exactly those of the table above: "With better export performance" and "More room to grow" in
@@ -760,10 +753,9 @@ both tails of the anticipated reference.
 is reproduced exactly by tilting the baseline to its own 15th, 50th and 85th percentiles, and so
 is a band at $(0.15, 0.85)$: with a single such scenario, (7.1) gives that scenario again, and
 with three the same happens when the middle one is also the widest. The mixture then holds the
-same density twice, the modal constraint caps each copy and not their sum (in one case with a
-single scenario the maximum-likelihood weights are $(0.42, 0.29, 0.29)$, 0.58 on the scenario's
-density, against $(0.5, 0.5)$ without the backstop), and a weight on the backstop says nothing
-about what the scenarios miss. `synthesize` keeps the backstop and warns, naming the scenario it copies.
+same density twice, the modal constraint caps each copy and not their sum, and a weight on the
+backstop says nothing about what the scenarios miss. `synthesize` keeps the backstop and warns,
+naming the scenario it copies.
 
 ---
 
@@ -835,9 +827,7 @@ target. The tilted density jumps at the target, and when the target is in the ba
 density just above it is thin. About half the time a resample has slightly fewer than half of its
 points below the target, and its median is then the first point above — further above the lower the
 ET-ESS. For "Financial-based recession" in Dec 2018 (target $-0.7$, ET-ESS 0.6%) the resampled
-median at $n=10^6$ was $-0.70$ in four runs of eight and $-0.65$, $-0.55$, $-0.54$ and $-0.47$ in
-the others; [P, Table 4] prints $-0.6$. For "Credit crunch" in Dec 2007 (ET-ESS 29%) the effect is
-in the third decimal.
+median at $n=10^6$ ranged from $-0.70$ to $-0.47$ over eight runs; [P, Table 4] prints $-0.6$.
 
 **Where the sampling error comes from** *(own note; numbers in
 [§10.5](#105-check-of-table-4-by-deterministic-quadrature))*. Three steps of the algorithm use a
@@ -897,23 +887,12 @@ from $p$ (Monte Carlo: that mass is not seen at all). Two ways to build the desi
   logs, $\Delta_i\exp\{\log p_j+\log p_k-\log p\}$, over a range that extends beyond the nodes kept
   for the EMR: the integrand of $C$ can be far from negligible where all three densities underflow.
   For the same reason no piece beyond a density is much wider than its distance from where that
-  density has its mass: the pieces there grow geometrically, as in the tails. *(Own check.)* For
-  $p=N(0,1)$ and $p_j=N(0,1.41421^2)$ the integrand of $C_{jj}$ is a Gaussian kernel with standard
-  deviation 446. With breakpoints at $\pm10^6$, a single piece on each side, from the last cut,
-  at $\pm9.5$, to the breakpoint, has its first node 9,200 out: the two missed 98% of $C_{jj}$,
-  and the ESS came out 0.264 instead of 0.00449.
-  *(Own note.)* The pieces are not graded where $\log p$ is $-\infty$. That of a normal, a
-  Student-$t$ or a skew-$t$ squares the outcome and is $-\infty$ beyond about $1.3\times10^{154}$
-  standard deviations, while that of a slightly wider component is still finite: a node there
-  makes $C_{jj}$ infinite. Graded out to a breakpoint at $10^{200}$, the pieces put nodes there,
-  and the ESS of $N(0,1.3^2)$ against $N(0,1)$ came out 0. Where such a node cannot be avoided
-  (a tail extended from a breakpoint at $10^{154}$, a companion with mass that far out) every
-  component is left out of $C$ at that node, not of the masses: the true $\log p$ is not known
-  there, and what is left out is negligible when $C_{jj}$ is finite. The design is flagged
-  unless $C_{jj}$ is infinite for every component whose density there is not 0.
-  A node counts when it lies between the ends of the reference's support and more than
-  $10^{50}$ interquartile ranges from its median. Nearer, $\log p=-\infty$ is a zero of the
-  reference's own, as in a gap between the parts of a mixture, and $C_{jj}$ is infinite.
+  density has its mass: the pieces there grow geometrically, as in the tails. For $p=N(0,1)$
+  and $p_j=N(0,1.41421^2)$ the integrand of $C_{jj}$ is a Gaussian kernel with standard
+  deviation 446, far beyond where either density has mass. The mesh, and what is done where
+  $\log p$ itself overflows (beyond about $1.3\times10^{154}$ standard deviations for a normal,
+  a Student-$t$ or a skew-$t$), are in
+  [`implementation.md`](implementation.md#44-evaluation-design-c5), §4.4.
 
 ---
 
@@ -1028,13 +1007,12 @@ decimals:
 | 1-Dec-18 | −0.0260 | 1.1443 | 2.1208 | 3.0341 | 4.0137 |
 | 1-Dec-19 | −0.6210 | 0.5788 | 1.5694 | 2.4871 | 3.4658 |
 
-Every value of [M] is the published one rounded to two decimals. Three things the source makes
-explicit. The outcome is the average growth rate over the next four quarters, which for a
-December row is growth over the following calendar year, the Tealbook's Q4-over-Q4 forecast
-horizon. The rows are dated by month, and neighbouring months differ by much more than the
-rounding (the 10th percentile is −0.09 in November 2019 and −0.62 in December), so the month
-matters: [M] pairs the Tealbook of 26 November 2019 with the December row. And the values on the
-site in December 2026 are those the authors used, so these rows have not been revised since.
+Every value of [M] is the published one rounded to two decimals. The outcome is the average
+growth rate over the next four quarters, which for a December row is growth over the following
+calendar year, the Tealbook's Q4-over-Q4 forecast horizon. The rows are dated by month, and
+neighbouring months differ by much more than the rounding (the 10th percentile is −0.09 in
+November 2019 and −0.62 in December): [M] pairs the Tealbook of 26 November 2019 with the
+December row.
 
 Tealbook Time-Varying Macroeconomic Risk (TVMR): percentiles of the one-year-ahead Tealbook forecast
 *error*, to which the baseline point forecast is added:
@@ -1134,59 +1112,33 @@ KL-based bound in the Gaussian example).
 
 ### 10.5 Check of Table 4 by deterministic quadrature
 
-*(Own check.)* The Dec-2007 panel of Table 4 was recomputed from this specification alone — no Monte
-Carlo, no MATLAB: reference $\mathrm{ST}(2.7,2.2,-0.5,3.4)$ (published one-decimal parameters),
-baseline $\mathrm{ST}(1.3,1.146,0,50)$, scenario medians of [§10.1](#101-inputs-tealbook-baselines-and-scenarios)
-unrounded, closed-form tilts (6.6), backstop (7.1), quadrature design (§8.3), weights from (4.2)–(4.3)
-with $\epsilon=0$ and $\epsilon=0.005/8$.
+*(Own check.)* The published tables are Monte Carlo estimates. The package computes the same
+quantities without sampling — closed-form tilts (6.6), the backstop (7.1), the quadrature design
+of [§8.3](#83-implementation-note-one-representation-two-evaluators), weights from (4.2)–(4.3)
+with $\epsilon=0$ and $\epsilon=0.005/K$ — and this section compares the two: first with the
+published one-decimal parameters, then with densities fitted to the raw percentiles, then
+against the authors' sampling procedure, repeated.
 
-| Dec 2007 | P15 | P50 | P85 | ET% | IS% | $\pi_j^*$ | $\hat\alpha_j$ | $\alpha_j^*$ |
-|---|---|---|---|---|---|---|---|---|
-| 0 Baseline | 0.1 | 1.3 | 2.5 | 100.0 | 61.5 | 0.41 | 0.31 | 0.27 |
-| 1 Greater housing correction | −0.1 | 0.9 | 2.3 | 94.3 | 56.5 | 0.40 | 0.00 | 0.02 |
-| 2 Credit crunch | −1.0 | −0.4 | 2.0 | 28.8 | 30.7 | 0.36 | 0.08 | 0.09 |
-| 3 Stronger domestic demand | 0.3 | 1.7 | 2.7 | 92.6 | 64.3 | 0.41 | 0.00 | 0.04 |
-| 4 Better export performance | 0.4 | 1.9 | 2.9 | 84.2 | 64.2 | 0.42 | 0.31 | 0.27 |
-| 5 Greater cost pressure | 0.0 | 1.2 | 2.4 | 99.5 | 60.3 | 0.40 | 0.00 | 0.02 |
-| 6 Market-based Fed Funds rate | 0.2 | 1.5 | 2.6 | 97.0 | 63.7 | 0.41 | 0.00 | 0.03 |
-| 7 Backstop | −1.0 | 1.4 | 2.9 | 56.4 | 66.3 | 0.43 | 0.31 | 0.27 |
-| $f(y\mid\hat\alpha)$ | | | | | 70.4 | 0.43 | | |
-| $f(y\mid\alpha^*)$ | | | | | 70.1 | 0.43 | | |
+**From the published one-decimal parameters.** With the reference $\mathrm{ST}(2.7,2.2,-0.5,3.4)$,
+the baseline $\mathrm{ST}(1.3,1.146,0,50)$ and the unrounded scenario medians of
+[§10.1](#101-inputs-tealbook-baselines-and-scenarios), the Dec-2007 panel of Table 4 is already
+reproduced: the maximum-likelihood weights exactly, the posterior-mode weights within 0.01, the
+percentiles and ET-ESS within the last digit, EMR within 0.01. IS-ESS is about one point lower
+throughout, the effect of the rounded reference parameters. Table 6 is reproduced as closely;
+where a printed percentile differs by 0.1 the unrounded median (0.95, −0.35 or 1.55) sits on a
+rounding boundary. The backstop targets $(P15,P50,P85)$ are $(-1.04,\,1.375,\,2.85)$ for Table 4,
+$(-1.55,\,1.375,\,3.10)$ for Table 6 and $(-1.06,\,1.55,\,4.42)$ for Dec 2018.
 
-Backstop targets computed: $(P15,P50,P85)=(-1.04,\,1.375,\,2.85)$. Against the published panel: the
-maximum-likelihood weights match exactly, the posterior-mode weights within 0.01, the percentiles and
-ET-ESS within the last digit, EMR within 0.01. IS-ESS is about one point lower throughout, as expected
-from a reference entered with one-decimal parameters rather than the fitted ones. The specification
-therefore reproduces the paper's main table. The package now produces this table in one call
-(`synthesize`), and the comparison with the published panel is a test.
+The structure of the weights is as published. In Dec 2007 "Better export performance" and the
+backstop are held at the baseline's weight in both columns and four scenarios have
+$\hat\alpha_j=0$ exactly; in Dec 2018 no constraint binds and only "Stronger supply side" is at
+zero; with the Tealbook reference the baseline takes everything. In Dec 2007 the modal-baseline
+constraint costs concordance: the backstop on its own has EMR 0.429, above the 0.428 of the
+constrained synthesis. For Dec 2018 the percentiles and ET-ESS need the fitted baseline: the
+one-decimal parameters give baseline percentiles $(1.24, 2.46, 3.98)$ instead of
+$(1.2, 2.4, 3.9)$.
 
-**Table 6, from the package** *(own check)*. Same reference and baseline; each scenario tilted to
-three percentiles placed by (6.5); backstop targets $(-1.55,\,1.375,\,3.10)$.
-
-| Dec 2007 | P15 | P50 | P85 | ET% | IS% | $\pi_j^*$ | $\hat\alpha_j$ | $\alpha_j^*$ |
-|---|---|---|---|---|---|---|---|---|
-| 0 Baseline | 0.1 | 1.3 | 2.5 | 100.0 | 61.5 | 0.41 | 0.30 | 0.26 |
-| 1 Greater housing correction | −0.2 | 0.9 | 2.2 | 92.4 | 56.3 | 0.39 | 0.00 | 0.01 |
-| 2 Credit crunch | −1.5 | −0.4 | 0.9 | 20.0 | 31.5 | 0.32 | 0.10 | 0.11 |
-| 3 Stronger domestic demand | 0.5 | 1.7 | 2.9 | 90.1 | 64.8 | 0.41 | 0.00 | 0.07 |
-| 4 Better export performance | 0.7 | 1.9 | 3.1 | 79.3 | 65.1 | 0.42 | 0.30 | 0.26 |
-| 5 Greater cost pressure | 0.0 | 1.2 | 2.4 | 99.3 | 60.2 | 0.40 | 0.00 | 0.01 |
-| 6 Market-based Fed Funds rate | 0.3 | 1.5 | 2.7 | 96.0 | 64.0 | 0.41 | 0.00 | 0.03 |
-| 7 Backstop | −1.5 | 1.4 | 3.1 | 27.3 | 61.6 | 0.43 | 0.30 | 0.26 |
-| $f(y\mid\hat\alpha)$ | −0.3 | 1.4 | 2.8 | | 71.9 | 0.43 | | |
-| $f(y\mid\alpha^*)$ | −0.3 | 1.4 | 2.8 | | 71.7 | 0.43 | | |
-
-Against the published Table 6: the maximum-likelihood weights are identical, the posterior-mode
-weights within 0.005, the ET-ESS within 0.1 except for the backstop (27.3 against 27.7; in [M] its
-targets are sample percentiles), IS-ESS about one point lower as in Table 4, EMR within 0.01 (the
-synthesis EMR is 0.435 and 0.434, published as 0.44). Where a printed percentile differs by 0.1
-(scenarios 1, 2 and 6) the unrounded median is 0.95, −0.35 or 1.55 and sits on a rounding boundary.
-The Dec-2018 panel and Table 5 are compared below for weights and EMR; their percentiles and ET-ESS
-wait for the fitted skewed baseline, since the published one-decimal parameters give baseline
-percentiles $(1.24, 2.46, 3.98)$ instead of $(1.2, 2.4, 3.9)$.
-
-**Baseline rows, from the package's quadrature evaluator** *(own check)*. With the published
-one-decimal parameters of [§10.3](#103-published-skew-t-parameters-p-table-3); no tilting is involved:
+The baseline rows involve no tilting:
 
 | Baseline against | IS% computed | IS% published | $\pi_0^*$ computed | $\pi_0^*$ published |
 |---|---|---|---|---|
@@ -1196,31 +1148,12 @@ one-decimal parameters of [§10.3](#103-published-skew-t-parameters-p-table-3); 
 
 The first two rows agree. In the third the EMR agrees and the ESS does not. There the reference
 $\mathrm{ST}(2.1,1.1,0.5,50)$ has a lighter right tail than the baseline $\mathrm{ST}(1.2,1.9,2.1,50)$:
-of $\int p_0^2/p$, 49% lies beyond the reference's $1-10^{-4}$ quantile, 36% beyond its $1-10^{-6}$
-quantile and 11% beyond $1-10^{-10}$. A reference sample of $n=10^6$ has about one draw in the region
-that carries a third of the integral, so (8.2) overstates the ESS: eight replications of the paper's
-estimator with these parameters gave 58–65% in seven cases and 37% in one. The value 40.4% is
-confirmed by an independent numerical integration. The fitted densities below settle how much of
-the distance to 77.7 is rounding of the parameters and how much is the estimator. The IS% column
-of Table 5 is not a replication target for the deterministic evaluator; its EMR and weight columns
-are.
-
-**Weights, from the package's optimiser** *(own check)*. Same inputs, with the tilted densities and
-the backstop built from the closed form (6.6) and (7.1); published values in parentheses.
-
-| | $\hat\alpha$ | $\alpha^*$ | EMR, ESS% of $f(y\mid\hat\alpha)$ |
-|---|---|---|---|
-| Table 4, Dec 2007 | .31 .00 .08 .00 .31 .00 .00 .31 (identical) | .27 .02 .09 .04 .27 .02 .03 .27 (.27 .02 .08 .04 .27 .02 .03 .27) | 0.428, 70.4 (0.43, 71.5) |
-| Table 4, Dec 2018 | .74 .04 .00 .13 .01 .08 (.74 .04 .00 .13 .02 .07) | .63 .04 .05 .10 .09 .08 (.64 .04 .04 .11 .10 .08) | 0.483, 91.5 (0.48, 91.4) |
-| Table 5, Dec 2018 | 1 0 0 0 0 0 (identical) | .91 .00 .04 .02 .02 .01 (.89 .01 .05 .02 .02 .01) | 0.486, 40.4 (0.49, 77.7) |
-
-The structure is as published: in Dec 2007 "Better export performance" and the backstop are held at
-the baseline's weight in both columns and four scenarios have $\hat\alpha_j=0$ exactly; in Dec 2018
-no constraint binds and only "Stronger supply side" is at zero; with the Tealbook reference the
-baseline takes everything. Two remarks. In Dec 2007 the modal-baseline constraint costs concordance:
-the backstop on its own has EMR 0.429, above the 0.428 of the constrained synthesis; without the
-constraint the maximum-likelihood synthesis does better than any single component. And the Dec 2018
-backstop targets are $(-1.06,\,1.55,\,4.42)$.
+of $\int p_0^2/p$, 49% lies beyond the reference's $1-10^{-4}$ quantile and 36% beyond its
+$1-10^{-6}$ quantile. A reference sample of $n=10^6$ has about one draw in the region that carries
+a third of the integral, so (8.2) overstates the ESS. The fitted densities below settle how much
+of the distance to 77.7 is rounding of the parameters and how much is the estimator. The IS%
+column of Table 5 is not a replication target for the deterministic evaluator; its EMR and
+weight columns are.
 
 **From the raw percentiles, with fitted densities** *(own check; the package's replication tests)*.
 The densities are now fitted to the percentiles of [§10.1](#101-inputs-tealbook-baselines-and-scenarios)–
@@ -1274,10 +1207,6 @@ column does not, and the comparison now isolates the estimator:
 | 4 Foreign slowdown | 58.3 | 53.8 – 61.5 | 61.3 |
 | 5 Backstop | 3.3 | 3.2 – 3.5 | 3.2 |
 
-The same estimator on the seeded runs of `scripts/replicate_paper.jl` below spreads further for
-the baseline, 60.2–78.7: it has a long lower tail, which eight runs may or may not show. Its
-mean there, 73.9, is still well above the exact 67.8, and the published 77.7 near its top.
-
 The paper's estimator applied to the fitted densities reproduces the published figures, and the
 exact values are lower: by ten points for the baseline, and for the synthesis, whose ESS is 67.8%
 and 66.3% rather than 77.7% and 76.1%. The reading of Table 5 in [P] — the baseline dominates and
@@ -1291,54 +1220,42 @@ one-decimal parameters gave 40–50%.
 **The authors' procedure, repeated** *(own check; `scripts/replicate_paper.jl`)*. The algorithm of
 [§8.1](#81-algorithm) as coded in [M] — tilts estimated on a baseline sample, ET–IS weights on the
 reference sample, backstop targets and all percentiles by resampling — was run eight times at
-$n=10^6$ on the fitted densities, with the package's optimiser in place of `fmincon`. Next to it,
-the package's Monte Carlo evaluator on one sample of the same size, with tilts in closed form.
+$n=10^6$ on the fitted densities, with the package's optimiser in place of `fmincon`.
 
-*Every published entry of Tables 4, 5 and 6 lies within three standard deviations of the eight
-runs*, allowing half a unit of the last printed digit. The twelve entries more than one unit of
-the last printed digit from the exact value, and the median of −0.6, one unit away, are all
-accounted for by the procedure:
+Every published entry of Tables 4, 5 and 6 lies within three standard deviations of the eight
+runs, allowing half a unit of the last printed digit. That includes the twelve entries more than
+one unit of the last printed digit from the exact value, and the median of −0.6, one unit away:
 
-| Entry | Published | Exact | Monte Carlo evaluator | Authors' procedure: average (range) |
-|---|---|---|---|---|
-| Table 4, Dec 2007: backstop IS% | 67.2 | 67.07 | 67.01 | 67.09 (67.01 – 67.37) |
-| Table 4, Dec 2018: backstop IS% | 37.9 | 39.8 | 39.8 | 39.8 (38.0 – 42.2) |
-| Table 4, Dec 2018: "Greater interest rate sensitivity" ET% | 69.4 | 69.54 | 69.54 | 69.60 (69.51 – 69.72) |
-| Table 4, Dec 2018: "Financial-based recession" IS% | 8.4 | 8.52 | 8.55 | 8.49 (8.17 – 8.70) |
-| Table 4, Dec 2018: "Financial-based recession" P50 | −0.6 | −0.70 | −0.70 | −0.63 (−0.70 – −0.47) |
-| Table 6: backstop ET% | 27.7 | 27.3 | 27.3 | 27.4 (27.1 – 27.7) |
-| Table 6: backstop IS% | 62.4 | 62.1 | 62.1 | 62.3 (61.6 – 62.6) |
-| Table 5: baseline IS% | 77.7 | 67.8 | 75.4 | 73.9 (60.2 – 78.7) |
-| Table 5: "Stronger supply side" IS% | 51.0 | 40.5 | 48.4 | 47.0 (33.7 – 52.2) |
-| Table 5: "Greater interest rate sensitivity" IS% | 56.3 | 54.0 | 55.8 | 55.4 (51.8 – 56.6) |
-| Table 5: "Foreign slowdown" IS% | 61.3 | 58.3 | 60.7 | 60.2 (55.6 – 61.6) |
-| Table 5: synthesis IS%, $\hat\alpha$ and $\alpha^*$ | 77.7, 76.1 | 67.8, 66.3 | 75.5, 73.9 | 73.9, 72.3 (60.3 – 78.7, 58.7 – 77.2) |
+| Entry | Published | Exact | Authors' procedure: average (range) |
+|---|---|---|---|
+| Table 4, Dec 2007: backstop IS% | 67.2 | 67.07 | 67.09 (67.01 – 67.37) |
+| Table 4, Dec 2018: backstop IS% | 37.9 | 39.8 | 39.8 (38.0 – 42.2) |
+| Table 4, Dec 2018: "Greater interest rate sensitivity" ET% | 69.4 | 69.54 | 69.60 (69.51 – 69.72) |
+| Table 4, Dec 2018: "Financial-based recession" IS% | 8.4 | 8.52 | 8.49 (8.17 – 8.70) |
+| Table 4, Dec 2018: "Financial-based recession" P50 | −0.6 | −0.70 | −0.63 (−0.70 – −0.47) |
+| Table 6: backstop ET% | 27.7 | 27.3 | 27.4 (27.1 – 27.7) |
+| Table 6: backstop IS% | 62.4 | 62.1 | 62.3 (61.6 – 62.6) |
+| Table 5: baseline IS% | 77.7 | 67.8 | 73.9 (60.2 – 78.7) |
+| Table 5: "Stronger supply side" IS% | 51.0 | 40.5 | 47.0 (33.7 – 52.2) |
+| Table 5: "Greater interest rate sensitivity" IS% | 56.3 | 54.0 | 55.4 (51.8 – 56.6) |
+| Table 5: "Foreign slowdown" IS% | 61.3 | 58.3 | 60.2 (55.6 – 61.6) |
+| Table 5: synthesis IS%, $\hat\alpha$ and $\alpha^*$ | 77.7, 76.1 | 67.8, 66.3 | 73.9, 72.3 (60.3 – 78.7, 58.7 – 77.2) |
 
-What this shows:
-
-- The backstop entries are sampling error in its targets (step (ii) of
-  [§8.2](#82-estimators)): the exact value is the centre of the runs, and the published one a
-  draw from them. The Monte Carlo evaluator, whose tilts are exact, gives the exact value.
-- The printed median $-0.6$ of a scenario defined by a median of $-0.7$ is the resampling effect
-  described in [§8.2](#82-estimators).
-- The ET-ESS of "Greater interest rate sensitivity" in Table 4 is sampling error in the tilt,
-  which [M] estimates on a baseline sample: Table 5, on another sample, prints 69.6 for the same
-  tilt. The published 69.4 lies just below the eight runs, 2.7 of their standard deviations from
-  their average. The IS-ESS of "Financial-based recession", a tilt with an ET-ESS of 0.6%, lies
-  inside the runs.
-- In Table 5 the runs are centred above the exact effective sample size, by six points for the
-  baseline, and spread over up to eighteen. This is the importance sampling itself — the Monte Carlo evaluator shows it too —
-  and not the tilting: the estimator is biased upwards because the draws that carry the integral
-  are missing from the sample.
-- Everything else is stable. Across the runs the EMR moves by at most 0.006 and the weights by at
-  most 0.005 (0.001 in Table 4 for Dec 2007), with the same components tied to the baseline and
-  the same ones at exactly zero in every run, as in the exact solution. The published weights are
-  within 0.006 of all three computations; one entry prints differently, the maximum-likelihood
-  weight of the Dec-2018 backstop (0.07 published; 0.076 exact; 0.074–0.079 in the runs). The
-  default tolerances of `fmincon` in [M] therefore did not matter.
-- With exact tilts, sampling adds almost nothing: for Dec 2007 the Monte Carlo evaluator at
-  $n=2\times10^5$ is within $4\times10^{-4}$ of quadrature in EMR, 0.2 points in ESS and 0.001 in
-  the weights, over twelve samples.
+- **Backstops.** Sampling error in the backstop's targets, which [M] takes from resampled
+  percentiles: the exact value is the centre of the runs, and the published one a draw from
+  them.
+- **The median of −0.6** for a scenario defined by a median of −0.7 is the resampling effect of
+  [§8.2](#82-estimators).
+- **The ET-ESS of "Greater interest rate sensitivity"** is sampling error in the tilt, which [M]
+  estimates on a baseline sample: Table 5, on another sample, prints 69.6 for the same tilt.
+- **Table 5.** The runs are centred above the exact effective sample size, by six points for
+  the baseline, and spread over up to eighteen. This is the importance sampling itself, not the
+  tilting: the package's Monte Carlo evaluator, with exact tilts, gives 75.4 for the baseline on
+  one sample.
+- **Everything else is stable.** Across the runs the EMR moves by at most 0.006 and the weights
+  by at most 0.005, with the same components tied to the baseline and the same ones at exactly
+  zero in every run, as in the exact solution. The default tolerances of `fmincon` in [M]
+  therefore did not matter.
 
 ### 10.6 Limits to exact replication
 
@@ -1372,7 +1289,7 @@ What this shows:
 |---|---|---|
 | 1 | Optimiser options (`optimoptions`, tolerances $10^{-15}$) are defined but not passed to `fmincon` | results are at MATLAB's default tolerances |
 | 2 | The baseline's shape is meant to be fixed at 0 when the interval is symmetric, but the test `TBd==TBu` compares a negative with a positive distance and never fires | harmless: a symmetric input yields shape ≈ 0 anyway |
-| 3 | The shipped `qsn.m` is a *split-normal* quantile with a different signature; `psn`, `sn_cumulants` are missing | in the skew-normal branch ($\nu=\infty$) of the skew-$t$ functions `dskt` is right, `pskt` and `skt_cumulants` stop on the missing functions, and `qskt` runs and silently returns split-normal quantiles, which take the scale as the left standard deviation and the shape as the right one (with shape 2: $-0.755$, $0.674$, $2.427$ where the skew-normal has $0.006$, $0.655$, $1.439$; NaN below the median for a negative shape); not used, since $\nu\le 50$ |
+| 3 | The shipped `qsn.m` is a *split-normal* quantile with a different signature; `psn`, `sn_cumulants` are missing | in the skew-normal branch ($\nu=\infty$) of the skew-$t$ functions `pskt` and `skt_cumulants` stop on the missing functions, and `qskt` silently returns split-normal quantiles; not used, since $\nu\le 50$ |
 | 4 | Sampling by c.d.f. inversion of $10^6$ uniforms (`parfor`) | (5.2) is exact and fast |
 | 5 | $\tau_j$ is estimated on an independent sample from the baseline, then applied to the reference sample | two sources of Monte Carlo noise; (6.6) removes both |
 | 6 | Newton for $\tau_j$ runs 20 iterations without a convergence test | a convergence criterion and safeguards are needed for general scores |
@@ -1515,41 +1432,22 @@ presents it as a workaround, the reference ideally being a joint assessment in t
   the nearer tail probability, $\Phi^{-1}$ applied to $\log F_k$ or to $\log(1-F_k)$, so that it
   stays accurate where $F_k$ rounds to 0 or 1. [M2] instead clamps $z$ to $\pm 8$.
 
-  This works only if the logarithms are themselves accurate there. Some marginals compute them
-  as the logarithm of a rounded probability:
-  - a mixture, whose upper tail Distributions takes as $\log(1-F)$, so it is $-\infty$ about
-    eight standard deviations out for a normal part;
-  - a tilt, whose probabilities underflow about 38 standard deviations out for a normal
-    baseline, and about $10^7$ scales out ($8\cdot10^6$ to $2\cdot10^7$) for the baselines of
-    the papers.
-
-  Where $z_k$ is infinite the density was taken as zero, even at $\rho=0$, where $z$ does not
-  enter. The grid then gave every component an effective sample size of 0, with no warning.
-  These marginals therefore get their log tails in a form that cannot round:
+  This works only if the logarithms are themselves accurate there, and a log tail computed as
+  the logarithm of a rounded probability is not: it is $-\infty$ about eight standard deviations
+  out for a mixture with a normal part, and the density would then be taken as zero. The
+  marginals that the package builds therefore have log tails in a form that cannot round:
   - a tilt on percentiles: the baseline's log tail plus the logarithm of the constant of its
     outer interval;
-  - a tilt on scores, beyond its outer knots towards an infinite end:
-    $\log p(y)+\log\int p/p(y)$, whatever the size of the probability (towards a finite end
-    where the baseline density is infinite, the logarithm of an integral over the logarithm of
-    the distance to that end). The integral runs over the distance from $y$ in units of the length
-    over which the density falls by a factor $e$ there, or over the logarithm of that distance
-    when the tail falls like a power of $y$. QuadGK spaces its nodes on an infinite interval
-    one unit of the outcome apart, so a tail that falls faster (a narrow baseline, or a normal
-    tail $2\cdot10^5$ scales out) lay between all of them; integrated from $-\infty$ in the
-    outcome itself, a Student-$t$ tail with three degrees of freedom came out short by
-    $e^{-7.5}$ $10^{20}$ scales out;
+  - a tilt on scores, beyond its outer knots: $\log p(y)+\log\int p/p(y)$, whatever the size of
+    the probability;
   - a mixture: $\log\sum_i w_i\exp(\log F_i)$;
   - an affine transformation: the log tail of its base, at $(y-\mu)/\sigma$.
 
-  Next to a finite end the last of these rounds: on the numbers that round onto the end of the
-  base, the tail is $-\infty$ where the density is not 0 (on the $5.6\times10^{-17}$ below 0 for
-  Beta(2, 1) moved by $-1$). So does the tail of a truncated distribution next to its bound,
-  where the two distribution functions whose difference it is are the same number. A score that
-  is still infinite where the density is not stops the grid with an error, with two exceptions
-  *(own construction)*. At an end of the support or beyond it the tail probability is 0
-  exactly, and the node has density 0. Within $10^{-8}$ interquartile ranges inside a finite end
-  a tail of $-\infty$ is such a rounding, and it is taken as the density times the distance to
-  the end.
+  A score that is still infinite where the density is not stops the grid with an error, with
+  two exceptions *(own construction)*. At an end of the support or beyond it the tail
+  probability is 0 exactly, and the node has density 0. Within $10^{-8}$ interquartile ranges
+  inside a finite end, where the tail of a moved or truncated marginal rounds to $-\infty$, it
+  is taken as the density times the distance to the end.
 - **Ignoring dependence.** [P2, appendix A.2] mentions the alternative
   $w_j^i\propto\prod_k\big(p_{j,k}(y^i)/p_k(y^i)\big)^{\gamma_k}$ with $\gamma_k\ge 0$. With
   $\gamma_k=1$ this is (12.4) with $\rho=I$, available as a correlation of zero. Other values of
@@ -1620,35 +1518,24 @@ designs of one variable.
 
 *(Own check.)* For two normal distributions with common covariance and Mahalanobis distance
 $\Delta$ the effective sample size is $e^{-\Delta^2}$ and the misclassification rate that of
-$N(0,1)$ against $N(\Delta,1)$. At $\rho=0.5$ the grid gives both to $10^{-14}$. Without the
-cells, at $\rho=0.99$ and with unit standard deviations, it had the misclassification rate
-1.7% too high for $\delta=(0.3,-0.3)$ and 4% for $\delta=(0.5,-0.5)$, 1.1% at $\rho=0.95$ for
-$\delta=(1,-1)$, all reported as converged (with standard deviations 1 and 2: 0.45% and 0.15%
-too high, $2\times10^{-6}$ too low). With them, both quantities are within $10^{-8}$ of the
-exact ones, relative, for these shifts up to $\rho=0.999$, down to a misclassification rate of
-$3\times10^{-63}$ for $\delta=(1,-1)$, whose effective sample size, $e^{-1125}$, is 0 in
-floating point, on the grid too. At $\rho=0.9999$ each density lies along a ridge 0.014 wide in
-the normal scores, which eight cuts do not resolve: for $\delta=(0.3,-0.3)$ the masses are
-$2\times10^{-10}$ off and the design is flagged. That shift puts the densities 32 standard
-deviations apart, and their misclassification rate of $4\times10^{-57}$ still comes out within
-$2\times10^{-8}$. For the table of [§13.4](#134-published-results) 6,244 of the 7,800 cells
-are compared and none is cut: the grid has 446,000 nodes, takes a third of a second, and its
-results move by $4\times10^{-13}$ at most.
+$N(0,1)$ against $N(\Delta,1)$. At $\rho=0.5$ the grid gives both to $10^{-14}$. At $\rho=0.99$
+the cells are what makes it right: without them the misclassification rate of a shifted
+component was 1.7% to 4% too high in designs reported as converged; with them both quantities
+are within $10^{-8}$ of the exact ones, relative, up to $\rho=0.999$. At $\rho=0.9999$ each
+density lies along a ridge 0.014 wide in the normal scores, which eight cuts do not always
+resolve, and the design is then flagged. For the table of [§13.4](#134-published-results) 6,244
+of the 7,800 cells are compared and none is cut: the grid has 446,000 nodes and takes a third
+of a second.
 
 *(Own check.)* A design reported as converged is not always within the tolerance at strong
 correlation. A cell agrees with its quarters within the tolerance relative to totals of the
 first pass, before any cell is cut; on cells much wider than the ridge that pass overstates a
-small misclassification rate, 4 times at $\rho=0.999$ and 12 to 18 times at $0.9999$, and the
-errors of thousands of cells, each within its own tolerance, add up. On shifts of normal
-distributions with standard deviations 1 and 2 in seven directions, at the default tolerance of
-$10^{-10}$ and Mahalanobis distances from 0.5 to 33, the misclassification rates of the
-converged designs are within $5.9\times10^{-9}$ of the exact ones at $\rho=0.99$ and
-$6.0\times10^{-9}$ at $0.995$. Across the ridge (direction $(1,-2)$) they are up to
-$3.5\times10^{-8}$ off at $\rho=0.999$, $7.3\times10^{-8}$ at $0.9995$ and
-$3.8\times10^{-7}$ at $0.9999$, where 57 of the 72 designs are reported as converged. The
-first component of six at $0.9999$, $\delta=(0.05,-0.1)$, is $1.1\times10^{-7}$ off. A smaller
-tolerance brings the error down with it: the design $3.8\times10^{-7}$ off at the default is
-$5\times10^{-9}$ off with $10^{-12}$.
+small misclassification rate, and the errors of thousands of cells, each within its own
+tolerance, add up. On shifts of normal distributions with standard deviations 1 and 2, at the
+default tolerance of $10^{-10}$, the misclassification rates of converged designs are within
+$6\times10^{-9}$ of the exact ones up to $\rho=0.995$; across the ridge they are up to
+$3.5\times10^{-8}$ off at $\rho=0.999$ and $3.8\times10^{-7}$ at $0.9999$. A smaller tolerance
+brings the error down with it: the last is $5\times10^{-9}$ off with $10^{-12}$.
 
 ### 12.7 Auxiliary constructions outside the package
 
@@ -1742,8 +1629,8 @@ References, fitted from the percentiles of [§10.2](#102-inputs-reference-percen
 | Baseline, by (12.1) | 2.4, 1.2890, 0, 50 | 2.4, 1.3, 0.0, 50.0 |
 
 The degrees of freedom of the Tealbook reference are not identified by five one-decimal
-percentiles. The package takes 30.8, the value printed in [P2] (the author's decision of
-5 December 2026). The authors' shipped code does not give it
+percentiles. The package takes 30.8, the value printed in [P2]. The authors' shipped code does
+not give it
 ([§14](#14-the-second-paper-and-its-code-discrepancies-and-quirks), item 4) *(own check, MATLAB
 R2026b)*:
 
@@ -1786,7 +1673,7 @@ for inflation: the Outlook-at-Risk percentiles of CPI inflation, converted by (1
 The projections of the two inflation rates are both 2.0, so the last step of the conversion
 moves nothing. The skew-t fitted to the converted percentiles with $\nu$ fixed at 30 is
 $(1.3081,\ 0.7475,\ 1.0069,\ 30)$ *(own)*. Thirty is the value at which the authors' search
-starts, and the package keeps it (the author's decision of 5 December 2026). It is not where a
+starts, and the package keeps it. It is not where a
 search of theirs stopped *(own check, MATLAB R2026b)*:
 
 - their joint script, `AGLW_Multiivariate_v1.m`, fits each marginal with $\nu$ free; a block that
@@ -1796,16 +1683,12 @@ search of theirs stopped *(own check, MATLAB R2026b)*:
 - the parameters printed in [P2]'s figure, with $\nu=30$, are those of other percentiles
   ([§14](#14-the-second-paper-and-its-code-discrepancies-and-quirks), item 2).
 
-The table does not decide between 30 and 31.24. By the rule of
+The table does not decide between 30 and 31.24: by the rule of
 [§13.5](#135-how-close-the-replication-is) the panel has 13, 4 and 3 numbers with 30, and 15, 2
-and 3 with 31.24. The entries that differ (the baseline, Supply constraints, Greater interest
-rate sensitivity and the synthesis) move by 0.08 to 0.16 points between the two values, about as
-much as they spread on draws: 0.07 to 0.40 points over four runs of $10^6$ (Foreign slowdown
-spreads over 1.3). Free, the fit of
-the package gives $\nu=37.3$, the same EMR and weights to three decimals, and effective sample
-sizes up to 1.7 points lower (68.5 for Foreign slowdown, against 70.2 with $\nu=30$ and 70.1
-published): 10, 4 and 6. Correlation of the copula: $\rho=0.004986686$; with $\rho=0$ the
-weights change by less than 0.001.
+and 3 with 31.24, and the entries that differ move by 0.08 to 0.16 points, about as much as
+they spread on draws. Free, the fit of the package gives $\nu=37.3$, the same EMR and weights to
+three decimals, and effective sample sizes up to 1.7 points lower: 10, 4 and 6. Correlation of
+the copula: $\rho=0.004986686$; with $\rho=0$ the weights change by less than 0.001.
 
 ### 13.4 Published results
 
@@ -1883,11 +1766,11 @@ prior moves 13 percent of the weight to scenarios that do not help.
 ### 13.5 How close the replication is
 
 *(Own check.)* [P2] has three result tables with five panels, one for each reference; they print
-100 numbers. The quadrature of the package gives 80 of them
-to the printed digit, 12 within one unit of the last digit, and 8 further away. The distance is
-that between the published number and the exact value before rounding, in units of the last
-printed digit: half a unit or less, one unit or less, more. The same rule counts the tables of
-[P] (226, 26 and 12 of 264 numbers). The eight are in two panels:
+100 numbers. The quadrature of the package gives 80 of them to the printed digit, 12 within one
+unit of the last digit, and 8 further away. The distance is that between the published number
+and the exact value before rounding, in units of the last printed digit: half a unit or less,
+one unit or less, more. The same rule counts the tables of [P] (226, 26 and 12 of 264 numbers).
+The eight are in two panels:
 
 | Panel | Entry | Published | Exact |
 |---|---|---|---|
@@ -1900,50 +1783,27 @@ printed digit: half a unit or less, one unit or less, more. The same rule counts
 | | Foreign slowdown, ESS% | 70.1 | 70.21 |
 | | Synthesis, ESS% | 79.9 | 80.02 |
 
-Five of them are between one unit and one and a half, so that the exact value rounds to the
-neighbouring digit; the other three are the effective sample sizes 33.3, 39.9 and 88.6.
-The published numbers are estimates on $10^6$ draws without a recorded seed, and an effective
-sample size is the least stable of them ([§10.5](#105-check-of-table-4-by-deterministic-quadrature));
-in the Tealbook panel the result also depends on degrees of freedom known to one decimal.
-
-The bivariate table is reproduced by the grid of [§12.6](#126-evaluation-on-a-grid-for-two-variables)
-and, to sampling error, by $2\times10^4$ draws (weights within 0.01).
-
-**On draws, as in the paper** (`scripts/replicate_risks.jl`; four runs of $10^6$ draws from the
-reference with different seeds, the weights optimised exactly on each sample). Every one of the
+The published numbers are estimates on $10^6$ draws without a recorded seed.
+`scripts/replicate_risks.jl` repeats that computation: four runs of $10^6$ draws from the
+reference with different seeds, the weights optimised exactly on each sample. Every one of the
 100 published numbers is within three standard deviations of the average of the runs, rounding
-allowed for. The spread of the runs is what the exact computation suggests:
+allowed for. Against the Blackbook, the survey and the Outlook-at-Risk the runs fix every number
+to a tenth of a point; the effective sample sizes spread over 1.0 point in the Tealbook panel
+and 1.3 in the joint one.
 
-| Panel | ESS%, widest range over the runs | EMR | $\alpha^*$ |
-|---|---|---|---|
-| 2007, Blackbook | 0.08 | 0.0003 | 0.0002 |
-| 2007, survey | 0.09 | 0.0005 | 0.0002 |
-| 2018 growth, Outlook-at-Risk | 0.04 | 0.0002 | 0.0012 |
-| 2018 growth, Tealbook | 0.99 | 0.0034 | 0.0015 |
-| 2018 growth and inflation | 1.30 | 0.0003 | 0.0010 |
+- **Joint panel.** The published effective sample sizes of Foreign slowdown and of the synthesis
+  lie inside the ranges of the runs, and the baseline's 69.5 just below its runs (69.58 to
+  69.65).
+- **Tealbook panel.** The five published values are each at or just above the highest of the
+  four runs, so sampling error accounts for them only loosely. The other candidate is the
+  degrees of freedom of that reference: with 30, the value the authors' code uses, three of the
+  five are to the printed digit (33.3, 39.9 and 62.9; [§13.2](#132-december-2018-growth)).
 
-Against the Blackbook, the survey and the Outlook-at-Risk a million draws fix every number of
-the panel to a tenth of a point. In the joint panel two effective sample sizes are looser
-(Foreign slowdown, 69.4 to 70.7, published 70.1, exact 70.2; the synthesis, 79.8 to 80.2,
-published 79.9, exact 80.0), and the published values lie inside those ranges; the third entry
-of that panel that the exact computation misses, the baseline's 69.5, is just below its runs
-(69.58 to 69.65). In the Tealbook panel the effective sample sizes of the two scenarios in its lower tail run
-from 32.3 to 33.3 and from 38.9 to 39.9, and that of the synthesis from 87.8 to 88.3. The five
-published values of that panel that the exact computation misses are each at or just above the
-highest of the four runs (33.3, 39.9 and 88.6; 62.9, with runs from 62.6 to 62.9; and the
-misclassification rate 0.137, with runs from 0.132 to 0.136). Sampling error therefore accounts
-for them only loosely. The other candidate is the degrees of freedom of that reference. With 30,
-the value the authors' code uses, three of the five are to the printed digit: 33.3, 39.9 and 62.9
-([§13.2](#132-december-2018-growth)).
-
-What is needed for this agreement, none of it stated in [P2]: $\epsilon=0.005/K$; the references
-of December 2007 at the precision of [M2], not the printed one decimal (with one decimal the
-effective sample sizes move by up to 1.2 points against the survey reference and 0.2 against the
-Blackbook); the *converted* percentiles for the inflation reference; $\nu=30$ for its fit. The
-Tealbook reference takes the $\nu$ that [P2] prints, 30.8.
-
-With the degrees of freedom that the authors' shipped code gives instead (30 for the Tealbook
-reference, 31.24 for inflation; [§13.2](#132-december-2018-growth),
+What this agreement needs, none of it stated in [P2]: $\epsilon=0.005/K$; the references of
+December 2007 at the precision of [M2], not the printed one decimal; the *converted* percentiles
+for the inflation reference, with $\nu=30$ for its fit; and $\nu=30.8$, as [P2] prints it, for
+the Tealbook reference. With the degrees of freedom that the authors' shipped code gives instead
+(30 for the Tealbook reference, 31.24 for inflation;
 [§13.3](#133-december-2018-growth-and-core-pce-inflation)) the count would be 85, 10 and 5.
 
 ---

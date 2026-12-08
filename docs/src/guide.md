@@ -96,12 +96,9 @@ catch err
 end
 ```
 
-A tilt on the mean needs a baseline with light tails. With Student-``t`` tails, like the
-baselines of the paper, the tilted density cannot be normalised, and a number computed from a
-sample would be an artefact of its largest draws. Percentiles always work. Other bounded scores,
-such as probabilities, always have a tilt, though quadrature cannot always reach it (targets
-very far from what the baseline gives, some baselines whose density is infinite at an end of
-their support), and the tilt is then refused; the docstring of [`tilt`](@ref) gives examples.
+A tilt on the mean needs a baseline with light tails: with Student-``t`` tails the tilted
+density cannot be normalised. Percentiles always work, and so do other bounded scores, such as
+probabilities, except in the extreme cases listed in the docstring of [`tilt`](@ref).
 
 ## The backstop
 
@@ -187,9 +184,8 @@ emr(design), emr(design, [0.7, 0.3])
 ## Monte Carlo
 
 The paper evaluates everything on a large sample from the reference, with importance weights.
-[`MonteCarlo`](@ref) does the same, wherever a `method` is accepted. It is there to compare with
-the paper and for problems quadrature cannot handle; for one variable, quadrature is exact and
-faster.
+[`MonteCarlo`](@ref) does the same, wherever a `method` is accepted. For one variable,
+quadrature is exact and faster.
 
 ```@example guide
 using Random
