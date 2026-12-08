@@ -132,6 +132,10 @@ the ratio of the corresponding distances in the model, core over CPI, and the pa
 around the median so as to keep the asymmetry of the CPI distribution. `shift` is then added to
 every percentile: the difference between the projections of the two inflation rates.
 
+The three vectors must be finite and strictly increasing. Each pair has its own ratio, and
+ratios far apart can put an outer pair inside an inner one: converted percentiles that are not
+increasing are an error, which names the positions where they cross and the ratio of each pair.
+
 # Examples
 
 ```julia
@@ -149,8 +153,14 @@ function core_pce_percentiles(cpi::AbstractVector{<:Real}, var_cpi::AbstractVect
     isodd(n) || throw(ArgumentError("an odd number of percentiles is needed, the median in the middle; got $n"))
     length(var_cpi) == n && length(var_core) == n ||
         throw(DimensionMismatch("the model quantiles must match the $n percentiles"))
+    for (name, x) in (("cpi", cpi), ("var_cpi", var_cpi), ("var_core", var_core))
+        all(isfinite, x) && issorted(x; lt = <=) ||
+            throw(ArgumentError("`$name` must be finite and strictly increasing, quantiles at increasing probabilities; got $x"))
+    end
+    isfinite(shift) || throw(ArgumentError("`shift` must be finite; got $shift"))
     q = collect(Float64, cpi)
     mid = (n + 1) ÷ 2
+    ratios = zeros(mid - 1)
     for lower in 1:(mid - 1)
         upper = n + 1 - lower
         ratio = (var_core[upper] - var_core[lower]) / (var_cpi[upper] - var_cpi[lower])
@@ -158,8 +168,20 @@ function core_pce_percentiles(cpi::AbstractVector{<:Real}, var_cpi::AbstractVect
         asymmetry = (cpi[upper] + cpi[lower] - 2 * cpi[mid]) / (cpi[upper] - cpi[lower])
         q[lower] = cpi[mid] + range * (asymmetry - 1) / 2
         q[upper] = q[lower] + range
+        ratios[lower] = ratio
     end
-    return q .+ shift
+    q .+= shift
+    # Each pair is scaled by its own ratio: with ratios far apart an outer pair falls inside an
+    # inner one, and percentiles converted from increasing ones are not increasing.
+    crossed = [i for i in 1:(n - 1) if q[i] >= q[i + 1]]
+    if !isempty(crossed)
+        where = join(("$i and $(i + 1)" for i in crossed), ", ")
+        pairs = join(("$(round(ratios[l]; sigdigits = 4)) for positions $l and $(n + 1 - l)" for l in 1:(mid - 1)), ", ")
+        throw(ArgumentError("the converted percentiles $q are not increasing: they cross at positions $where. " *
+                            "Each pair is scaled by its own ratio of model distances, core over CPI: $pairs. " *
+                            "Check `var_cpi` and `var_core`"))
+    end
+    return q
 end
 
 const dec2007 = (

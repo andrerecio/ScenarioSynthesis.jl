@@ -39,6 +39,12 @@ code written for the one before.
   beyond 1e140 is added, which was read off the integrand and lost digits near the edge (1e-4 of
   the variance at 2 + 1e-10 degrees of freedom). Other baselines, and tilts on scores, are
   examined numerically as before (`docs/method/implementation.md`, §4.3).
+- **`RisksAndUncertainty.core_pce_percentiles` refuses inputs that are not quantiles and
+  results that are not increasing.** Each pair of percentiles is scaled by its own ratio of
+  model distances, and ratios far apart put an outer pair inside an inner one: from increasing
+  inputs it returned `[-0.2, -0.9, 0.0, 0.9, 0.2]`, with nothing said. The error names the
+  positions where the converted percentiles cross and the ratio of each pair. Inputs that are
+  not finite and strictly increasing, and a shift that is not finite, are refused too.
 
 ## 0.3.1 — 2026-12-07
 
