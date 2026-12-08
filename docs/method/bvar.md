@@ -354,8 +354,21 @@ A random-walk Metropolis algorithm on $\gamma$ itself:
 3. otherwise it is accepted with probability $\min\{1,\ p(\gamma'\mid Y)/p(\gamma\mid Y)\}$;
 4. given the current $\gamma$, whether new or repeated, one draw of $(B,\Sigma)$ from (5.2).
 
-The chain starts at a draw from the proposal centred on the mode. The first draws are
-discarded.
+The chain starts at a draw from the proposal centred on the mode, reflected at any bound it
+crosses. The first draws are discarded.
+
+*(Own note.)* The reference code draws again until a draw falls inside the bounds (§11.3). A
+hyperparameter whose mode is on a bound is inside only if the draw moves it inward, which it
+does with probability one half. With $k$ of them, and a proposal uncorrelated among them, as in
+the case below, a draw is inside with probability $2^{-k}$. The package drew at most a thousand
+times, and with sixteen $\psi$ on their bounds (random walks in units of $10^{-5}$, §7.2) it
+found no start. A smaller `scale` did not help: it shortens the step but keeps its direction.
+Reflected, the draw is inside at once. The chain then mixes badly *(own check, 8 December 2026,
+on the random walks of the tests and on others drawn with another generator)*. At `scale` 1 it
+accepts at most 1.3% of its proposals, and one chain in four stayed at its start for 5,000
+iterations; at 0.3 it accepts 13–29%. In 25,000 draws after 5,000, two chains at each of the
+two scales, the effective sample size of every hyperparameter is 4 to 41. Fixing $\psi$, or data
+in other units, is the remedy that `bvar_draws` gives.
 
 *(Own note.)* $H$ is computed by central differences at the mode, in $\gamma$ (one-sided for a
 hyperparameter on a bound, and no less than the square of the slope there, §7.2), and made
@@ -695,6 +708,9 @@ model is estimated on revised data ending in 2018:Q4.
    in the first draw to 1692 in the last, where 4000 calls with one draw each average 606.3,
    which the package matches). Every caller in [M2] passes one draw, as do the local drivers
    of §12.3, so no result is affected.
+10. **The start of the chain is drawn again until it falls inside the bounds**, with no limit
+    on the number of draws (`bvarGLP.m`). With $k$ hyperparameters on their bounds that takes
+    about $2^k$ draws (§7.3). In the run behind [P2] no hyperparameter is on a bound.
 
 ## 12. Replication targets and how close the package is
 
@@ -1015,7 +1031,8 @@ On simulated data only (`test/test_bvar.jl`, tag `bvar`):
   the coefficients of an equation, against their closed forms;
 - the sampler: the chain stays inside the bounds, acceptance in a sensible range, and for a
   model with two hyperparameters, integrated on a grid, their posterior means and the standard
-  deviation of $\lambda$;
+  deviation of $\lambda$. With sixteen hyperparameters on their bounds the chain starts inside
+  them and moves;
 - (8.1): with shocks off the paths are the iterated point forecast; the one-step predictive
   covariance is $\Sigma$; simulating from stored draws and while sampling agree;
 - (10.2): the variance of a combination and the gain against the covariance of the path

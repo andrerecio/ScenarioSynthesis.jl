@@ -4,6 +4,16 @@ Changes that matter to someone using the package. Versions follow
 [semantic versioning](https://semver.org); before 1.0 a change of the second number may break
 code written for the one before.
 
+## Unreleased
+
+- **`bvar_draws` and `bvar_forecast` start whatever the number of hyperparameters on a bound.**
+  The chain started at a draw around the mode, drawn again until it fell inside the bounds.
+  Each hyperparameter on a bound had to move inward, an even chance each: with sixteen `psi` on
+  their bounds a thousand draws found no start, and the error asked for a lower `scale`, which
+  shortens a draw but keeps its direction. The start is now one draw, reflected at the bounds
+  it crosses. Such a chain mixes badly; fixing `psi` (`estimate_psi = false`), or data in other
+  units, remains the remedy (`docs/method/bvar.md`, §7.3).
+
 ## 0.3.1 — 2026-12-07
 
 Corrections: results that were wrong while reported as converged, inputs that failed inside the
