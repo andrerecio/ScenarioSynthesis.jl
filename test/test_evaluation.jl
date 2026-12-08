@@ -611,6 +611,18 @@ end
     @test ess(gap, 1) == 0
     @test ess(gap, 2) ≈ 1
     @test emr(gap, 1) ≈ 2 * (0.5 * 0.25 / 0.75)
+    # However small the mass there. The product of the two masses, formed first, underflowed to
+    # zero and the term was dropped: this design had an ESS of 1.
+    tiny = EvaluationDesign([1, 2], [0.0, 1.0], [1e-200 0.0; 1.0 1.0])
+    @test tiny.C[1, 1] == Inf
+    @test ess(tiny, 1) == 0
+    @test tiny.C[1, 2] == tiny.C[2, 2] == 1
+    # Masses whose products underflow where the reference has mass. In Float16 the product of
+    # two masses of 1/8192 is below the smallest number, and identical masses had an ESS of Inf.
+    for T in (Float16, Float32, Float64)
+        w = fill(T(1 / 8192), 8192)
+        @test ess(EvaluationDesign(1:8192, w, reshape(w, :, 1)), 1) == 1
+    end
 
     # Integer and mixed element types are promoted.
     @test EvaluationDesign(1:2, [1, 1] .// 2, [1 0; 0 1]) isa EvaluationDesign{Float64}

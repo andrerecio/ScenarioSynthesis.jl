@@ -231,6 +231,18 @@ function _curve(f, d, lo::Float64, hi::Float64, npoints::Integer)
     return xs, ys
 end
 
+# A distribution of one variable as a univariate one: a multivariate type of length one, an
+# `MvNormal` say, by its marginal, as `summary_table` takes it. Curves are drawn at numbers, at
+# which a multivariate type cannot be evaluated: `plot_synthesis` of such a synthesis failed with
+# a `MethodError`, and `plot_scenarios` refused one variable as not one or two.
+function _univariate(d)
+    d isa ContinuousUnivariateDistribution && return d
+    m = _marginal(d, 1)
+    m === nothing &&
+        throw(ArgumentError("a $(nameof(typeof(d))) of one variable cannot be drawn: its marginal is not known to the package"))
+    return m
+end
+
 # Range of the outcome: the one given, or the widest 1st-to-99th percentile range.
 function _plot_limits(distributions, limits)
     if limits === nothing

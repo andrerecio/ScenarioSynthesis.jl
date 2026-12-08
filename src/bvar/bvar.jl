@@ -636,6 +636,18 @@ function _check_sampling(draws::Integer, burnin::Integer, scale::Real)
     return nothing
 end
 
+# `γ` with each coordinate outside [lower, upper] reflected at the bounds it crosses, as often as
+# it takes to land inside; coordinates inside are left as they are.
+function _reflect_into!(γ::Vector{Float64}, lower, upper)
+    for i in eachindex(γ)
+        lower[i] <= γ[i] <= upper[i] && continue
+        width = upper[i] - lower[i]
+        r = mod(γ[i] - lower[i], 2width)
+        γ[i] = lower[i] + (r <= width ? r : 2width - r)
+    end
+    return γ
+end
+
 # Runs the sampler and calls `visit(m, B, Σ, γ)` on each of the `draws` retained iterations.
 # Returns the acceptance rate over them.
 function _sample(visit, rng::AbstractRNG, fit::BVARFit, draws::Integer, burnin::Integer, scale::Real)
@@ -647,13 +659,17 @@ function _sample(visit, rng::AbstractRNG, fit::BVARFit, draws::Integer, burnin::
     unit = 2.38 / sqrt(length(fit.mode))
     step = cholesky(Symmetric((scale * unit)^2 .* Matrix(_proposal_covariance(fit)))).L
     wishart(posterior) = Distributions.InverseWishart(posterior.dof, Matrix(posterior.scale))
-    γ, value, posterior = copy(fit.mode), -Inf, nothing
-    for _ in 1:1000                                    # a starting point inside the bounds
-        γ = fit.mode + step * randn(rng, length(γ))
+    # The start: a draw of the proposal around the mode, reflected at the bounds it crosses
+    # (bvar §7.3). Drawn again until it fell inside, as the reference code does, it needed about
+    # 2^k draws for k hyperparameters on a bound, each of which a draw moves inward with
+    # probability one half: with sixteen, a thousand draws found no start, at any `scale`. The
+    # mode itself, inside by construction, is the start if the posterior is not finite there.
+    γ = _reflect_into!(fit.mode + step * randn(rng, length(fit.mode)), lower, upper)
+    value, posterior = _log_posterior(m, γ, lower, upper)
+    if !isfinite(value)
+        γ = copy(fit.mode)
         value, posterior = _log_posterior(m, γ, lower, upper)
-        isfinite(value) && break
     end
-    isfinite(value) || throw(ArgumentError("no starting point inside the bounds: lower `scale`"))
     distribution = wishart(posterior)
     n, k = _nvariables(m), size(m.X, 2)
     B, Σ = Matrix{Float64}(undef, k, n), Matrix{Float64}(undef, n, n)
@@ -716,7 +732,11 @@ flat and its posterior wide.
 Lower `scale` if the acceptance rate, `acceptance` in the result, is far below a quarter, and
 raise it if it is far above a half. With a hyperparameter on a bound ([`fit_bvar`](@ref) warns
 of it), proposals beyond the bound are rejected, and a rate between a tenth and a quarter is to
-be expected: a lower `scale` raises it, but does not make every hyperparameter mix better.
+be expected: a lower `scale` raises it, but does not make every hyperparameter mix better. With
+several on their bounds a proposal must stay inside all of them, and the rate falls with each:
+with sixteen `psi` on their bounds the chain accepted about 1% of its proposals at `scale = 1`,
+and could stay at its start for thousands of draws; at `scale = 0.3` it accepted a quarter, and
+mixed badly all the same.
 
 A chain that hardly moves shows in `hyperparameters`: the same values for hundreds of draws,
 or steps far smaller than the spread of the chain. If it accepts almost nothing, lower `scale`,

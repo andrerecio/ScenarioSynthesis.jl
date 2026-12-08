@@ -74,8 +74,9 @@ Growth-at-Risk model. The synthesis is the mixture
 f(y\mid\alpha)=\sum_{j=0}^{J}\alpha_j\,p_j(y),\qquad \alpha_j\ge 0,\quad \sum_j\alpha_j=1 .
 ```
 
-Closeness to the reference is measured by the **expected misclassification rate** — how often an
-optimal classifier confuses a draw from one density with a draw from the other:
+Closeness to the reference is measured by the **expected misclassification rate** — the
+expected posterior probability of the wrong density for a draw from one of the two, each equally
+likely a priori:
 
 ```math
 \pi_{pf}(\alpha)=\int\frac{f(y\mid\alpha)\,p(y)}{f(y\mid\alpha)+p(y)}\,dy\ \in\ (0,\,0.5],

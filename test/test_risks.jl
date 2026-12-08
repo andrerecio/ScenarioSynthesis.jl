@@ -146,6 +146,17 @@ end
     @test RU.core_pce_percentiles(cpi, ru.var_quantiles.cpi, ru.var_quantiles.core_pce; shift = 0.3) ≈ core .+ 0.3
     @test_throws ArgumentError RU.core_pce_percentiles(cpi[1:4], ru.var_quantiles.cpi[1:4], ru.var_quantiles.core_pce[1:4])
     @test_throws DimensionMismatch RU.core_pce_percentiles(cpi, ru.var_quantiles.cpi[1:3], ru.var_quantiles.core_pce)
+    # Quantiles that are not quantiles.
+    @test_throws "`cpi` must be" RU.core_pce_percentiles(cpi[[2, 1, 3, 4, 5]], ru.var_quantiles.cpi, ru.var_quantiles.core_pce)
+    @test_throws "`var_cpi` must be" RU.core_pce_percentiles(cpi, ru.var_quantiles.cpi[[1, 1, 3, 4, 5]], ru.var_quantiles.core_pce)
+    @test_throws "`var_core` must be" RU.core_pce_percentiles(cpi, ru.var_quantiles.cpi, [NaN; ru.var_quantiles.core_pce[2:5]])
+    @test_throws "`shift` must be" RU.core_pce_percentiles(cpi, ru.var_quantiles.cpi, ru.var_quantiles.core_pce; shift = Inf)
+    # Each pair has its own ratio, 0.1 for the outer one and 0.9 for the inner one here, and the
+    # outer pair falls inside the inner one: these percentiles were returned as
+    # [-0.2, -0.9, 0.0, 0.9, 0.2].
+    crossing = ([-2, -1, 0, 1, 2], [-10, -1, 0, 1, 10], [-1.0, -0.9, 0.0, 0.9, 1.0])
+    @test_throws "cross at positions 1 and 2, 4 and 5" RU.core_pce_percentiles(crossing...)
+    @test_throws "0.1 for positions 1 and 5, 0.9 for positions 2 and 4" RU.core_pce_percentiles(crossing...)
     # The fitted reference for inflation, and the parameters printed in the paper's figure,
     # which are those of the CPI percentiles before the conversion (methodology §14).
     inflation = fit_skewt(probs => core; fixed = (dof = ru.inflation_dof,)).distribution

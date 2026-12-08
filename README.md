@@ -192,8 +192,8 @@ f(y\mid\alpha)=\sum_{j=0}^{J}\alpha_j\,p_j(y),\qquad \alpha_j\ge 0,\quad \sum_j\
 $$
 
 with the weights that bring it closest to the reference. Closeness is the **expected
-misclassification rate**, how often an optimal classifier confuses a draw from one density with
-a draw from the other:
+misclassification rate**, the expected posterior probability of the wrong density for a draw
+from one of the two, each equally likely a priori:
 
 $$
 \pi_{pf}(\alpha)=\int\frac{f(y\mid\alpha)\,p(y)}{f(y\mid\alpha)+p(y)}\,dy\ \in\ (0,\,0.5],

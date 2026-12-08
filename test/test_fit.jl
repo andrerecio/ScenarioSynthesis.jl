@@ -34,6 +34,35 @@ end
     @test params(a.distribution) == params(b.distribution)
 end
 
+@testitem "Fit: the origin and the units of the percentiles" tags = [:fit] setup = [FitSetup] begin
+    # The fit of percentiles moved or stretched is their fit, moved or stretched. The tolerances
+    # of the search were absolute: a shape of 3 came out 0, with a residual of 0.118 spreads, once
+    # the percentiles were 3e9 spreads from the origin or their spread was below 1e-10.
+    probs = [0.1, 0.25, 0.5, 0.75, 0.9]
+    q = quantile.(SkewT(0, 1, 3, 5), probs)
+    for (offset, unit) in ((1e10, 1.0), (-1e10, 1.0), (0.0, 1e-12), (0.0, 1e12), (1e-2, 1e-12))
+        targets = offset .+ unit .* q
+        fit = fit_skewt(probs, targets; fixed = (dof = 5,))
+        # Away from the origin the targets carry their rounding: 1e-6 of the spread at 1e10.
+        precision = eps(maximum(abs, targets)) / unit
+        @test fit.converged
+        @test fit.distribution.α ≈ 3 atol = 100 * precision + 1e-8
+        @test fit.distribution.ω ≈ unit rtol = 100 * precision + 1e-8
+        @test fit.distribution.ξ ≈ offset atol = (100 * precision + 1e-8) * unit
+        @test fit.rmse <= 10 * eps(maximum(abs, targets)) + 1e-14 * unit
+        @test isempty(fit.at_bound)
+    end
+    # Symmetric percentiles still give a shape of exactly 0, wherever they are.
+    symmetric = quantile.(SkewT(0, 1, 0, 5), probs)
+    for (offset, unit) in ((1e10, 1.0), (0.0, 1e-12), (0.0, 1e12))
+        @test fit_skewt(probs, offset .+ unit .* symmetric; fixed = (dof = 5,)).distribution.α == 0
+    end
+    # A parameter held fixed comes back as it was given.
+    targets = [0.15, 0.5, 0.85] => [1.2, 2.4, 3.9]
+    @test fit_skewt(targets; fixed = (location = 2.4, shape = 0, dof = 50)).distribution.ξ == 2.4
+    @test fit_skewt(targets; fixed = (scale = 1.3, dof = 50)).distribution.ω == 1.3
+end
+
 @testitem "Fit: the densities of the paper" tags = [:fit, :replication] setup = [FitSetup] begin
     # Table 3 of the paper prints the fitted parameters to one decimal. The fit must reproduce the
     # percentiles at least as well as the published parameters do, and agree with them to that

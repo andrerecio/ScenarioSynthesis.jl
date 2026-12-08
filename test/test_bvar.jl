@@ -354,6 +354,33 @@ end
     @test mean(μ) ≈ sum(weight .* μs') atol = 1.5
 end
 
+@testitem "BVAR: a chain with many hyperparameters on their bounds" tags = [:bvar] setup = [BVARSetup] begin
+    using ScenarioSynthesis: _bounds, _reflect_into!
+
+    # Sixteen random walks in very small units: every ψ ends on its upper bound (§7.2). The start
+    # of the chain was a draw around the mode, drawn again until it fell inside the bounds, which
+    # needs every ψ to move inward: one chance in 2^16. A thousand draws found none, at any
+    # `scale`, and `bvar_draws` failed asking for a lower `scale`. The start is now one draw,
+    # reflected at the bounds it crosses (§7.3).
+    walks = cumsum(0.3 .+ randn(StableRNG(2), 60, 16); dims = 1) .* 1e-5
+    fit = @test_logs (:warn, r"psi\[16\] = .*\(upper bound\)") fit_bvar(walks; lags = 1)
+    lower, upper = _bounds(fit.model)
+    psi = findall(==(:psi), fit.names)
+    @test length(psi) == 16
+    @test fit.mode[psi] == upper[psi]
+    inside(chain) = all(lower[i] <= chain[t, i] <= upper[i] for t in axes(chain, 1), i in axes(chain, 2))
+    @test inside(bvar_draws(fit, 4_000; rng = StableRNG(1)).hyperparameters)
+    # At `scale = 1` such a chain can stay at its start for thousands of draws (it does here); at
+    # a smaller scale it moves, though it mixes badly.
+    draws = bvar_draws(fit, 4_000; scale = 0.3, rng = StableRNG(1))
+    @test inside(draws.hyperparameters)
+    @test draws.acceptance > 0.1
+    @test size(unique(draws.hyperparameters; dims = 1), 1) > 400
+    # A point inside is left as it is; one outside is folded back, however far out it is.
+    @test _reflect_into!([0.5, 1.0, 0.0], zeros(3), ones(3)) == [0.5, 1.0, 0.0]
+    @test _reflect_into!([1.25, -0.25, 2.5, -1.75], zeros(4), ones(4)) == [0.75, 0.25, 0.5, 0.25]
+end
+
 @testitem "BVAR: draws from the posterior" tags = [:bvar] setup = [BVARSetup] begin
     using ScenarioSynthesis: _bounds, _log_posterior, _posterior
 

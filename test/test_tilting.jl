@@ -84,6 +84,34 @@ end
     @test occursin("P2.5 = -3.0", sprint(show, tilt(BASELINE, 0.025 => -3.0)))
 end
 
+@testitem "Tilting: quantiles next to a target far in the tail" tags = [:tilting] setup = [TiltingSetup] begin
+    # In an inner interval the quantile inverted the baseline probability below the point,
+    # counted from the lower edge. Next to an upper target far in the tail that sum rounds to 1:
+    # just below 0.85 the tilt to 0 and 12 had its quantile Inf, and up to 0.04 short of the right
+    # value before that. Past a lower edge in the upper half of the baseline, the probability
+    # above the point came from a difference that lost its digits: 1.6e-3 off for 8 and 12.
+    # The exact quantile: the baseline probability above the point is that above the upper
+    # target plus (P85 - u) / 0.70 of the interval's, below it that below the lower target plus
+    # (u - P15) / 0.70 of it; in BigFloat, then inverted.
+    standard = Normal(big(0.0), big(1.0))
+    function exact(lo, hi, u)
+        mass = ccdf(standard, big(lo)) - ccdf(standard, big(hi))
+        share = mass / (big(0.85) - big(0.15))
+        above = ccdf(standard, big(hi)) + (big(0.85) - big(u)) * share
+        below = cdf(standard, big(lo)) + (big(u) - big(0.15)) * share
+        return above < below ? cquantile(Normal(), Float64(above)) : quantile(Normal(), Float64(below))
+    end
+    for (lo, hi, us) in ((0.0, 12.0, [prevfloat(0.85, k) for k in 2000:-1:1]),
+                         (8.0, 12.0, [prevfloat(0.85, k) for k in 2000:-1:1]),
+                         (-12.0, 0.0, [nextfloat(0.15, k) for k in 1:2000]))
+        d = tilt(Normal(), [0.15, 0.85] => [lo, hi])
+        qs = quantile.(d, us)
+        @test all(y -> lo <= y <= hi, qs)
+        @test issorted(qs)
+        @test all(isapprox(qs[i], exact(lo, hi, us[i]); rtol = 1e-12) for i in eachindex(us))
+    end
+end
+
 @testitem "Tilting: effective sample size of the tilt" tags = [:tilting] setup = [TiltingSetup] begin
     # Closed form (6.7); for a median alone 4 F0 (1 - F0).
     for m in MEDIANS

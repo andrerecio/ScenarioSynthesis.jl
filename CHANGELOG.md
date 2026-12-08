@@ -4,6 +4,65 @@ Changes that matter to someone using the package. Versions follow
 [semantic versioning](https://semver.org); before 1.0 a change of the second number may break
 code written for the one before.
 
+## Unreleased
+
+- **`bvar_draws` and `bvar_forecast` start whatever the number of hyperparameters on a bound.**
+  The chain started at a draw around the mode, drawn again until it fell inside the bounds.
+  Each hyperparameter on a bound had to move inward, an even chance each: with sixteen `psi` on
+  their bounds a thousand draws found no start, and the error asked for a lower `scale`, which
+  shortens a draw but keeps its direction. The start is now one draw, reflected at the bounds
+  it crosses. Such a chain mixes badly; fixing `psi` (`estimate_psi = false`), or data in other
+  units, remains the remedy (`docs/method/bvar.md`, §7.3).
+- **`fit_skewt` gives the same fit, moved or stretched, for percentiles moved or stretched.**
+  Its tolerances were absolute. A shape of 3 came out 0, with a residual of 0.118 spreads and
+  nothing said, once the percentiles were 3e9 spreads from the origin or their spread was below
+  1e-10; at a spread of 1e-9 the search stopped early. It now runs on the percentiles measured
+  from the middle one in units of their spread (`docs/method/implementation.md`, §4.2).
+- **The quantile of a `PercentileTilt` is no longer `Inf` just below a finite target.** Between
+  two targets it inverted the baseline's probability below the point, which next to an upper
+  target far in the tail rounds to 1: `quantile(tilt(Normal(), [0.15, 0.85] => [0.0, 12.0]),
+  prevfloat(0.85))` was `Inf`, and the quantiles before it were up to 0.04 off. In the upper
+  half of the baseline the probability above the point is now inverted, counted from the upper
+  target. Sampling inverts the quantile in intervals the baseline rarely visits, and gains the
+  same (`docs/method/implementation.md`, §4.3).
+- **An `EvaluationDesign` built from masses no longer loses cross moments to underflow.** A
+  term of `C` came from the product of two masses, which underflowed to zero and was dropped.
+  A component with a mass of 1e-200 where the reference has none had an ESS of 1 instead of 0,
+  and Float16 masses of 1/8192, the reference's own, an ESS of `Inf` instead of 1. Designs that
+  `discretize` builds in Float64 change by rounding only: `MonteCarlo` gives the reference mass
+  at every draw, and quadrature computes `C` itself (`docs/method/implementation.md`, §4.4).
+- **A tilt on percentiles of a Student-t or a skew-t has its baseline's moments, however close
+  to the edge.** Existence was decided by a numerical test with a margin, which took a tail
+  index within 1e-6 of the order for the order itself: `var(tilt(TDist(2.0000005), 0.5 => 0.0))`,
+  of a tilt that leaves the distribution unchanged, was `Inf` instead of 4,000,001. It now
+  follows from the degrees of freedom of the baseline, and so does the rate at which the tail
+  beyond 1e140 is added, which was read off the integrand and lost digits near the edge (1e-4 of
+  the variance at 2 + 1e-10 degrees of freedom). Other baselines, and tilts on scores, are
+  examined numerically as before (`docs/method/implementation.md`, §4.3).
+- **`RisksAndUncertainty.core_pce_percentiles` refuses inputs that are not quantiles and
+  results that are not increasing.** Each pair of percentiles is scaled by its own ratio of
+  model distances, and ratios far apart put an outer pair inside an inner one: from increasing
+  inputs it returned `[-0.2, -0.9, 0.0, 0.9, 0.2]`, with nothing said. The error names the
+  positions where the converted percentiles cross and the ratio of each pair. Inputs that are
+  not finite and strictly increasing, and a shift that is not finite, are refused too.
+- **The documentation no longer calls the EMR the error rate of the best classifier.** It is
+  the expected posterior probability of the wrong density, the error rate of a classifier that
+  assigns a draw to each density with its posterior probability, which [P] calls the optimal
+  Bayesian classifier. The classifier that picks the more probable density errs less often,
+  between half the EMR and the EMR: for `Normal(0, 1)` and `Normal(1, 1)` the EMR is 0.398 and
+  the smallest error rate 0.309. Methodology §3.1, the `emr` docstring, the README and the
+  site's front page are corrected; the measure and the weights are unchanged.
+- **`scripts/replicate_paper.jl` computes sample percentiles as the authors' code does.** The
+  recreation of the authors' procedure took the percentiles of the baseline sample, of the
+  scenario resamples (from which the backstop is built) and of the synthesis resamples with
+  Julia's default convention, type 7 of Hyndman and Fan; MATLAB's `prctile`, which the authors
+  call, is type 5. The 15th percentile of `[1, 2, 3, 4]` is 1.45 in the one and 1.1 in the
+  other. On 10^6 draws the difference is far below the printed digits.
+- **`plot_synthesis` and `plot_scenarios` draw a synthesis of one variable in a multivariate
+  type.** With an `MvNormal` of length one, say, `summary_table` worked, while `plot_synthesis`
+  failed with a `MethodError` and `plot_scenarios` refused one variable as not one or two. Each
+  distribution is now drawn by its marginal, as the table takes it.
+
 ## 0.3.1 — 2026-12-07
 
 Corrections: results that were wrong while reported as converged, inputs that failed inside the

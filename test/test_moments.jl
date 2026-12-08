@@ -105,6 +105,20 @@ end
         skewed = SkewT(0.5, 1.3, shape, nu)
         @test mean(unchanged(skewed)) ≈ mean(skewed) rtol = 1e-8
     end
+    # Closer still. The numerical test of a tail takes an index within 1e-6 of the order for the
+    # order itself: the variance of a tilt that left a Student-t with 2.0000005 degrees of freedom
+    # unchanged, 4,000,001, was Inf. A tilt on percentiles has the tail index of its baseline,
+    # known for a Student-t and a skew-t, and with it the rate of decay far out; read off the
+    # integrand, the rate lost digits, and the variance at 2 + 1e-10 was 1e-4 off.
+    for nu in (2.0000005, 2 + 1e-10, 2 + 1e-14)
+        @test var(unchanged(TDist(nu))) ≈ nu / (nu - 2) rtol = 1e-10
+    end
+    @test kurtosis(unchanged(TDist(4 + 1e-10))) ≈ kurtosis(TDist(4 + 1e-10)) rtol = 1e-10
+    @test abs(skewness(unchanged(TDist(3 + 1e-10)))) < 1e-4
+    @test abs(mean(unchanged(TDist(1 + 1e-10)))) < 1e-4
+    skewed = SkewT(0.5, 1.3, 3.0, 2 + 1e-10)
+    @test var(unchanged(skewed)) ≈ var(skewed) rtol = 1e-10
+    @test isfinite(var(tilt(unchanged(TDist(2.0000005)), 0.15 => -2.0)))          # a tilt of a tilt
     # The degrees of freedom fitted to the December 2018 reference of the paper are 3.04: its
     # skewness exists, barely.
     reference = SkewT(2.457619817930039, 1.268711285269523, -0.3267317924441769, 3.0372454459858296)

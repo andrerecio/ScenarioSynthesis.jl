@@ -73,8 +73,11 @@ Expected misclassification rate (EMR) between a reference density `p` and a dens
 
     π = ∫ f(y) p(y) / (f(y) + p(y)) dy  ∈ (0, 0.5],
 
-the error rate of the best classifier telling a draw from `p` from a draw from `f`. It is 0.5 only
-when the two coincide, falls towards 0 as they separate, and is symmetric in `p` and `f`.
+the expected posterior probability of the wrong density for a draw from one of the two, each
+equally likely a priori: the error rate of a classifier that assigns the draw to each density with
+its posterior probability. It is 0.5 only when the two coincide, falls towards 0 as they
+separate, and is symmetric in `p` and `f`. It is not the error rate of the best classifier, the
+one that picks the more probable density, which lies between `π / 2` and `π` (methodology §3.1).
 
 - `emr(design, α)`: `f` is the mixture of the components of `design` with weights `α`, which must
   be non-negative and sum to one.

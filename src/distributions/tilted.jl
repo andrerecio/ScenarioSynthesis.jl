@@ -195,11 +195,15 @@ function quantile(d::PercentileTilt, u::Real)
     k <= m && u == d.probs[k] && return d.values[k]
     k == 1 && return quantile(d.baseline, u / d.scale[1])
     k > m && return cquantile(d.baseline, (1 - u) / d.scale[k])
-    # Inside an inner interval: baseline probability counted from its lower edge.
-    step = (u - d.probs[k - 1]) / d.scale[k]
-    lower = cdf(d.baseline, d.values[k - 1])
-    return lower > 0.5 ? cquantile(d.baseline, ccdf(d.baseline, d.values[k - 1]) - step) :
-           quantile(d.baseline, lower + step)
+    # Inside an inner interval: the baseline probability below the point, counted from the lower
+    # edge, or in the upper half of the baseline the probability above it, counted from the
+    # upper edge. Both are sums, and neither rounds away. Counted from the lower edge in both
+    # halves, the sum rounded to 1 next to an upper target far in the tail: just below 0.85,
+    # `tilt(Normal(), [0.15, 0.85] => [0.0, 12.0])` had its quantile Inf, and 0.04 short of the
+    # right value before that; past a lower edge in the upper half, a difference lost the digits.
+    below = cdf(d.baseline, d.values[k - 1]) + (u - d.probs[k - 1]) / d.scale[k]
+    below <= 0.5 && return quantile(d.baseline, below)
+    return cquantile(d.baseline, ccdf(d.baseline, d.values[k]) + (d.probs[k] - u) / d.scale[k])
 end
 
 function cquantile(d::PercentileTilt, u::Real)

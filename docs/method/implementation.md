@@ -250,11 +250,18 @@ not do. Times are on Apple silicon, one thread.
 - **Parameters by name**, in ASCII: `location`, `scale`, `shape`, `dof`, for `fixed`, `lower`,
   `upper`. Default bounds as in [M] for `shape`, $[-30,30]$, and `dof`, $[1,50]$; location and
   scale are unrestricted.
+- **Units.** The search runs on the targets measured from the middle one in units of their
+  spread, the last minus the first, and its result is taken back to the units given; a
+  parameter held fixed is returned as given. The fit therefore moves and stretches with the
+  targets, and every tolerance is relative to their spread. Taken in the units given, the
+  tolerances were absolute: a shape of 3 came out 0, with a residual of 0.118 spreads, once the
+  targets were $3\times10^{9}$ spreads from the origin or their spread was below $10^{-10}$; at a
+  spread of $10^{-9}$ the search stopped early on the floor of its sum of squares.
 - **Symmetry.** Near $\alpha=0$ the shape acts like a shift of location, so symmetric
-  percentiles are fitted by any $|\alpha|\lesssim10^{-5}$. When $\alpha=0$ fits as well it is
-  returned: the Dec-2007 baseline is exactly $\mathrm{ST}(1.3,\,1.1458,\,0,\,50)$, the closed
-  form (5.7). In the same way the bound $\pm30$ is returned when the search stops next to it and
-  the bound fits as well.
+  percentiles are fitted by any $|\alpha|\lesssim10^{-5}$. When $\alpha=0$ fits as well (to
+  $10^{-10}$ of the spread, or to the rounding of the targets) it is returned: the Dec-2007
+  baseline is exactly $\mathrm{ST}(1.3,\,1.1458,\,0,\,50)$, the closed form (5.7). In the same way
+  the bound $\pm30$ is returned when the search stops next to it and the bound fits as well.
 - **Diagnostics.** `at_bound`; the profile (`dof`, `shape`, `rmse`); `dof_interval`, the range
   of profile values of $\nu$ whose residual is within `tolerance`, or within `tolerance` of the
   best fit's when the best fit itself misses it. `converged` is that of the search whose result
@@ -278,7 +285,10 @@ not do. Times are on Apple silicon, one thread.
 - `PercentileTilt` holds the baseline, the targets and the scale factor of each interval, (6.6).
   Density, c.d.f., survival function and quantiles are the baseline's, piecewise, each computed
   from whichever tail of the baseline loses less to cancellation, so a target deep in a tail is
-  as exact as any other. `tilting_ess` is (6.7). No iteration, no baseline sample.
+  as exact as any other. Between two targets a quantile inverts the baseline's lower tail,
+  counted from the lower target, or in the upper half of the baseline its upper tail, counted
+  from the upper one; counted from the lower target throughout, it was `Inf` just below an upper
+  target 12 standard deviations out. `tilting_ess` is (6.7). No iteration, no baseline sample.
 - The baseline can be any continuous univariate distribution with a c.d.f. and quantiles,
   including a mixture or another tilt. A target interval to which the baseline gives no
   probability is an error.
@@ -383,15 +393,23 @@ not do. Times are on Apple silicon, one thread.
 `kurtosis` of a `PercentileTilt` or a `ScoreTilt`, by quadrature of the density between its
 jumps and quantiles.
 
-- Existence is decided by the tail of the density times the power, with a margin. A moment that
-  does not exist is `NaN`, or `Inf` for a variance with a finite mean and for a kurtosis with a
-  finite variance, as for the Student-$t$ of Distributions.jl, whatever the baseline.
+- A tilt on percentiles is its baseline times a constant in each outer interval, and has the
+  baseline's tail index. For a Student-$t$ or a skew-$t$ baseline the index is the degrees of
+  freedom, and the moments of lower order exist. Otherwise existence is decided by the tail of
+  the density times the power, with a margin that takes an index within $10^{-6}$ of the order
+  for the order itself: so decided, the variance of a tilt that left a Student-$t$ with
+  2.0000005 degrees of freedom unchanged was `Inf`. A moment that does not exist is `NaN`, or
+  `Inf` for a variance with a finite mean and for a kurtosis with a finite variance, as for the
+  Student-$t$ of Distributions.jl, whatever the baseline.
 - Tails are integrated in the logarithm of the outcome, and density times power is formed in
   logarithms. The integral stops at $10^{140}$ and the rest is added from the rate of decay
   there: densities cannot be computed beyond about $10^{154}$, and close to the edge of
-  existence much of a moment lies beyond (70% of the variance at 2.001 degrees of freedom).
-- Accuracy $10^{-12}$ or better against closed forms away from the edge of existence; 3 ms a
-  moment with a skew-$t$ baseline.
+  existence much of a moment lies beyond (70% of the variance at 2.001 degrees of freedom). The
+  rate follows from the tail index where it is known; read off the integrand, it loses digits
+  near the edge (the variance at $2+10^{-10}$ degrees of freedom was $10^{-4}$ off).
+- Accuracy $10^{-12}$ or better against closed forms away from the edge of existence, and up to
+  it for tilts on percentiles of Student-$t$ and skew-$t$ baselines ($10^{-13}$ for the variance
+  at $2+10^{-14}$ degrees of freedom); 3 ms a moment with a skew-$t$ baseline.
 - Tilting on the median moves the mean much less than the median: the December 2007 "Credit
   crunch" has median −0.35 and mean 0.29, the baseline 1.3 for both.
 
@@ -414,7 +432,10 @@ One representation for all evaluators (§8.3): nodes, base probabilities $\beta_
 $M$; $\pi_{pf}(\alpha)=\sum_i\beta_iF_i/(\beta_i+F_i)$ with $F=M\alpha$. `EvaluationDesign` also
 holds the captured masses and the $K\times K$ matrix of cross moments $C_{jk}=\int p_jp_k/p$ of
 (8.5). EMR is a sum over the nodes; ESS is $(m'\alpha)^2/\alpha'C\alpha$, with no pass over the
-nodes.
+nodes. From masses computed elsewhere, and by Monte Carlo, $C$ is summed over the nodes, each
+term formed as the smaller mass over $\beta_i$ times the larger, in Float64 at least; a node
+where $\beta_i=0$ and both masses are positive makes it infinite, however small they are. With
+the product of the masses formed first, the term underflowed and was dropped.
 
 **Quadrature in one variable** (`src/evaluation/quadrature.jl`), the default.
 
