@@ -1,10 +1,9 @@
 # A new forecast round: November 2019
 
-The package ships the inputs of a third Tealbook, prepared in November 2019 for the December
-meeting of the Federal Open Market Committee, with forecasts of growth in 2020. They are in the
-authors' replication files, but the paper does not analyse them, so there is no published table
-to compare with. This page treats them as one would treat a new forecast round: look at the
-inputs, check the scenario set, run the synthesis, and ask what it leaves out.
+The package ships the inputs of a third Tealbook, prepared in November 2019 with forecasts of
+growth in 2020. The paper does not analyse them, so there is no published table to compare
+with. This page treats them as a new forecast round: look at the inputs, check the scenario
+set, run the synthesis, and ask what it leaves out.
 
 ## Inputs
 
@@ -68,9 +67,7 @@ density, in which case their weights would mean nothing separately.
 redundant(baseline, tb.scenarios)
 ```
 
-None are identical. With a looser tolerance one pair appears. For a scenario against the
-baseline, `1e-3` is about the authors' rule of thumb; for two scenarios, how far apart it lets
-their forecasts be depends on where they are (see [`redundant`](@ref)).
+None are identical. With a looser tolerance one pair appears:
 
 ```@example y2019
 redundant(baseline, tb.scenarios; atol = 1e-3)
@@ -79,9 +76,7 @@ redundant(baseline, tb.scenarios; atol = 1e-3)
 "Weaker labor demand" and "Lower long-run equilibrium federal funds rate" have forecasts of 1.8
 and 1.9, and their densities are almost impossible to tell apart: the expected
 misclassification rate between them is 0.4992, against 0.5 for identical densities. Nothing is
-dropped. A rule that drops scenarios less than a tenth apart would have to decide this case on
-whether `1.9 - 1.8` is smaller than `0.1`, which in floating-point arithmetic it happens to be.
-The two stay in, and their weights are read together below.
+dropped: the two stay in, and their weights are read together below.
 
 ## Against the Outlook-at-Risk
 

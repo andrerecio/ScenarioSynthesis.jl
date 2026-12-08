@@ -159,18 +159,13 @@ redundant(baseline18, everything)
 
 ## Replication scripts
 
-Two scripts in the repository reproduce the published material in full. They are not part of the
-package.
-
-- `scripts/replicate_paper.jl` prints Tables 4 to 6 next to three computations of them: exact, on
-  draws from the reference, and by the authors' own sampling procedure repeated several times,
-  which shows how much of a published digit is sampling error.
-- `scripts/paper_figures.jl` redraws Figures 1 to 5.
+Two scripts in the repository, not part of the package, reproduce the published material in
+full:
 
 ```
-julia --project=. scripts/replicate_paper.jl
-julia --project=docs scripts/paper_figures.jl
+julia --project=. scripts/replicate_paper.jl       # Tables 4 to 6: published, exact, on draws
+julia --project=docs scripts/paper_figures.jl      # Figures 1 to 5
 ```
 
-What agrees with the paper and what does not, and why, is in the
+What agrees with the paper and what does not is in the
 [method page](@ref "10. Case study: inputs and replication targets").

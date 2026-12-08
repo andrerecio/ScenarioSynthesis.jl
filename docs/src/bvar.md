@@ -3,16 +3,14 @@
 *Risks and Uncertainty in Monetary Policy* takes two of its inputs from the forecasts of a large
 Bayesian vector autoregression: the correlation of the copula that ties growth to inflation, and
 the quantiles with which a distribution for CPI inflation is converted into one for core PCE
-inflation. The model is the one of Giannone, Lenza and Primiceri (2015): a vector
-autoregression with a Minnesota prior, a sum-of-coefficients prior and a single-unit-root prior,
-whose tightness is not fixed in advance but estimated, with the marginal likelihood of the data
-as its likelihood.
+inflation. The model is that of Giannone, Lenza and Primiceri (2015): a Minnesota prior, a
+sum-of-coefficients prior and a single-unit-root prior, whose tightness is estimated.
 
-The model is in the package; its data are not. The authors estimate it on 34 quarterly series
-from a commercial database, so the inputs of the second paper come with the package as numbers
-([`ScenarioSynthesis.RisksAndUncertainty`](@ref)), and what follows runs on simulated data. The
-specification, the settings of the authors' run and how the package compares with their results
-are in `docs/method/bvar.md` in the repository.
+The model is in the package; its data, 34 quarterly series from a commercial database, are not.
+The inputs of the second paper therefore come with the package as numbers
+([`ScenarioSynthesis.RisksAndUncertainty`](@ref)), and this page runs on simulated data. The
+specification, and how the package compares with the authors' results, are in
+`docs/method/bvar.md` in the repository.
 
 ## An example
 
@@ -108,11 +106,9 @@ round.([mean(free[4, 2, :]), mean(given[4, 2, :])]; digits = 2)      # the secon
 ```
 
 With a distribution as target the combination is made to follow it: each draw is given the
-quantile at the rank it has among the draws. This is how the second paper turns two forecast
-distributions for growth in annual averages, the New York Fed's Blackbook and the Survey of
-Professional Forecasters of December 2007, into distributions for growth over the four
-quarters of the year: the annual average is moved to the published distribution, and growth
-over the four quarters is read off the same paths.
+quantile at the rank it has among the draws. This is how the second paper turns its two
+references of December 2007, published for growth in annual averages, into distributions for
+growth over the four quarters of the year.
 
 ```@example bvar
 published = SkewT(0.5, 1.0, -2.0, 10.0)     # a view on annual-average growth, skewed down

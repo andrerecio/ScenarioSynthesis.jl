@@ -41,12 +41,9 @@ The scenarios are the six of the Greenbook, each defined by its forecast and by
 ru.scenarios
 ```
 
-The first paper measures these scenarios against the New York Fed's Outlook-at-Risk, of which
-there are no estimates made at the time. This one uses two assessments that existed in December
-2007: the judgmental distribution of the
-New York Fed's Blackbook and the Survey of Professional Forecasters. Both come with the package
-as skew-``t`` distributions, with the parameters of the authors' replication files; they cannot
-be rebuilt from published numbers.
+The references are two assessments that existed in December 2007: the judgmental distribution
+of the New York Fed's Blackbook and the Survey of Professional Forecasters. Both come with the
+package as skew-``t`` distributions, with the parameters of the authors' replication files.
 
 ```@example risks
 plot_densities("Blackbook" => ru.blackbook, "Survey" => ru.spf, "Baseline" => baseline;
@@ -137,9 +134,8 @@ ru18.description
 
 For growth alone the paper has two references, as the first paper does: the Outlook-at-Risk and
 the Tealbook's own assessment of risk. The degrees of freedom of the second are not pinned down
-by five percentiles printed to one decimal. The value used here is the one the paper prints, 30.8,
-and it is part of the inputs. The authors' code refits at 30, which would put three more of the
-table's numbers on the printed digit ([methodology](methodology.md), §13.2).
+by five percentiles printed to one decimal: the value the paper prints, 30.8, is part of the
+inputs ([method](methodology.md), §13.2).
 
 ```@example risks
 growth_baseline = symmetric(ru18.baseline)
@@ -249,35 +245,30 @@ plot_scenarios(joint; ncols = 3)
 
 ## Replication scripts
 
-Two scripts in the repository reproduce the published material of this paper in full. They are
-not part of the package.
-
-- `scripts/replicate_risks.jl` prints the paper's tables next to two computations of them:
-  exact, and on draws from the reference as in the paper, repeated several times, which shows
-  how much of a published digit is sampling error.
-- `scripts/risks_figures.jl` redraws Figures 3 to 9, those of the case study.
+Two scripts in the repository, not part of the package, reproduce the published material of
+this paper in full:
 
 ```
-julia --project=. scripts/replicate_risks.jl
-julia --project=docs scripts/risks_figures.jl
+julia --project=. scripts/replicate_risks.jl       # the tables: published, exact, on draws
+julia --project=docs scripts/risks_figures.jl      # Figures 3 to 9
 ```
 
 ## How close the replication is
 
-The three result tables of the paper have five panels, one for each reference, and print 100
-numbers. The package gives 80 of them to the printed digit and 12 more within one unit of the
-last digit, the distance being that between the published number and the exact value before
-rounding. The other eight are in two panels. Against the Tealbook's own assessment, four
-effective sample sizes are lower here by one to four tenths of a point and one misclassification
-rate is 0.1359 for 0.137: the published numbers are estimates on draws, and that reference is the
-one whose tails are known least. In the joint analysis three effective sample sizes are a little
-more than a tenth of a point away.
+The three result tables of the paper print 100 numbers in five panels, one for each reference.
+The package gives 80 of them to the printed digit and 12 more within one unit of the last
+digit, the distance being that between the published number and the exact value before
+rounding. The other eight are seven effective sample sizes a tenth to four tenths of a point
+away and one misclassification rate, 0.1359 for 0.137: the published numbers are estimates on
+draws.
 
-Four things are needed for this agreement that the text of the paper does not give, and they are
-in the [method](methodology.md), section 14: the strength of the prior is `0.005 / K`, the
-default here, and not the 0.05 of the text; the two references of 2007 are used at the precision
-of the replication files, not with the one decimal of the printed table; the inflation reference
-is fitted to the *converted* percentiles, although the figure of the paper prints the parameters
-of the unconverted ones; and the degrees of freedom of two references are given as inputs, 30.8 as
-the paper prints it for the Tealbook's assessment and 30 for inflation (methodology, §13.2 and
-§13.3).
+Four things this agreement needs are not in the text of the paper ([method](methodology.md),
+section 14):
+
+- the strength of the prior is `0.005 / K`, the default here, not the 0.05 of the text;
+- the two references of 2007 are used at the precision of the replication files, not with the
+  one decimal of the printed table;
+- the inflation reference is fitted to the *converted* percentiles, although the figure of the
+  paper prints the parameters of the unconverted ones;
+- the degrees of freedom of two references are inputs: 30.8 for the Tealbook's assessment and
+  30 for inflation.

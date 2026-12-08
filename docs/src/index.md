@@ -104,20 +104,18 @@ copula. Mixture, criterion and weights are the same.
 
 ## Where to go next
 
-- [The case study of the paper](case_study.md): the analysis of the paper step by step, with its tables
-  and figures.
-- [A new forecast round: November 2019](tealbook_2019.md): the method on a Tealbook the paper does
-  not cover, from the inputs to a scenario of one's own.
-- [The second paper: location shifts and two variables](risks_and_uncertainty.md): the analysis
-  of *Risks and Uncertainty in Monetary Policy*, with its tables — December 2007 against two
-  references of the time, December 2018 for growth and inflation jointly.
-- [The vector autoregression](bvar.md): the model with which the second paper prepares its
-  inputs, on simulated data — its estimation, its forecasts and forecasts given a condition.
+- [The case study of the paper](case_study.md): the first paper's analysis step by step, with
+  its tables and figures.
+- [A new forecast round: November 2019](tealbook_2019.md): the method on a Tealbook the paper
+  does not cover.
+- [The second paper](risks_and_uncertainty.md): location shifts, and growth and inflation
+  jointly, with its tables.
 - [Building blocks](guide.md): scenarios, tilting, the skew-``t`` distribution, concordance and
   weights, each on its own.
+- [The vector autoregression](bvar.md): the model behind the second paper's inputs, on simulated
+  data.
 - [Plots](plots.md): the plotting functions.
-- [Method](methodology.md): the formulas, the inputs and the published
-  tables of both papers, with what differs between each paper and its replication files.
+- [Method](methodology.md): the formulas, the inputs and the published tables of both papers.
 - [Reference](api.md): every exported name.
 
 ## Citation
