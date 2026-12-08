@@ -129,9 +129,18 @@ $$
 $$
 
 ([P, eqn. (3)].) This is the **expected misclassification rate** (EMR): the error rate, $1-$ accuracy,
-of the optimal Bayes classifier telling $f$ from $p$. The higher it is, the harder the two are to tell
-apart, i.e. the more concordant they are. Choosing $f$ to maximise $\pi_{pf}$ under constraints is the
-optimal decision under the utility $\Pr(H_f\mid y)$ when $y\sim p$.
+of the classifier that assigns $y$ to $H_f$ with probability $\Pr(H_f\mid y)$, which [P] calls the
+optimal Bayesian classifier; by the symmetry of (3.1) the rate is the same whichever density the draw
+comes from. The higher it is, the harder the two are to tell apart, i.e. the more concordant they
+are. Choosing $f$ to maximise $\pi_{pf}$ under constraints is the optimal decision under the utility
+$\Pr(H_f\mid y)$ when $y\sim p$.
+
+*(Own note.)* It is not the smallest error rate. The classifier that picks the more probable
+hypothesis errs with probability $\tfrac12\int\min\{p(y),f(y)\}\,dy$, one half of one minus the
+total variation distance, and since $\tfrac12\min\{p,f\}\le pf/(p+f)\le\min\{p,f\}$ that rate lies
+between $\pi_{pf}/2$ and $\pi_{pf}$. For $N(0,1)$ and $N(1,1)$, $\pi_{pf}=0.398$ and the smallest
+error rate is $\Phi(-\tfrac12)=0.309$. The EMR is read as a measure of concordance, not as the
+accuracy of the best test.
 
 ### 3.2 Properties
 

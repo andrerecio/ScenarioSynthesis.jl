@@ -45,6 +45,13 @@ code written for the one before.
   inputs it returned `[-0.2, -0.9, 0.0, 0.9, 0.2]`, with nothing said. The error names the
   positions where the converted percentiles cross and the ratio of each pair. Inputs that are
   not finite and strictly increasing, and a shift that is not finite, are refused too.
+- **The documentation no longer calls the EMR the error rate of the best classifier.** It is
+  the expected posterior probability of the wrong density, the error rate of a classifier that
+  assigns a draw to each density with its posterior probability, which [P] calls the optimal
+  Bayesian classifier. The classifier that picks the more probable density errs less often,
+  between half the EMR and the EMR: for `Normal(0, 1)` and `Normal(1, 1)` the EMR is 0.398 and
+  the smallest error rate 0.309. Methodology §3.1, the `emr` docstring, the README and the
+  site's front page are corrected; the measure and the weights are unchanged.
 
 ## 0.3.1 — 2026-12-07
 
