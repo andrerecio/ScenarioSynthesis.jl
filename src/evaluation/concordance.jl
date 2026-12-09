@@ -22,29 +22,39 @@ function _check_component(design::EvaluationDesign, j::Integer)
     return nothing
 end
 
-# (8.3), first formula. No checks on α: the optimiser calls this at every step.
+# (8.3), first formula. No checks on α: the optimiser calls this at every step. Summed in
+# Float64 at least and returned in the design's type. Summed in that type, a term too small to
+# change the sum was lost: a Float16 design of 8192 equal masses, the reference's own, had an
+# EMR of 0.125 for 0.5, and a Float32 one of a million masses 0.50452.
 function _emr(β::AbstractVector, M::AbstractMatrix, α::AbstractVector)
-    s = zero(float(promote_type(eltype(β), eltype(M), eltype(α))))
+    T = float(promote_type(eltype(β), eltype(M), eltype(α)))
+    W = promote_type(T, Float64)
+    s = zero(W)
     @inbounds for i in eachindex(β)
-        F = zero(s)
+        F = zero(W)
         for j in eachindex(α)
-            F += M[i, j] * α[j]
+            F += W(M[i, j]) * W(α[j])
         end
-        s += _harmonic(β[i], F)
+        s += _harmonic(W(β[i]), F)
     end
-    return s
+    return T(s)
 end
 
 function _emr(β::AbstractVector, M::AbstractMatrix, j::Integer)
-    s = zero(float(promote_type(eltype(β), eltype(M))))
+    T = float(promote_type(eltype(β), eltype(M)))
+    W = promote_type(T, Float64)
+    s = zero(W)
     @inbounds for i in eachindex(β)
-        s += _harmonic(β[i], M[i, j])
+        s += _harmonic(W(β[i]), W(M[i, j]))
     end
-    return s
+    return T(s)
 end
 
 # (8.4), written with the cross moments: (mass'α)² / (α' C α). Components with zero weight are
-# skipped, so an infinite moment only matters for components that are in the mixture.
+# skipped, so an infinite moment only matters for components that are in the mixture. A term is
+# α_j (α_k C_jk): with weights of at most 1 it cannot overflow, and an infinite moment stays
+# infinite. Formed as (α_j α_k) C_jk, two weights of 1e-200 multiplied to zero, and zero times
+# an infinite moment gave an ESS of NaN for one of 0.
 function _ess(mass::AbstractVector, C::AbstractMatrix, α::AbstractVector)
     num = zero(float(promote_type(eltype(mass), eltype(α))))
     den = zero(float(promote_type(eltype(C), eltype(α))))
@@ -53,7 +63,7 @@ function _ess(mass::AbstractVector, C::AbstractMatrix, α::AbstractVector)
         num += mass[k] * α[k]
         for j in eachindex(α)
             α[j] > 0 || continue
-            den += α[j] * α[k] * C[j, k]
+            den += α[j] * (α[k] * C[j, k])
         end
     end
     return _ess_ratio(num^2, den)
@@ -126,6 +136,10 @@ astronomically large, both with `converged = true`; and, for a divergence that i
 or a logarithm, a plausible-looking small value with `converged = false` and a warning
 (`Uniform(0, 1)` against a `Beta(2, 2)` reference gives 0.06, which is really 0). Check
 `converged` of the design before reading a small effective sample size.
+
+The cross moments of a design are stored in its type, so that one beyond the largest number of
+that type is infinite: an effective sample size below about `1 / floatmax(T)` comes out 0. This
+matters only in a low precision: in Float16, below 1.5e-5.
 
 The arguments are as for [`emr`](@ref). Unlike the EMR, the ESS is not symmetric: `p` is the
 density the draws come from.

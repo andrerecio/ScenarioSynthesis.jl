@@ -36,12 +36,19 @@ code written for the one before.
   tail itself; through the quantile at `1 - u`, it lost the last digits of `u` next to a target.
   Sampling inverts the quantile in intervals the baseline rarely visits, and gains the same
   (`docs/method/implementation.md`, §4.3).
-- **An `EvaluationDesign` built from masses no longer loses cross moments to underflow.** A
-  term of `C` came from the product of two masses, which underflowed to zero and was dropped.
-  A component with a mass of 1e-200 where the reference has none had an ESS of 1 instead of 0,
-  and Float16 masses of 1/8192, the reference's own, an ESS of `Inf` instead of 1. Designs that
-  `discretize` builds in Float64 change by rounding only: `MonteCarlo` gives the reference mass
-  at every draw, and quadrature computes `C` itself (`docs/method/implementation.md`, §4.4).
+- **An `EvaluationDesign` built from masses no longer loses cross moments to underflow or
+  overflow, nor its EMR to rounding.** A term of `C` came from the product of two masses, which
+  underflowed to zero and was dropped. A component with a mass of 1e-200 where the reference has
+  none had an ESS of 1 instead of 0, and Float16 masses of 1/8192, the reference's own, an ESS
+  of `Inf` instead of 1. A term whose quotient overflows no longer makes `C` infinite (a mass of
+  1e-10 where the reference has 1e-320 gave an ESS of 0 for 1e-300), and weights whose product
+  underflows no longer turn an infinite moment into an ESS of `NaN`. The EMR is summed in
+  Float64 at least: a Float32 design of a million equal masses had an EMR of 0.50452 for 0.5,
+  and the Float16 one above 0.125. `C` itself is still stored in the design's type: an ESS
+  below about 1/floatmax of that type, 1.5e-5 in Float16, comes out 0, as the docstring of `ess`
+  now says. Designs that `discretize` builds in Float64 change by rounding only: `MonteCarlo`
+  gives the reference mass at every draw, and quadrature computes `C` itself
+  (`docs/method/implementation.md`, §4.4).
 - **A tilt on percentiles of a Student-t or a skew-t has its baseline's moments, however close
   to the edge.** Existence was decided by a numerical test with a margin, which took a tail
   index within 1e-6 of the order for the order itself: `var(tilt(TDist(2.0000005), 0.5 => 0.0))`,

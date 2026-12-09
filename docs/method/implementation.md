@@ -450,7 +450,17 @@ holds the captured masses and the $K\times K$ matrix of cross moments $C_{jk}=\i
 nodes. From masses computed elsewhere, and by Monte Carlo, $C$ is summed over the nodes, each
 term formed as the smaller mass over $\beta_i$ times the larger, in Float64 at least; a node
 where $\beta_i=0$ and both masses are positive makes it infinite, however small they are. With
-the product of the masses formed first, the term underflowed and was dropped.
+the product of the masses formed first, the term underflowed and was dropped. Where the
+quotient overflows, the term is formed from the fractions and exponents of the three numbers
+(a mass of $10^{-10}$ where the reference has $10^{-320}$ made $C$ infinite for a term of
+$10^{300}$), and in $\alpha'C\alpha$ a term is $\alpha_j(\alpha_kC_{jk})$, which neither overflows
+nor turns an infinite moment into `NaN` when two weights multiply to zero. The EMR too is summed
+in Float64 at least: in Float32 a million equal masses gave 0.50452 for 0.5, and in Float16 8192
+of them 0.125. $C$ itself is stored in the design's type, so an entry beyond the largest number of
+that type is infinite, and an ESS below about $1/\texttt{floatmax}$ comes out 0. In Float16 that is
+any ESS below $1.5\times10^{-5}$: a mass of 0.5 where the reference has $2^{-20}$ gives 0 for
+$3.8\times10^{-6}$. Storing $C$ wider would give it a type parameter of its own in
+`EvaluationDesign`, for numbers that print as 0.0%.
 
 **Quadrature in one variable** (`src/evaluation/quadrature.jl`), the default.
 

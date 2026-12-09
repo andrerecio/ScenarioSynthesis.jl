@@ -619,9 +619,34 @@ end
     @test tiny.C[1, 2] == tiny.C[2, 2] == 1
     # Masses whose products underflow where the reference has mass. In Float16 the product of
     # two masses of 1/8192 is below the smallest number, and identical masses had an ESS of Inf.
+    # Their EMR is summed in Float64 at least: in Float16 the sum stopped growing at 0.125.
     for T in (Float16, Float32, Float64)
-        w = fill(T(1 / 8192), 8192)
-        @test ess(EvaluationDesign(1:8192, w, reshape(w, :, 1)), 1) == 1
+        masses = fill(T(1 / 8192), 8192)
+        same = EvaluationDesign(1:8192, masses, reshape(masses, :, 1))
+        @test ess(same, 1) == 1
+        @test emr(same, 1) === emr(same, [one(T)]) === T(0.5)
+        @test synthesis_weights(same).emr === T(0.5)
+    end
+    # A Float32 design of a million equal masses had an EMR of 0.50452, nine times the sampling
+    # error of a sample that size.
+    masses = fill(1.0f-6, 10^6)
+    @test emr(EvaluationDesign(1:10^6, masses, reshape(masses, :, 1)), 1) ≈ 0.5 atol = 1e-7
+    # A cross moment whose term overflows on the way, not in the end: a mass of 1e-10 where the
+    # reference has 1e-320 gave an infinite moment and an ESS of 0, for a term of 1e300.
+    far = EvaluationDesign([1, 2], [1e-320, 1.0], reshape([1e-10, 1 - 1e-10], 2, 1))
+    @test far.C[1, 1] ≈ Float64(big(1e-10)^2 / big(1e-320) + big(1 - 1e-10)^2) rtol = 1e-14
+    @test ess(far, 1) ≈ 1 / far.C[1, 1] rtol = 1e-14
+    # Weights whose product underflows, on a component with mass where the reference has none:
+    # the ESS of the mixture is 0. The product times the infinite moment was NaN.
+    outside = EvaluationDesign([1, 2], [0.0, 1.0], [0.0 1.0; 1.0 0.0])
+    @test outside.C[2, 2] == Inf
+    @test ess(outside, [1.0, 1e-200]) == 0
+    @test ess(outside, [1.0, 0.0]) == 1
+    # The cross moments are stored in the design's type, as documented: in Float16 one above
+    # 65504 is infinite and the ESS comes out 0, where in Float64 it is 3.8e-6.
+    for T in (Float16, Float64)
+        edge = EvaluationDesign(1:3, T[2.0^-20, 2.0^-10 - 2.0^-20, 1 - 2.0^-10], reshape(T[0.5, 0, 0.5], 3, 1))
+        @test ess(edge, 1) == (T == Float16 ? 0 : 1 / (0.25 / 2.0^-20 + 0.25 / (1 - 2.0^-10)))
     end
 
     # Integer and mixed element types are promoted.
