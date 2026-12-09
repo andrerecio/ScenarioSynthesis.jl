@@ -295,10 +295,15 @@ not do. Times are on Apple silicon, one thread.
 - `PercentileTilt` holds the baseline, the targets and the scale factor of each interval, (6.6).
   Density, c.d.f., survival function and quantiles are the baseline's, piecewise, each computed
   from whichever tail of the baseline loses less to cancellation, so a target deep in a tail is
-  as exact as any other. Between two targets a quantile inverts the baseline's lower tail,
-  counted from the lower target, or in the upper half of the baseline its upper tail, counted
-  from the upper one; counted from the lower target throughout, it was `Inf` just below an upper
-  target 12 standard deviations out. `tilting_ess` is (6.7). No iteration, no baseline sample.
+  as exact as any other. A quantile inverts the baseline's lower tail, counted from the target
+  below the point (from the start of the line in the first interval), or in the upper half of
+  the baseline its upper tail, counted from the target above (from the end of the line in the
+  last interval). Counted from the lower target throughout, it was `Inf` just below an upper
+  target 12 standard deviations out; counted from the end of the line in the last interval, it
+  was `-Inf` just above a lower target 12 standard deviations out. `cquantile` does the same
+  from the upper tail, with the differences $u-(1-p)$ formed without rounding $1-p$; computed as
+  the quantile at $1-u$, it lost the last digits of $u$ next to a target. `tilting_ess` is
+  (6.7). No iteration, no baseline sample.
 - The baseline can be any continuous univariate distribution with a c.d.f. and quantiles,
   including a mixture or another tilt. A target interval to which the baseline gives no
   probability is an error.

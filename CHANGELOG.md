@@ -26,13 +26,16 @@ code written for the one before.
   of the distribution, with percentiles near 1e10. The `rmse` neither underflows nor overflows
   where the residuals do not: with percentiles in units of 1e-200 it was 0, and in units of
   1e200 `Inf`, which also made `dof_interval` the whole grid.
-- **The quantile of a `PercentileTilt` is no longer `Inf` just below a finite target.** Between
-  two targets it inverted the baseline's probability below the point, which next to an upper
-  target far in the tail rounds to 1: `quantile(tilt(Normal(), [0.15, 0.85] => [0.0, 12.0]),
-  prevfloat(0.85))` was `Inf`, and the quantiles before it were up to 0.04 off. In the upper
-  half of the baseline the probability above the point is now inverted, counted from the upper
-  target. Sampling inverts the quantile in intervals the baseline rarely visits, and gains the
-  same (`docs/method/implementation.md`, §4.3).
+- **The quantiles of a `PercentileTilt` are no longer infinite next to a finite target.**
+  Between two targets the quantile inverted the baseline's probability below the point, which
+  next to an upper target far in the tail rounds to 1: `quantile(tilt(Normal(), [0.15, 0.85] =>
+  [0.0, 12.0]), prevfloat(0.85))` was `Inf`, and the quantiles before it were up to 0.04 off. In
+  the upper half of the baseline the probability above the point is now inverted, counted from
+  the upper target, and the outer intervals are treated in the same way: just above 0.15,
+  `tilt(Normal(), 0.15 => -12.0)` had its quantile `-Inf`. `cquantile` is computed from the upper
+  tail itself; through the quantile at `1 - u`, it lost the last digits of `u` next to a target.
+  Sampling inverts the quantile in intervals the baseline rarely visits, and gains the same
+  (`docs/method/implementation.md`, §4.3).
 - **An `EvaluationDesign` built from masses no longer loses cross moments to underflow.** A
   term of `C` came from the product of two masses, which underflowed to zero and was dropped.
   A component with a mass of 1e-200 where the reference has none had an ESS of 1 instead of 0,
