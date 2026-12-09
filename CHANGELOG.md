@@ -78,7 +78,10 @@ code written for the one before.
   model distances, and ratios far apart put an outer pair inside an inner one: from increasing
   inputs it returned `[-0.2, -0.9, 0.0, 0.9, 0.2]`, with nothing said. The error names the
   positions where the converted percentiles cross and the ratio of each pair. Inputs that are
-  not finite and strictly increasing, and a shift that is not finite, are refused too.
+  not finite and strictly increasing, and a shift that is not finite, are refused too. The
+  conversion is computed in Float64 whatever the type of the inputs (in Int8, 90 + 110
+  overflowed, and the conversion of `[90, 100, 110]` by equal model quantiles was refused as
+  crossed), and a result that overflows is refused rather than returned as `[NaN, 0.0, NaN]`.
 - **The documentation no longer calls the EMR the error rate of the best classifier.** It is
   the expected posterior probability of the wrong density, the error rate of a classifier that
   assigns a draw to each density with its posterior probability, which [P] calls the optimal
