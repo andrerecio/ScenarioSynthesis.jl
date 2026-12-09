@@ -918,4 +918,17 @@ end
     sampled = discretize(reference, [Normal(), Normal(0.5, 1), Normal()], MonteCarlo(2000; rng = StableRNG(2)))
     @test names(redundant(sampled)) == [(1, 3)]
     @test redundant(sampled; atol = 0.5)[2].emr ≈ emr(Normal(), Normal(0.5, 1)) atol = 0.02
+    # Copies in a design of a lower precision are found, as `emr` finds 0.5. In Float16 the
+    # product of two masses of 1/8192 is below the smallest number, and two such columns gave an
+    # EMR of 0; identical random columns gave 0.4964 at 1000 nodes (not found) and 0.50015 at 100,
+    # from the rounding of each term and of the column sums.
+    masses = fill(Float16(1 / 8192), 8192)
+    copies = EvaluationDesign(eachindex(masses), masses, hcat(masses, masses))
+    @test only(redundant(copies)) == (first = 1, second = 2, emr = 0.5)
+    @test emr(copies, 1) == 0.5
+    rng = StableRNG(3)
+    for T in (Float16, Float32), n in (100, 1000)
+        w = T.(rand(rng, n) ./ (n / 2))
+        @test only(redundant(EvaluationDesign(1:n, w, hcat(w, w)))).emr ≈ 0.5 atol = 1e-12
+    end
 end

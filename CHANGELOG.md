@@ -49,6 +49,12 @@ code written for the one before.
   now says. Designs that `discretize` builds in Float64 change by rounding only: `MonteCarlo`
   gives the reference mass at every draw, and quadrature computes `C` itself
   (`docs/method/implementation.md`, §4.4).
+- **`redundant` finds copies in a design of a lower precision.** It computed the EMR of each
+  pair in the design's type. In Float16 the product of two masses of 1/8192 rounds to zero:
+  two identical columns of them had an EMR of 0 and were not reported, while `emr` gave 0.5 for
+  the same masses. Identical random columns had 0.4964 at 1000 nodes, from the rounding of each
+  term and of the stored column sums. The EMR of a pair is now computed in Float64 at least,
+  from column sums formed in that precision (`docs/method/implementation.md`, §4.3).
 - **A tilt on percentiles of a Student-t or a skew-t has its baseline's moments, however close
   to the edge.** Existence was decided by a numerical test with a margin, which took a tail
   index within 1e-6 of the order for the order itself: `var(tilt(TDist(2.0000005), 0.5 => 0.0))`,

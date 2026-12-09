@@ -437,8 +437,11 @@ jumps and quantiles.
   one half, maximum above, median at one half. In `synthesize`, `backstop` may also be `false`
   or a distribution of the user's. A backstop that copies a scenario is kept, with a warning.
 - `redundant` measures the EMR between two components (§6.4, (6.8)–(6.9)) from the columns of a
-  design; before a synthesis the design is built against the equal-weight mixture of the
-  components. The printed result of `synthesize` names the pairs within $10^{-6}$ of 0.5.
+  design, each scaled by its sum, both in Float64 at least. In the design's type a Float16
+  design lost its copies: two identical columns of 8192 masses of 1/8192 gave 0, each product of
+  two masses rounding to zero, and identical random columns 0.4964. Before a synthesis the design
+  is built against the equal-weight mixture of the components. The printed result of
+  `synthesize` names the pairs within $10^{-6}$ of 0.5.
   Nothing is dropped.
 
 ### 4.4 Evaluation design (C5)
