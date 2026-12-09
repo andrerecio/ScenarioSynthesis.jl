@@ -50,6 +50,14 @@ end
     @test ess(raw, 1) ≈ mean(ratios[:, 1])^2 / mean(abs2, ratios[:, 1]) rtol = 1e-12
     # The effective sample size does not depend on the normalisation.
     @test ess(raw, 1) ≈ ess(design, 1) rtol = 1e-12
+
+    # The estimate of the EMR is at most 0.5 on every sample with normalised weights, as the rate
+    # itself is. Without normalisation each draw adds a number between 0 and 1, and a small sample
+    # can give more: two draws below 0.5 give 2/3 for Uniform(0, 0.5) against Uniform(0, 1).
+    @test all(seed -> emr(discretize(p, [f1, f2], MonteCarlo(3; rng = StableRNG(seed))), [0.5, 0.5]) <= 0.5, 1:200)
+    seed = findfirst(s -> all(<(0.5), rand(StableRNG(s), Uniform(0, 1), 2)), 1:100)
+    small = discretize(Uniform(0, 1), [Uniform(0, 0.5)], MonteCarlo(2; rng = StableRNG(seed), normalize = false))
+    @test emr(small, 1) ≈ 2 / 3 rtol = 1e-15
 end
 
 @testitem "Monte Carlo: agreement with quadrature" tags = [:montecarlo, :evaluation] setup = [MonteCarloSetup] begin

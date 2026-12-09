@@ -89,6 +89,12 @@ code written for the one before.
   between half the EMR and the EMR: for `Normal(0, 1)` and `Normal(1, 1)` the EMR is 0.398 and
   the smallest error rate 0.309. Methodology §3.1, the `emr` docstring, the README and the
   site's front page are corrected; the measure and the weights are unchanged.
+- **The documentation of `MonteCarlo` says when the error of the EMR falls as 1/√n.** It gave
+  the standard deviation of the estimate as infinite for a component with heavier tails than the
+  reference. With normalised weights, the default, the estimate lies between 0 and 0.5 on every
+  sample; what fails there is the rate 1/√n, which needs a positive effective sample size.
+  Without normalisation the estimate is not bounded by 0.5, and a small sample can exceed it:
+  two draws below 0.5 give 2/3 for `Uniform(0, 0.5)` against `Uniform(0, 1)`.
 - **The documentation of `redundant` says how the constraint on the baseline splits a copy of
   it.** It said that the posterior mode splits the weight of two redundant components evenly,
   and that the maximum-likelihood weights determine only their sum. When the constraint holds

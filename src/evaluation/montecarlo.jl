@@ -8,13 +8,19 @@ weights for the components: the method of the paper, and a method for [`discreti
 
 Every draw is a node with base probability `1/n`, and component `j` has weight proportional to
 `p_j(y) / p(y)` on it. The expected misclassification rate and the effective sample size computed
-on such a design are the sample estimators of the paper, with sampling error of order `1/√n`.
-On the expected misclassification rate its standard deviation is at most `5e-4` at `n = 10^6`
-with weights that are not normalised (each draw contributes a number between 0 and 1);
-normalised, as by default, it grows as the effective sample size of the component falls: about
-0.002 for a component with an effective sample size of 0.8% (a scenario of the paper's Table 5),
-and infinite for one heavier-tailed than the reference. [`Quadrature`](@ref), the default for one variable and for two on a Gaussian copula,
-has no sampling error.
+on such a design are the sample estimators of the paper.
+
+With normalised weights, the default, the estimate of the expected misclassification rate lies
+between 0 and 0.5 on every sample, as the rate itself does. Its error falls as `1/√n` only for a
+component with a positive effective sample size (`∫ p_j² / p` finite), and is larger the smaller
+that size: a standard deviation of about 0.002 at `n = 10^6` for an effective sample size of
+0.8% (a scenario of the paper's Table 5). For a component heavier-tailed than the reference,
+whose effective sample size is 0, it falls more slowly than `1/√n`. With weights that are not
+normalised each draw contributes a number between 0 and 1, so that the standard deviation is at
+most `0.5 / √n`, `5e-4` at `n = 10^6`; but the estimate is not bounded by 0.5, and a small sample
+can exceed it: two draws below 0.5 give 2/3 for `Uniform(0, 0.5)` against `Uniform(0, 1)`.
+[`Quadrature`](@ref), the default for one variable and for two on a Gaussian copula, has no
+sampling error.
 
 # Keywords
 
