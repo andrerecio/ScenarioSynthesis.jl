@@ -256,7 +256,17 @@ not do. Times are on Apple silicon, one thread.
   targets, and every tolerance is relative to their spread. Taken in the units given, the
   tolerances were absolute: a shape of 3 came out 0, with a residual of 0.118 spreads, once the
   targets were $3\times10^{9}$ spreads from the origin or their spread was below $10^{-10}$; at a
-  spread of $10^{-9}$ the search stopped early on the floor of its sum of squares.
+  spread of $10^{-9}$ the search stopped early on the floor of its sum of squares. A single
+  percentile has no spread. At most one parameter is then free, and the unit is the fixed
+  scale or, with the scale free, the distance of the percentile from the fixed location; with a
+  unit of 1, a shape of 3 came out 0 at a scale of $10^{-11}$ (2.99996 at $10^{-8}$), and a
+  scale of $10^{-11}$ was reported on its bound.
+- **Residuals** are those of the distribution returned, whose location and scale are rounded
+  on the way back, formed as $(q-\xi)-\omega z$: scaled back from the search, they reported an
+  rmse of $1.7\times10^{-7}$ for the $8.5\times10^{-7}$ of the distribution, with targets near
+  $10^{10}$. `fitted` are its quantiles. The rmse is their norm over $\sqrt{m}$, scaled so that it
+  neither underflows nor overflows. Squared one by one, residuals of $10^{-201}$ gave 0 and
+  residuals of $10^{199}$ gave `Inf`, which also made `dof_interval` the whole grid.
 - **Symmetry.** Near $\alpha=0$ the shape acts like a shift of location, so symmetric
   percentiles are fitted by any $|\alpha|\lesssim10^{-5}$. When $\alpha=0$ fits as well (to
   $10^{-10}$ of the spread, or to the rounding of the targets) it is returned: the Dec-2007

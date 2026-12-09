@@ -17,7 +17,15 @@ code written for the one before.
   Its tolerances were absolute. A shape of 3 came out 0, with a residual of 0.118 spreads and
   nothing said, once the percentiles were 3e9 spreads from the origin or their spread was below
   1e-10; at a spread of 1e-9 the search stopped early. It now runs on the percentiles measured
-  from the middle one in units of their spread (`docs/method/implementation.md`, §4.2).
+  from the middle one in units of their spread. A single percentile, which has no spread, is
+  measured in units of the fixed scale, or of its distance from the fixed location: in units of
+  1, a shape of 3 came out 0 at a scale of 1e-11, and a fitted scale of 1e-11 was reported on its
+  bound (`docs/method/implementation.md`, §4.2). The residuals, the fitted percentiles and
+  `rmse` are those of the distribution returned. They were those of the search, before its
+  location and scale were rounded back to the units given: an `rmse` of 1.7e-7 for the 8.5e-7
+  of the distribution, with percentiles near 1e10. The `rmse` neither underflows nor overflows
+  where the residuals do not: with percentiles in units of 1e-200 it was 0, and in units of
+  1e200 `Inf`, which also made `dof_interval` the whole grid.
 - **The quantile of a `PercentileTilt` is no longer `Inf` just below a finite target.** Between
   two targets it inverted the baseline's probability below the point, which next to an upper
   target far in the tail rounds to 1: `quantile(tilt(Normal(), [0.15, 0.85] => [0.0, 12.0]),

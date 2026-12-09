@@ -13,7 +13,11 @@ Result of [`fit_skewt`](@ref).
 
 - `distribution`: the fitted [`SkewT`](@ref).
 - `probs`, `targets`: the percentiles that were given.
-- `fitted`: the same percentiles of the fitted distribution; `residuals = targets - fitted`.
+- `fitted`: the same percentiles of the fitted distribution.
+- `residuals`: `targets - fitted`, those of the fitted distribution as returned, computed as
+  `(targets - location) - scale * z` with `z` the percentiles of the standardised skew-t: where
+  the targets are far from the origin this is more accurate than the difference of the two
+  vectors, which carries the rounding of `fitted`.
 - `rmse`: root-mean-square residual.
 - `fixed`: names of the parameters that were held fixed.
 - `at_bound`: names of the free parameters that ended on a bound.
@@ -249,7 +253,7 @@ function fit_skewt(probs, quantiles; fixed::NamedTuple = (;), lower::NamedTuple 
     # their spread was below 1e-10, and at a spread of 1e-9 the search stopped on the absolute
     # floor of its sum of squares.
     centre = q[(m + 1) ÷ 2]
-    spread = m > 1 ? q[end] - q[1] : 1.0
+    spread = m > 1 ? q[end] - q[1] : _single_unit(q[1], held)
     qs = (q .- centre) ./ spread
     ξfixed = haskey(held, :location) ? (held.location - centre) / spread : NaN
     ωfixed = haskey(held, :scale) ? held.scale / spread : NaN
@@ -341,8 +345,18 @@ function fit_skewt(probs, quantiles; fixed::NamedTuple = (;), lower::NamedTuple 
     # one on a bound of the search on the bound that was given.
     ξ = haskey(held, :location) ? held.location : clamp(centre + spread * ξs, lo.location, hi.location)
     ω = haskey(held, :scale) ? held.scale : clamp(spread * ωs, lo.scale, hi.scale)
-    residuals = spread .* rs
-    rmse = sqrt(sum(abs2, residuals) / m)
+    # The residuals and the fitted percentiles are those of the distribution returned, whose
+    # location and scale are rounded on the way back: those of the search, scaled back, differed
+    # from them (an rmse of 1.7e-7 reported for 8.5e-7, with targets near 1e10). Formed as
+    # (q - ξ) - ω z, which loses nothing where q - ξ is exact, rather than as q minus the
+    # quantile ξ + ω z, which adds the rounding of the sum.
+    z = standardised(α, ν)
+    residuals = (q .- ξ) .- ω .* z
+    fitted = [quantile(SkewT(ξ, ω, α, ν), p) for p in τ]
+    # A scaled norm, which neither underflows nor overflows where the residuals do not. Squared
+    # one by one, residuals of 1e-201 gave an rmse of 0, and residuals of 1e199 one of Inf,
+    # which also put every degree of freedom of the profile within the tolerance of the best fit.
+    rmse = norm(residuals) / sqrt(m)
     at_bound = Symbol[]
     near(value, bound) = value == bound || (isfinite(bound) && abs(value - bound) <= 1.0e-9 * (1 + abs(bound)))
     # Location and scale are compared with their bounds in the units of the search, in which a
@@ -359,6 +373,17 @@ function fit_skewt(probs, quantiles; fixed::NamedTuple = (;), lower::NamedTuple 
     # Tealbook reference of December 2018 at 0.005: rmse 0.0268 at 50, 0.0286 at 30).
     good = findall(<=(rmse <= tolerance ? tolerance : rmse + tolerance), profile.rmse)
     interval = isempty(good) ? (ν, ν) : extrema(vcat(profile.dof[good], ν))
-    return SkewTFit(SkewT(ξ, ω, α, ν), τ, q, q .- residuals, residuals, rmse, collect(keys(held)),
+    return SkewTFit(SkewT(ξ, ω, α, ν), τ, q, fitted, residuals, rmse, collect(keys(held)),
                     at_bound, profile, interval, converged)
+end
+
+# The unit of the search for a single percentile, which has no spread. Then at most one parameter
+# is free: the unit is the fixed scale or, with the scale free and everything else fixed, the
+# distance of the percentile from the location (1 if they coincide, where no positive scale fits
+# and the search is refused anyway). With a unit of 1 the fit depended on the units given: a
+# shape of 3 came out 0 at a scale of 1e-11, and a scale of 1e-11 was reported on its bound.
+function _single_unit(q::Float64, held::NamedTuple)
+    haskey(held, :scale) && return held.scale
+    distance = haskey(held, :location) ? abs(q - held.location) : 0.0
+    return 0 < distance < Inf ? distance : 1.0
 end

@@ -57,6 +57,47 @@ end
     for (offset, unit) in ((1e10, 1.0), (0.0, 1e-12), (0.0, 1e12))
         @test fit_skewt(probs, offset .+ unit .* symmetric; fixed = (dof = 5,)).distribution.α == 0
     end
+    # The residuals, the fitted percentiles and the rmse are those of the distribution returned.
+    # Those of the search, scaled back, missed the rounding of its location: an rmse of 1.7e-7
+    # was reported at 1e10 for the 8.5e-7 of the distribution.
+    for offset in (1e10, -1e10, 0.0)
+        targets = offset .+ q
+        fit = fit_skewt(probs, targets; fixed = (dof = 5,))
+        d = fit.distribution
+        z = quantile.(SkewT(0.0, 1.0, d.α, d.ν), probs)
+        @test fit.residuals == (targets .- d.ξ) .- d.ω .* z
+        @test fit.fitted == quantile.(d, probs)
+        @test fit.rmse ≈ sqrt(sum(abs2, fit.residuals) / 5) rtol = 1e-15
+        @test maximum(abs, fit.residuals .- (targets .- fit.fitted)) <= 2 * eps(maximum(abs, targets))
+    end
+    # One percentile has no spread. The unit of the search is then the fixed scale, or, with the
+    # scale free, the distance of the percentile from the fixed location. With a unit of 1 a
+    # shape of 3 came out 0 at a scale of 1e-11 (from 2.99996 at 1e-8), and a scale of 1e-11 was
+    # reported on its bound.
+    for s in (1e-11, 1e-8, 1.0, 1e11)
+        target = median(SkewT(0.0, s, 3.0, 5.0))
+        fit = fit_skewt([0.5], [target]; fixed = (location = 0, scale = s, dof = 5))
+        @test fit.distribution.α ≈ 3 rtol = 1e-8
+        @test abs(fit.residuals[1]) <= 1e-10 * s
+        @test isempty(fit.at_bound)
+        free = fit_skewt([0.75], [quantile(SkewT(0.0, 1.0, 0.0, 5.0), 0.75) * s];
+                         fixed = (location = 0, shape = 0, dof = 5))
+        @test free.distribution.ω ≈ s rtol = 1e-12
+        @test isempty(free.at_bound)
+    end
+    # The rmse in any units. Squared one by one, residuals of 1e-201 gave an rmse of 0, and
+    # residuals of 1e199 one of Inf, which also put every degree of freedom of the profile within
+    # the tolerance of the best fit: an interval of (1, 50) where at unit scale it is (5, 6).
+    standard = fit_skewt(probs, q)
+    for s in (1e-200, 1e200)
+        held = fit_skewt([0.25, 0.5, 0.75], s .* [-1.0, 0.1, 1.0];
+                         fixed = (location = 0.0, scale = s, shape = 0.0, dof = 5.0))
+        @test held.rmse ≈ s * sqrt(sum(abs2, held.residuals ./ s) / 3) rtol = 1e-15
+        @test held.rmse / s ≈ 0.230506805903534 rtol = 1e-13
+        free = fit_skewt(probs, s .* q; tolerance = 0.005 * s)
+        @test free.rmse <= 1e-13 * s
+        @test all(isapprox.(free.dof_interval, standard.dof_interval; rtol = 1e-9))
+    end
     # A parameter held fixed comes back as it was given.
     targets = [0.15, 0.5, 0.85] => [1.2, 2.4, 3.9]
     @test fit_skewt(targets; fixed = (location = 2.4, shape = 0, dof = 50)).distribution.ξ == 2.4
