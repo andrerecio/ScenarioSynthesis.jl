@@ -330,14 +330,15 @@ end
     # predicted for releasing a tie NaN (infinity times their zero step), so a tie was kept that
     # costs 7.7e-11 in log π. The baseline is component 6, a near copy of the fifth (1.2e-7
     # apart in L1); the fifth was tied with it. The posterior mode with epsilon = 1e-15 is a
-    # feasible point, and its log π a lower bound on the optimum.
+    # feasible point, and its log π a lower bound on the optimum. (A prior that weak cannot split
+    # the weight of the fifth and the sixth, and the search says that it is not unique.)
     copies = with_logger(NullLogger()) do
         discretize(mixed, [Normal(-0.5, 1), Normal(-0.4999165571473465, 0.999914482277993),
                            Normal(-40.66135202371547, 1.0002545713471647), Normal(-40.66133272695728, 1.0),
                            Normal(0.3, 1.0), Normal(0.29999999359902085, 0.9999998781438534)])
     end
     untied = with_logger(() -> synthesis_weights(copies; epsilon = 0, baseline = 6), NullLogger())
-    lower = synthesis_weights(copies; epsilon = 1e-15, baseline = 6)
+    lower = with_logger(() -> synthesis_weights(copies; epsilon = 1e-15, baseline = 6), NullLogger())
     @test untied.converged
     @test log(untied.emr) >= log(lower.emr) - 1e-12
 
@@ -374,6 +375,65 @@ end
     mode = synthesis_weights(design; modal_baseline = false)
     @test mode.converged && mode.unique
     @test mode.weights[2] ≈ mode.weights[4] rtol = 1e-9
+
+    # Linearly dependent components, one of them at zero with a zero multiplier: mixtures of two
+    # uniforms with weights 0.1, 0.2 and 0.9 on the first, against a reference with 0.11. The
+    # weights [0.9, 0.1, 0] and [0.9875, 0, 0.0125] reproduce the reference, and so does every
+    # point between them. The result called the first unique: the test looked at the final face
+    # only, which leaves out the components at zero.
+    halves(t) = MixtureModel([Uniform(0, 1), Uniform(1, 2)], [t, 1 - t])
+    for modal in (true, false), order in ([0.2, 0.9], [0.9, 0.2])
+        dependent = discretize(halves(0.11), halves.([0.1; order]))
+        found = @test_logs (:warn, r"linearly dependent") synthesis_weights(dependent; epsilon = 0, modal_baseline = modal)
+        @test found.converged && !found.unique
+        @test found.emr ≈ 0.5 atol = 1e-12
+        @test emr(dependent, [0.9875; order == [0.2, 0.9] ? [0.0, 0.0125] : [0.0125, 0.0]]) ≈ 0.5 atol = 1e-12
+        @test synthesis_weights(dependent; modal_baseline = modal).unique
+    end
+    # Dependent components can have unique weights: a reference at an end of that segment.
+    vertex = discretize(halves(0.1), halves.([0.1, 0.2, 0.9]))
+    at_end = @test_logs synthesis_weights(vertex; epsilon = 0)
+    @test at_end.unique && within(at_end.weights, [1.0, 0.0, 0.0], 1e-9)
+    # Rounded to a lower precision, the masses are dependent only to their rounding. With the
+    # tolerances of the search, a multiplier of 3.3e-8 at zero in Float32 called the weights
+    # unique, and in Float16 a curvature of 7.6e-8 along the segment of optima.
+    segment = discretize(halves(0.11), halves.([0.1, 0.2, 0.9]))
+    for T in (Float16, Float32), modal in (true, false)
+        rounded = EvaluationDesign(segment.nodes, T.(segment.β), T.(segment.M))
+        rounded_mle = @test_logs (:warn, r"linearly dependent") synthesis_weights(rounded; epsilon = 0,
+                                                                                   modal_baseline = modal)
+        @test rounded_mle.converged && !rounded_mle.unique
+        @test synthesis_weights(rounded; modal_baseline = modal).unique
+    end
+    # Many copies at zero: ten pairs, 21 components, where the baseline alone reproduces the
+    # reference and every other component takes mass from the last node. The weights are unique.
+    # The test tried the edges of the cone of allowed steps one by one, 167,960 of them, and
+    # beyond 10⁵ answered without looking that they were not. So too seven triplets, 22
+    # components. A copy of the baseline more can take weight from it, and then they are not.
+    for (groups, per) in ((10, 2), (7, 3))
+        n = groups + 6
+        flat = fill(1 / n, n)
+        M = repeat(flat, 1, groups * per + 1)
+        for g in 1:groups, k in (per * (g - 1) + 2):(per * g + 1)
+            M[g, k] += 1 / (2n)
+            M[end, k] -= 1 / (2n)
+        end
+        fit = @test_logs synthesis_weights(EvaluationDesign(1:n, flat, M); epsilon = 0)
+        @test fit.converged && fit.unique
+        @test fit.weights[1] == 1
+        @test fit.emr ≈ 0.5 atol = 1e-15
+        copied = @test_logs (:warn, r"linearly dependent") synthesis_weights(EvaluationDesign(1:n, flat, hcat(M, flat));
+                                                                             epsilon = 0)
+        @test copied.converged && !copied.unique
+    end
+    # The test for a step of the allowed signs, on its own. A ray held by two opposite rows is a
+    # step whichever way rounding tips them, an orthant holds one, and rows that close every way
+    # out of the origin leave none.
+    has_direction = ScenarioSynthesis._has_direction
+    @test all(δ -> has_direction([1.0 0.0; -1.0 δ; 0.0 1.0]), (-1e-16, 0.0, 1e-16))
+    @test has_direction([1.0 0.0; 0.0 1.0])
+    @test !has_direction([1.0 0.0; 0.0 1.0; -1.0 -1.0])
+    @test !has_direction([1.0 0.0; -1.0 0.0; 0.0 1.0; 0.0 -1.0])
 
     # A component that puts no mass on the nodes is given none, and adds nothing.
     rng = StableRNG(3)

@@ -321,8 +321,9 @@ The Hessian is $-2$ times a positively weighted average of rank-one matrices; it
 negative definite (for continuous $y$, or discrete $y$ with at least $J+2$ support points), provided
 the $p_j$ are linearly independent. So maximising $\pi_{pf}$ over the simplex is a convex problem with
 a unique solution; the prior penalty and the constraint (4.3) preserve this. **The optimum is unique**
-for every $\epsilon\ge 0$ (for $\epsilon=0$ uniqueness needs linear independence of the components —
-see [§6.4](#64-redundant-scenarios)).
+for every $\epsilon\ge 0$ (for $\epsilon=0$ linear independence of the components guarantees it;
+dependent components can have a continuum of optima, though not always — see
+[§6.4](#64-redundant-scenarios)).
 
 *(Own derivation.)* The derivatives of the objective (4.2), needed by a Newton or interior-point
 solver, are

@@ -586,8 +586,35 @@ zeros, without a barrier parameter.
   tried, and a refused release does not reset the count of steps taken without help from the
   objective.
 - **Linear dependence.** If the reduced Hessian is singular (duplicated scenarios with
-  $\epsilon=0$) a ridge is added, the result carries `unique = false`, and a warning is issued.
-  With $\epsilon>0$ duplicates get equal weights and the solution is unique.
+  $\epsilon=0$) a ridge is added to the Newton step. With $\epsilon>0$ duplicates get equal
+  weights and the solution is unique.
+- **Uniqueness**, decided at the end. With $\epsilon=0$ the gradient is orthogonal to every step
+  that keeps the mixture, so by the first-order conditions such a step changes no weight that a
+  constraint holds with a positive multiplier. It moves the free weights, the baseline with the
+  components tied to it by such a multiplier and, where the multiplier is zero, a component at
+  zero (up only) or one tied with the baseline (not above it). The weights are unique unless the
+  null space of the scaled Hessian on those coordinates, among steps that sum to zero (smallest
+  eigenvalue at most $10^{-11}$), holds a step of the allowed signs. For each of its $k$
+  coordinates and each sign, whether a step with that coordinate at least 1 (or at most $-1$)
+  keeps every sign to within $1.5\times10^{-8}$ is a least-distance problem, solved by nonnegative
+  least squares (Lawson and Hanson, 1974, ch. 23): $2k$ small problems, and no limit on the
+  number of components. The edges of the cone that the signs cut out, tried one by one, were
+  $\binom{q}{k-1}$ for $q$ signs, and beyond $10^5$ of them the test answered without looking
+  that the weights were not unique: ten pairs of copies at zero, 21 components, where the
+  baseline alone reproduces the reference. If there is such a step, `unique = false`, with a
+  warning. The final face alone, without the components at zero, called
+  a continuum of optima unique: mixtures of two uniforms with weights 0.1, 0.2 and 0.9 on the
+  first, against a reference with 0.11, gave $(0.9,0.1,0)$ with `unique` true, where
+  $(0.9875,0,0.0125)$ and every point between do as well. Linearly dependent components can have
+  unique weights: a copy of the baseline at zero while a component is tied with the baseline
+  (methodology §6.4), or a reference that a single point of the simplex reproduces (against the
+  mixture with 0.1, the weights $(1,0,0)$ above). With $\epsilon>0$ the test is the same, and the
+  prior makes the Hessian definite unless it is too weak to be resolved: with
+  $\epsilon=10^{-15}$, the split between the baseline and a near copy of it is not. For a design
+  in a lower precision, with rounding unit $u$, the two tolerances are at least $16u$ and
+  $(16u)^2$: rounded to Float32, the mixtures above had a multiplier of $3.3\times10^{-8}$ at
+  zero, and rounded to Float16 a curvature of $7.6\times10^{-8}$ along the segment of optima,
+  and with the tolerances of the search alone both were called unique.
 - **Underflow.** Where $\beta_i+F_i$ is below $\sqrt{\texttt{floatmin}}$ the Hessian term is
   formed from factors that cannot overflow (§8.3). In the Newton direction the step of the
   block with the largest terms is taken from the others through the sum constraint: for a

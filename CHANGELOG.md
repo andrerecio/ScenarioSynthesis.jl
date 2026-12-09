@@ -55,6 +55,15 @@ code written for the one before.
   the same masses. Identical random columns had 0.4964 at 1000 nodes, from the rounding of each
   term and of the stored column sums. The EMR of a pair is now computed in Float64 at least,
   from column sums formed in that precision (`docs/method/implementation.md`, §4.3).
+- **`synthesis_weights` no longer calls maximum-likelihood weights unique where other weights do
+  as well.** It looked for steps that keep the mixture among the free weights only, and a
+  component at zero can take weight along such a step: mixtures of two uniforms with 0.1, 0.2
+  and 0.9 on the first, against a reference with 0.11, gave `[0.9, 0.1, 0]` with `unique = true`
+  and no warning, where `[0.9875, 0, 0.0125]` and every point between do as well. The test now
+  includes the components at zero and those tied with the baseline whose multipliers are zero,
+  with the signs the constraints allow (`docs/method/implementation.md`, §4.5). Linearly
+  dependent components whose weights the constraints still determine are reported unique, and a
+  design in a precision below Float64 is judged to the rounding of its masses.
 - **A tilt on percentiles of a Student-t or a skew-t has its baseline's moments, however close
   to the edge.** Existence was decided by a numerical test with a margin, which took a tail
   index within 1e-6 of the order for the order itself: `var(tilt(TDist(2.0000005), 0.5 => 0.0))`,
