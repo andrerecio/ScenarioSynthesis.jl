@@ -119,6 +119,15 @@ end
     skewed = SkewT(0.5, 1.3, 3.0, 2 + 1e-10)
     @test var(unchanged(skewed)) ≈ var(skewed) rtol = 1e-10
     @test isfinite(var(tilt(unchanged(TDist(2.0000005)), 0.15 => -2.0)))          # a tilt of a tilt
+    # Moved, stretched or turned round, a Student-t keeps its index. Its affine wrapper fell
+    # through to the numerical test: the variance of 2 * TDist(2.0000005), unchanged, was Inf.
+    nu = 2.0000005
+    for (d, v) in ((2.0 * TDist(nu), 4nu / (nu - 2)), (-2.0 * TDist(nu), 4nu / (nu - 2)),
+                   (TDist(nu) + 1.0, nu / (nu - 2)), (3.0 * TDist(2 + 1e-10) - 1.0, 9 * var(TDist(2 + 1e-10))))
+        @test var(unchanged(d)) ≈ v rtol = 1e-10
+    end
+    @test var(unchanged(2.0 * TDist(2.0))) == Inf && isnan(var(unchanged(2.0 * TDist(1.0))))
+    @test var(unchanged(2.0 * skewed)) ≈ 4 * var(skewed) rtol = 1e-10
     # The degrees of freedom fitted to the December 2018 reference of the paper are 3.04: its
     # skewness exists, barely.
     reference = SkewT(2.457619817930039, 1.268711285269523, -0.3267317924441769, 3.0372454459858296)

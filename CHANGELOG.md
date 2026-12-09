@@ -68,10 +68,11 @@ code written for the one before.
   to the edge.** Existence was decided by a numerical test with a margin, which took a tail
   index within 1e-6 of the order for the order itself: `var(tilt(TDist(2.0000005), 0.5 => 0.0))`,
   of a tilt that leaves the distribution unchanged, was `Inf` instead of 4,000,001. It now
-  follows from the degrees of freedom of the baseline, and so does the rate at which the tail
-  beyond 1e140 is added, which was read off the integrand and lost digits near the edge (1e-4 of
-  the variance at 2 + 1e-10 degrees of freedom). Other baselines, and tilts on scores, are
-  examined numerically as before (`docs/method/implementation.md`, §4.3).
+  follows from the degrees of freedom of the baseline, also through an affine map
+  (`2 * TDist(ν)`, `TDist(ν) + 1`), and so does the rate at which the tail beyond 1e140 is
+  added, which was read off the integrand and lost digits near the edge (1e-4 of the variance at
+  2 + 1e-10 degrees of freedom). Other baselines, and tilts on scores, are examined numerically
+  as before (`docs/method/implementation.md`, §4.3).
 - **`RisksAndUncertainty.core_pce_percentiles` refuses inputs that are not quantiles and
   results that are not increasing.** Each pair of percentiles is scaled by its own ratio of
   model distances, and ratios far apart put an outer pair inside an inner one: from increasing

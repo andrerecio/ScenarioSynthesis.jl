@@ -410,7 +410,9 @@ jumps and quantiles.
 
 - A tilt on percentiles is its baseline times a constant in each outer interval, and has the
   baseline's tail index. For a Student-$t$ or a skew-$t$ baseline the index is the degrees of
-  freedom, and the moments of lower order exist. Otherwise existence is decided by the tail of
+  freedom, and the moments of lower order exist; an affine map of one (`2 * TDist(ν)`,
+  Distributions' `LocationScale`) keeps the index, which, looked for numerically, gave the
+  variance of $2t_{2.0000005}$ as `Inf`. Otherwise existence is decided by the tail of
   the density times the power, with a margin that takes an index within $10^{-6}$ of the order
   for the order itself: so decided, the variance of a tilt that left a Student-$t$ with
   2.0000005 degrees of freedom unchanged was `Inf`. A moment that does not exist is `NaN`, or

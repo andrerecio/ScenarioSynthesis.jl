@@ -34,11 +34,15 @@ end
 
 # The tail index of a density that falls like |y|^-(index + 1) in both infinite tails, where the
 # type says what it is: the moments of order k < index exist and no others. A tilt on percentiles
-# is its baseline times a constant in each outer interval, and has the baseline's index. `nothing`
+# is its baseline times a constant in each outer interval, and has the baseline's index; an
+# affine map of a distribution (`2 * TDist(ν)`, `TDist(ν) + 1`, which Distributions prints as
+# `LocationScale`) moves and stretches its tails and keeps theirs. Without the second, a tilt of
+# 2 * TDist(2.0000005) that left it unchanged had a variance of Inf for 16,000,004. `nothing`
 # where the type does not say, and the tails are then examined numerically.
 _tail_index(d) = nothing
 _tail_index(d::Union{Distributions.TDist,SkewT}) = Float64(d.ν)
 _tail_index(d::PercentileTilt) = _tail_index(d.baseline)
+_tail_index(d::Distributions.AffineDistribution) = _tail_index(d.ρ)
 
 # Whether the moment of order k exists. From the tail index where it is known: the margin of the
 # numerical test cannot tell an index just above k from k itself, and the variance of a tilt that
