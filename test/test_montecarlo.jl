@@ -50,6 +50,14 @@ end
     @test ess(raw, 1) ≈ mean(ratios[:, 1])^2 / mean(abs2, ratios[:, 1]) rtol = 1e-12
     # The effective sample size does not depend on the normalisation.
     @test ess(raw, 1) ≈ ess(design, 1) rtol = 1e-12
+
+    # The estimate of the EMR is at most 0.5 on every sample with normalised weights, as the rate
+    # itself is. Without normalisation each draw adds a number between 0 and 1, and a small sample
+    # can give more: two draws below 0.5 give 2/3 for Uniform(0, 0.5) against Uniform(0, 1).
+    @test all(seed -> emr(discretize(p, [f1, f2], MonteCarlo(3; rng = StableRNG(seed))), [0.5, 0.5]) <= 0.5, 1:200)
+    seed = findfirst(s -> all(<(0.5), rand(StableRNG(s), Uniform(0, 1), 2)), 1:100)
+    small = discretize(Uniform(0, 1), [Uniform(0, 0.5)], MonteCarlo(2; rng = StableRNG(seed), normalize = false))
+    @test emr(small, 1) ≈ 2 / 3 rtol = 1e-15
 end
 
 @testitem "Monte Carlo: agreement with quadrature" tags = [:montecarlo, :evaluation] setup = [MonteCarloSetup] begin
@@ -329,4 +337,17 @@ end
     end
     @test Core.eval(replication, :(agreement([0.4 1.3 2.5 28.7 62.6 0.41 0.31 0.27],
                                              [0.35 1.36 2.61 28.7 62.6 0.41 0.31 0.27]))) == [6, 1, 1]
+
+    # A sample with no draw where a target puts probability cannot be tilted to it: an error that
+    # names the interval. The factor of the interval was Inf, and on these 50 draws a scenario
+    # with a median of -3 came out with a median of +0.14, an ET% of 0 and 0.375 of the
+    # maximum-likelihood weights; a reference draw in such an interval stopped the design.
+    using StableRNGs
+    @test_throws "none of the 50 baseline draws is at or below -3.0" Core.eval(replication, :(
+        authors_procedure((reference = Normal(), baseline = Normal(), medians = [-3.0], band = false);
+                          n = 50, rng = $(StableRNG(1)))))
+    @test_throws "is in (0.0, 2.0]" Core.eval(replication, :(sample_tilt([-1.0, 3.0], [0.25, 0.75], [0.0, 2.0])))
+    @test_throws "is above 0.0" Core.eval(replication, :(sample_tilt([-1.0], [0.5], [0.0])))
+    factor, tilting_ess = Core.eval(replication, :(sample_tilt([-1.0, 1.0, 3.0, 5.0], [0.5], [2.0])))
+    @test factor == [1.0, 1.0] && tilting_ess == 1.0
 end

@@ -1,22 +1,26 @@
 # Scenarios that cannot be told apart: docs/method/methodology.md §6.4.
 
-# EMR between components j and k of a design, each scaled to unit mass: 0.5 when they coincide.
-function _pair_emr(design::EvaluationDesign, j::Int, k::Int)
-    M, mass = design.M, design.mass
-    total = 0.0
+# EMR between components j and k of a design, each scaled to unit mass by its sum in `sums`: 0.5
+# when they coincide. Computed in Float64 at least, from sums formed in that precision, with each
+# term as in `_emr`. In the design's type, a Float16 design lost its copies: the product of two
+# masses of 1/8192 rounds to zero, and two identical columns of them gave 0; identical random
+# columns gave 0.4964 at 1000 nodes, from the rounding of each term and of the stored sums.
+function _pair_emr(M::Matrix{T}, sums::Vector{W}, j::Int, k::Int) where {T,W}
+    total = zero(W)
     @inbounds for i in axes(M, 1)
-        a, b = M[i, j] / mass[j], M[i, k] / mass[k]
-        a + b > 0 && (total += a * b / (a + b))
+        total += _harmonic(W(M[i, j]) / sums[j], W(M[i, k]) / sums[k])
     end
-    return total
+    return Float64(total)
 end
 
-function _redundant(design::EvaluationDesign, labels::AbstractVector, atol::Real)
+function _redundant(design::EvaluationDesign{T}, labels::AbstractVector, atol::Real) where {T}
     0 <= atol <= 0.5 || throw(ArgumentError("atol must be between 0 and 0.5; got $atol"))
     pairs = NamedTuple{(:first, :second, :emr),Tuple{eltype(labels),eltype(labels),Float64}}[]
     K = _ncomponents(design)
+    W = promote_type(T, Float64)
+    sums = [sum(x -> W(x), view(design.M, :, j)) for j in 1:K]
     for j in 1:K, k in (j + 1):K
-        value = _pair_emr(design, j, k)
+        value = _pair_emr(design.M, sums, j, k)
         value >= 0.5 - atol && push!(pairs, (first = labels[j], second = labels[k], emr = value))
     end
     # Equal up to rounding stay in the order of the components.
@@ -32,8 +36,15 @@ Pairs of mixture components that cannot be told apart: those whose expected misc
 rate against each other is within `atol` of 0.5, the value for two identical densities.
 
 Redundant components — two scenarios with the same point forecast, or a scenario whose forecast
-is the baseline's — have weights that are not separately meaningful: only their sum is determined
-by the maximum-likelihood weights, and the posterior mode splits it evenly. The paper leaves such
+is the baseline's — have weights that are not separately meaningful, since the reference cannot
+tell them apart. As a rule only their sum is determined by the maximum-likelihood weights, and the
+posterior mode splits it evenly. The exception is the baseline and a copy of it when the
+constraint that no component outweighs the baseline holds another component at the baseline's
+weight: the constraint then sets their split, the baseline takes more of the sum, and the
+maximum-likelihood weights give the copy none (methodology §6.4). For
+`synthesize(Normal(3, 1), Normal(), [Normal(), Normal(3, 1)]; backstop = false)`, in which the
+first scenario copies the baseline and the second is tied with it, the posterior mode is
+`[0.498, 0.003, 0.498]` and the maximum-likelihood weights `[0.5, 0, 0.5]`. The paper leaves such
 scenarios out. Nothing is left out here: the pairs are reported and the choice is yours.
 
 Returns a vector of `(first, second, emr)`, most alike first, and empty when no pair is that

@@ -280,6 +280,21 @@ function Base.show(io::IO, ::MIME"text/plain", result::SynthesisResult)
     same = redundant(result)
     isempty(same) || print(io, "\nNot distinguishable, so their weights are not separately meaningful: ",
                            join((pair.first * " = " * pair.second for pair in same), "; "))
+    # The data cannot split the weight of the baseline and a copy of it. Where the constraint
+    # holds a component at the baseline's weight it does, and not evenly (methodology §6.4).
+    # Holding none, the constraint splits nothing: an uneven split is then the data's, of a near
+    # copy that `redundant` counts as a copy. Without that condition the line was printed with
+    # the constraint off, and with it on for a shift of 0.002 standard deviations that the data
+    # split 0.542 to 0.458, with nothing tied.
+    if result.mode.modal_baseline && any(result.mode.tied)
+        b, w = result.mode.baseline, result.mode.weights
+        uneven = [pair.first == b ? pair.second : pair.first
+                  for pair in redundant(result.design) if b in (pair.first, pair.second)]
+        filter!(j -> !isapprox(w[j], w[b]; rtol = 1.0e-6), uneven)
+        isempty(uneven) ||
+            print(io, "\n", result.names[b], " and ", join(result.names[uneven], ", "),
+                  " are split by the constraint, not evenly: the weight of the baseline caps those held at it.")
+    end
     (result.mode.converged && result.mle.converged) || print(io, "\nThe weight search did NOT converge.")
     result.design.converged || print(io, "\nThe evaluation of the densities did NOT reach its tolerance.")
     return nothing

@@ -26,7 +26,8 @@ a common set of `n` nodes — everything the concordance measures and the weight
 - `refmass`: mass of the reference captured by the design.
 - `C`: `K × K` matrix of cross moments `∫ p_j p_k / p`, from which the effective sample size of any
   mixture follows. An entry is `Inf` when the integral diverges in an infinite tail; for a
-  divergence at a finite end of the support see [`ess`](@ref).
+  divergence at a finite end of the support see [`ess`](@ref). It is stored in the design's type,
+  and is `Inf` too where it exceeds the largest number of that type (65504 in Float16).
 - `converged`: `false` when the method that built the design could not reach its tolerance.
 
 With weights `α` and `F = M α`, the expected misclassification rate of the mixture is
@@ -85,7 +86,9 @@ end
 # (smaller mass / β[i]) × larger mass, and summed in Float64 at least. The product of the two
 # masses, formed first, underflowed to zero and the term was dropped: masses of 1e-200 where the
 # reference has none gave an ESS of 1 for one of 0, and Float16 masses of 1/8192, the
-# reference's own, an ESS of Inf.
+# reference's own, an ESS of Inf. Where the quotient overflows the term is formed from
+# fractions and exponents (`_product_ratio`): a mass of 1e-10 where the reference has 1e-320
+# gave an infinite moment, and an ESS of 0, for a term of 1e-300.
 function _cross_moments(β::Vector{T}, M::Matrix{T}) where {T}
     n, K = size(M)
     W = promote_type(T, Float64)
@@ -99,11 +102,21 @@ function _cross_moments(β::Vector{T}, M::Matrix{T}) where {T}
                 s = W(Inf)
                 break
             end
-            s += (smaller / W(β[i])) * larger
+            ratio = smaller / W(β[i])
+            s += isfinite(ratio) ? ratio * larger : _product_ratio(smaller, larger, W(β[i]))
         end
         C[j, k] = C[k, j] = T(s)
     end
     return C
+end
+
+# a b / c for positive finite numbers, with no overflow or underflow on the way: Inf or 0 only
+# where the result itself is beyond the range.
+function _product_ratio(a::T, b::T, c::T) where {T}
+    fa, ea = frexp(a)
+    fb, eb = frexp(b)
+    fc, ec = frexp(c)
+    return ldexp(fa * fb / fc, ea + eb - ec)
 end
 
 _ncomponents(design::EvaluationDesign) = size(design.M, 2)

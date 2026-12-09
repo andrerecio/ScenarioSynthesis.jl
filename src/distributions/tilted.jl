@@ -188,29 +188,52 @@ function logccdf(d::PercentileTilt, y::Real)
     return log(ccdf(d, y))
 end
 
+# In the interval of the point: the baseline probability below it, counted from the lower edge
+# (from the start of the line in the first interval), or in the upper half of the baseline the
+# probability above it, counted from the upper edge (from the end of the line in the last). Both
+# are sums, and neither rounds away. Counted from the lower edge in both halves, the sum rounded
+# to 1 next to an upper target far in the tail: just below 0.85,
+# `tilt(Normal(), [0.15, 0.85] => [0.0, 12.0])` had its quantile Inf, and 0.04 short of the right
+# value before that; `tilt(Normal(), 0.85 => 12.0)` lost the same digits in its first interval.
+# Counted from the end of the line in the last interval, it rounded to 1 next to a lower target
+# far in the tail: just above 0.15, `tilt(Normal(), 0.15 => -12.0)` had its quantile -Inf. Past a
+# lower edge in the upper half, a difference lost the digits.
 function quantile(d::PercentileTilt, u::Real)
     0 <= u <= 1 || throw(DomainError(u, "a probability must be between 0 and 1"))
     m = length(d.probs)
     k = searchsortedfirst(d.probs, u)          # interval whose target probability holds u
     k <= m && u == d.probs[k] && return d.values[k]
-    k == 1 && return quantile(d.baseline, u / d.scale[1])
-    k > m && return cquantile(d.baseline, (1 - u) / d.scale[k])
-    # Inside an inner interval: the baseline probability below the point, counted from the lower
-    # edge, or in the upper half of the baseline the probability above it, counted from the
-    # upper edge. Both are sums, and neither rounds away. Counted from the lower edge in both
-    # halves, the sum rounded to 1 next to an upper target far in the tail: just below 0.85,
-    # `tilt(Normal(), [0.15, 0.85] => [0.0, 12.0])` had its quantile Inf, and 0.04 short of the
-    # right value before that; past a lower edge in the upper half, a difference lost the digits.
-    below = cdf(d.baseline, d.values[k - 1]) + (u - d.probs[k - 1]) / d.scale[k]
+    below = k == 1 ? u / d.scale[1] : cdf(d.baseline, d.values[k - 1]) + (u - d.probs[k - 1]) / d.scale[k]
     below <= 0.5 && return quantile(d.baseline, below)
+    k > m && return cquantile(d.baseline, (1 - u) / d.scale[k])
     return cquantile(d.baseline, ccdf(d.baseline, d.values[k]) + (d.probs[k] - u) / d.scale[k])
 end
 
+# The same from the upper tail, with the roles of the two halves exchanged. The interval is the
+# first whose upper target has a tail probability 1 - p of at most u, and the probabilities are
+# counted from the targets as above, all differences with 1 - p formed by `_beyond`. Computed as
+# quantile(d, 1 - u), 1 - u rounded, and next to a lower target far in the tail
+# `cquantile(tilt(Normal(), 0.15 => -12.0), prevfloat(0.85))` was -8.2095 for -8.1631.
 function cquantile(d::PercentileTilt, u::Real)
     0 <= u <= 1 || throw(DomainError(u, "a probability must be between 0 and 1"))
-    # In the upper tail, straight from the baseline's upper tail.
-    u < 1 - d.probs[end] && return cquantile(d.baseline, u / d.scale[end])
-    return quantile(d, 1 - u)
+    m = length(d.probs)
+    k = something(findfirst(p -> _beyond(u, p) >= 0, d.probs), m + 1)
+    k <= m && iszero(_beyond(u, d.probs[k])) && return d.values[k]
+    above = k > m ? u / d.scale[k] : ccdf(d.baseline, d.values[k]) + _beyond(u, d.probs[k]) / d.scale[k]
+    above <= 0.5 && return cquantile(d.baseline, above)
+    k == 1 && return quantile(d.baseline, (1 - u) / d.scale[1])
+    return quantile(d.baseline, cdf(d.baseline, d.values[k - 1]) - _beyond(u, d.probs[k - 1]) / d.scale[k])
+end
+
+# u - (1 - p), how far an upper-tail probability u is beyond that of a target at p, without the
+# rounding of 1 - p: u + p = s + e exactly (Knuth's two-sum), and s - 1 is exact where it is
+# small.
+function _beyond(u::Real, p::Real)
+    a, b = promote(float(u), float(p))
+    s = a + b
+    t = s - a
+    e = (a - (s - t)) + (b - t)
+    return (s - 1) + e
 end
 
 # An interval is drawn with its target probability, then a point in it from the baseline

@@ -132,9 +132,11 @@ the ratio of the corresponding distances in the model, core over CPI, and the pa
 around the median so as to keep the asymmetry of the CPI distribution. `shift` is then added to
 every percentile: the difference between the projections of the two inflation rates.
 
-The three vectors must be finite and strictly increasing. Each pair has its own ratio, and
-ratios far apart can put an outer pair inside an inner one: converted percentiles that are not
-increasing are an error, which names the positions where they cross and the ratio of each pair.
+The three vectors must be finite and strictly increasing; the conversion is computed in
+`Float64`, whatever their type, and a result that overflows is an error. Each pair has its own
+ratio, and ratios far apart can put an outer pair inside an inner one: converted percentiles that
+are not increasing are an error, which names the positions where they cross and the ratio of each
+pair.
 
 # Examples
 
@@ -158,19 +160,26 @@ function core_pce_percentiles(cpi::AbstractVector{<:Real}, var_cpi::AbstractVect
             throw(ArgumentError("`$name` must be finite and strictly increasing, quantiles at increasing probabilities; got $x"))
     end
     isfinite(shift) || throw(ArgumentError("`shift` must be finite; got $shift"))
-    q = collect(Float64, cpi)
+    # In Float64 whatever the type of the inputs: in Int8, 90 + 110 overflowed in the asymmetry,
+    # and the conversion of [90, 100, 110] by equal model quantiles was refused as crossed.
+    c, vc, vk = collect(Float64, cpi), collect(Float64, var_cpi), collect(Float64, var_core)
+    q = copy(c)
     mid = (n + 1) ÷ 2
     ratios = zeros(mid - 1)
     for lower in 1:(mid - 1)
         upper = n + 1 - lower
-        ratio = (var_core[upper] - var_core[lower]) / (var_cpi[upper] - var_cpi[lower])
-        range = (cpi[upper] - cpi[lower]) * ratio
-        asymmetry = (cpi[upper] + cpi[lower] - 2 * cpi[mid]) / (cpi[upper] - cpi[lower])
-        q[lower] = cpi[mid] + range * (asymmetry - 1) / 2
+        ratio = (vk[upper] - vk[lower]) / (vc[upper] - vc[lower])
+        range = (c[upper] - c[lower]) * ratio
+        asymmetry = (c[upper] + c[lower] - 2 * c[mid]) / (c[upper] - c[lower])
+        q[lower] = c[mid] + range * (asymmetry - 1) / 2
         q[upper] = q[lower] + range
         ratios[lower] = ratio
     end
     q .+= shift
+    # Inputs near the largest number overflow in the arithmetic, and NaN passes the test of the
+    # order below: [-1e308, 0, 1e308] for all three was converted to [NaN, 0, NaN].
+    all(isfinite, q) ||
+        throw(ArgumentError("the converted percentiles $q are not finite: the arithmetic of the conversion overflows for these inputs"))
     # Each pair is scaled by its own ratio: with ratios far apart an outer pair falls inside an
     # inner one, and percentiles converted from increasing ones are not increasing.
     crossed = [i for i in 1:(n - 1) if q[i] >= q[i + 1]]

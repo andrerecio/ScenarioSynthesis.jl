@@ -109,7 +109,44 @@ end
         @test all(y -> lo <= y <= hi, qs)
         @test issorted(qs)
         @test all(isapprox(qs[i], exact(lo, hi, us[i]); rtol = 1e-12) for i in eachindex(us))
+        # From the upper tail: the probability above the point is 1 - u, exactly. Computed as the
+        # quantile at 1 - u, rounded, the last digits of u were lost next to the target.
+        cs = cquantile.(d, 1 .- us)
+        @test all(y -> lo <= y <= hi, cs)
+        @test all(isapprox(cs[i], exact(lo, hi, 1 - big(1 - us[i])); rtol = 1e-12) for i in eachindex(us))
     end
+    # The upper tail probabilities next to the target at 0.85: 1 - 0.85 is nextfloat(0.15).
+    d = tilt(Normal(), [0.15, 0.85] => [0.0, 12.0])
+    us = [nextfloat(0.15, k) for k in 1:2000]
+    cs = cquantile.(d, us)
+    @test cs[1] == 12.0 && issorted(cs; rev = true) && all(y -> 0 <= y <= 12, cs)
+    @test all(isapprox(cs[i], exact(0.0, 12.0, 1 - big(us[i])); rtol = 1e-12) for i in eachindex(us))
+
+    # The outer intervals, next to a target far in the opposite tail. Counted from the end of the
+    # line, the probability rounded to 1: just above 0.15 the tilt to -12 had its quantile -Inf,
+    # four floats above it 0.02 off, and its mirror and the quantile from the upper tail lost the
+    # same digits. Exact: the tilt is the baseline times p / Φ(v) below the target and
+    # (1 - p) / (1 - Φ(v)) above it.
+    function exact_one(p, v, t)                 # the point the tilt has probability t below
+        p, t = big(p), big(t)
+        F, G = cdf(standard, big(v)), ccdf(standard, big(v))
+        below, above = t <= p ? (t * F / p, (p - t + t * G) / p) :
+                       ((t - p + (1 - t) * F) / (1 - p), (1 - t) * G / (1 - p))
+        return above < below ? cquantile(Normal(), Float64(above)) : quantile(Normal(), Float64(below))
+    end
+    low, high = tilt(Normal(), 0.15 => -12.0), tilt(Normal(), 0.85 => 12.0)
+    above15, below85 = [nextfloat(0.15, k) for k in 1:2000], [prevfloat(0.85, k) for k in 2000:-1:1]
+    for (d, p, v, us, upper) in ((low, 0.15, -12.0, above15, false), (high, 0.85, 12.0, below85, false),
+                                 (low, 0.15, -12.0, below85, true), (high, 0.85, 12.0, above15, true))
+        qs = upper ? cquantile.(d, us) : quantile.(d, us)
+        @test all(isfinite, qs)
+        @test issorted(qs; rev = upper)
+        @test all(isapprox(qs[i], exact_one(p, v, upper ? 1 - big(us[i]) : us[i]); rtol = 1e-12) for i in eachindex(us))
+    end
+    # 1 - 0.85 is nextfloat(0.15) exactly; 1 - 0.15 is no Float64, and 0.85 is below it.
+    @test quantile(low, 0.15) == -12.0 && cquantile(low, 0.85) > -12.0
+    @test quantile(high, 0.85) == cquantile(high, nextfloat(0.15)) == 12.0
+    @test quantile(low, 0.0) == cquantile(low, 1.0) == -Inf && quantile(low, 1.0) == cquantile(low, 0.0) == Inf
 end
 
 @testitem "Tilting: effective sample size of the tilt" tags = [:tilting] setup = [TiltingSetup] begin

@@ -39,7 +39,7 @@ module ScenarioSynthesis
 using Distributions: Distributions, ContinuousMultivariateDistribution,
                      ContinuousUnivariateDistribution, Chisq, MixtureModel
 using LinearAlgebra: Diagonal, I, Symmetric, UpperTriangular, cholesky, diag, dot, eigen, eigmin, issuccess,
-                     logdet, norm, qr
+                     logdet, norm, nullspace, qr, rank
 using Printf: @sprintf
 using QuadGK: gauss, quadgk
 using Random: AbstractRNG, default_rng

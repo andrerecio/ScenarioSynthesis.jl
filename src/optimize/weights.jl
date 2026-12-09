@@ -19,8 +19,14 @@ Result of [`synthesis_weights`](@ref).
 - `multiplier`: multiplier of the constraint that the weights sum to one.
 - `residual`: largest violation of the first-order conditions among the unconstrained weights.
 - `iterations`, `converged`.
-- `unique`: `false` when the components are linearly dependent on the design — duplicated
-  scenarios, for instance — so that with `epsilon == 0` only sums of their weights are determined.
+- `unique`: `false` when other weights do as well: when the constraints allow a step that leaves
+  the mixture unchanged on the design, the components being linearly dependent there —
+  duplicated scenarios, for instance. A component at zero counts: it can take weight along
+  such a step. Possible with `epsilon == 0`, and with a positive `epsilon` too small for the search
+  to resolve how its prior splits the weight. Linearly dependent components can still have
+  unique weights, where the constraints allow no such step. A design in a precision below
+  `Float64` is judged to the rounding of its masses: components dependent but for it count as
+  dependent.
 """
 struct SynthesisWeights{T<:AbstractFloat}
     weights::Vector{T}
@@ -68,7 +74,8 @@ const _RESIDUAL_FLOOR = 1.0e-13  # first-order conditions met to rounding error
 const _MAX_BLIND_STEPS = 60      # Newton steps on one face without help from the objective
 const _MULTIPLIER_TOL = 1.0e-9   # a constraint is released when its multiplier is below minus this
 const _ARMIJO = 1.0e-4
-const _PIVOT_TOL = 1.0e-11       # smallest pivot of the scaled Hessian before it counts as singular
+const _PIVOT_TOL = 1.0e-11       # smallest pivot of the scaled Hessian before it counts as
+                                 #   singular, and largest eigenvalue that counts as zero
 const _BOUNDARY_SHARE = 0.99     # of the way to zero, when the prior keeps the weights positive
 const _SNAP_TO_ZERO = 1.0e-13    # maximum-likelihood weights below this are zero
 
@@ -401,7 +408,7 @@ function _solve_weights(β::Vector{T}, M::Matrix{T}, ε::T, modal::Bool, b::Int,
     g, H = zeros(T, K), zeros(T, K, K)
     dα, trial = zeros(T, K), zeros(T, K)
     ν, residual = T(NaN), T(Inf)
-    singular = solved = false
+    solved = false
     blindsteps = 0
     iterations = 0
 
@@ -411,7 +418,7 @@ function _solve_weights(β::Vector{T}, M::Matrix{T}, ε::T, modal::Bool, b::Int,
         π > 0 || throw(ArgumentError("no component overlaps with the reference: the EMR is zero"))
         _objective_derivatives!(g, H, π, α, ε)
         blocks = _blocks(K, b, modal, tied, atzero)
-        d, ν, singular, gr = _newton_direction(g, H, blocks)
+        d, ν, _, gr = _newton_direction(g, H, blocks)
         _expand!(dα, d, blocks)
         residual = maximum(i -> abs(gr[i] / length(blocks[i]) - ν), eachindex(blocks))
         decrement = dot(gr, d)
@@ -504,7 +511,152 @@ function _solve_weights(β::Vector{T}, M::Matrix{T}, ε::T, modal::Bool, b::Int,
         α ./= sum(α)
     end
 
-    return (; α, tied, atzero, ν, residual, iterations, solved, singular)
+    return (; α, tied, atzero, ν, residual, iterations, solved)
+end
+
+# Whether the weights are the only optimum: no step from them that keeps to the constraints
+# leaves the objective unchanged to second order. Such a step leaves alone every weight that
+# the first-order conditions hold at a constraint with a positive multiplier. It moves the free
+# weights, the baseline with the components tied to it by such a multiplier, and, where the
+# multiplier is zero, a component at zero (up only) or one tied with the baseline (not above
+# it). Its direction is in the null space of the Hessian on those components, among the steps
+# that sum to zero, and must take the signs allowed. The null space of the final face alone,
+# without the components at zero, called a continuum of maximum-likelihood optima unique:
+# mixtures of two uniforms with weights 0.1, 0.2 and 0.9 on the first, against a reference with
+# 0.11, gave [0.9, 0.1, 0] where [0.9875, 0, 0.0125] does as well, as does every point between.
+#
+# `u` is the rounding unit of the design's masses. Rounding them moves a multiplier by about u
+# and a curvature by about u², and makes dependent components independent by as much, so the
+# tolerances are at least 16u and (16u)². With those of the search alone, the mixtures above
+# rounded to Float32 had a multiplier of 3.3e-8 at zero, and in Float16 one of 3.3e-5 with a
+# curvature of 7.6e-8 along the segment of optima: both were called unique.
+function _unique_weights(β::Vector{T}, M::Matrix{T}, α::Vector{T}, ε::T, modal::Bool, b::Int,
+                         tied::BitVector, atzero::BitVector, u::Float64) where {T}
+    K = length(α)
+    K == 1 && return true
+    g, H = zeros(T, K), zeros(T, K, K)
+    π = _emr_derivatives!(g, H, β, M, α)
+    _objective_derivatives!(g, H, π, α, ε)
+    _, ν, _, _ = _newton_direction(g, H, _blocks(K, b, modal, tied, atzero))
+    slack = 16u
+    tol = T(max(_MULTIPLIER_TOL, slack)) * max(1, abs(ν))
+    # The coordinates of a step, each a set of components that move together, and the sign it
+    # may take: 0 either, 1 up only, -1 not above the baseline (the first coordinate). A
+    # component at zero whose curvature is not finite cannot move.
+    coords, signs = Vector{Vector{Int}}(), Int[]
+    if modal
+        push!(coords, [b; [t for t in findall(tied) if g[t] - ν > tol]])
+        push!(signs, 0)
+    end
+    for j in 1:K
+        modal && j == b && continue
+        allowed = atzero[j] ? (ν - g[j] <= tol && all(isfinite, view(H, :, j)) ? 1 : nothing) :
+                  modal && tied[j] ? (g[j] - ν <= tol ? -1 : nothing) : 0
+        allowed === nothing && continue
+        push!(coords, [j])
+        push!(signs, allowed)
+    end
+    m = length(coords)
+    m == 1 && return true
+    # The Hessian on the coordinates, scaled to a unit diagonal as in `_newton_direction`, on the
+    # steps that sum to zero (an orthonormal basis Z of them in the scaled coordinates). In
+    # Float64, whatever the type of the design: the tolerances are those of Float64, and the
+    # eigenvalues and null spaces of LinearAlgebra need a floating-point type of LAPACK. Where it
+    # is not finite, the search has not converged, and this test decides nothing.
+    A = Float64[-sum(H[j, k] for j in coords[r], k in coords[c]) for r in 1:m, c in 1:m]
+    all(isfinite, A) || return true
+    s = [A[i, i] > 0 ? inv(sqrt(A[i, i])) : 1.0 for i in 1:m]
+    Z = nullspace(reshape(s .* Float64[length(c) for c in coords], 1, m))
+    F = eigen(Symmetric(Z' * (s .* A .* s') * Z))
+    null = findall(<=(max(_PIVOT_TOL, slack^2)), F.values)
+    isempty(null) && return true
+    N = Z * F.vectors[:, null]                          # orthonormal, in the scaled coordinates
+    # The sign constraints as rows: a step x of the null space, N x, must have G x ≥ 0.
+    rows = Vector{Float64}[]
+    for (r, allowed) in enumerate(signs)
+        allowed == 1 && push!(rows, N[r, :])
+        if allowed == -1
+            row = s[1] .* N[1, :] .- s[r] .* N[r, :]
+            push!(rows, row ./ max(s[1], s[r]))
+        end
+    end
+    isempty(rows) && return false
+    return !_has_direction(permutedims(reduce(hcat, rows)))
+end
+
+# Whether some x ≠ 0 has G x ≥ 0, each row to within rounding: a step of unit size, measured by
+# its largest coordinate, with G x ≥ -tol (the rows have norms of at most 2). If G has a null
+# vector, it does. Otherwise, for each coordinate and sign, whether x_i ≥ 1 (or x_i ≤ -1) can be
+# had with G x ≥ -tol: a least-distance problem, solved by nonnegative least squares, 2k of them
+# for k columns. Tried one by one, the edges of the cone were binomial(q, k - 1), and beyond 10⁵
+# of them the answer was yes without looking: ten pairs of copies at zero (21 components, 167,960
+# edges) were called not unique, where the baseline alone reproduces the reference and every
+# other component takes mass from the same node.
+function _has_direction(G::Matrix{Float64})
+    q, k = size(G)
+    tol = sqrt(eps(Float64))
+    rank(G; atol = tol) < k && return true
+    A = [G; zeros(1, k)]
+    h = [fill(-tol, q); 1.0]
+    for i in 1:k, σ in (1.0, -1.0)
+        A[q + 1, :] .= 0.0
+        A[q + 1, i] = σ
+        _consistent(A, h) && return true
+    end
+    return false
+end
+
+# Whether A x ≥ h has a solution, by least distance programming (Lawson and Hanson, *Solving Least
+# Squares Problems*, 1974, ch. 23): with u ≥ 0 the nonnegative least-squares solution of
+# [A'; h'] u = e, e the last unit vector, and r = [A'; h'] u - e, there is none if r = 0, and
+# otherwise x = -r[1:k] / r[end] is the one of least norm. The candidate is checked against the
+# system, so that rounding cannot make a solution of one that is not. A search that did not
+# finish counts as a solution, the cautious answer here: the weights are then called not unique.
+function _consistent(A::Matrix{Float64}, h::Vector{Float64})
+    k = size(A, 2)
+    E = [permutedims(A); permutedims(h)]
+    e = zeros(k + 1)
+    e[end] = 1
+    u, finished = _nnls(E, e)
+    finished || return true
+    r = E * u - e
+    r[end] < 0 || return false
+    x = r[1:k] ./ -r[end]
+    return all(A * x .>= h .- 1.0e-10 * max(1, norm(x, Inf)))
+end
+
+# The u ≥ 0 that minimises ‖E u - f‖, by the active-set method of Lawson and Hanson (1974,
+# ch. 23), and whether it finished within 3n steps for n columns.
+function _nnls(E::Matrix{Float64}, f::Vector{Float64})
+    n = size(E, 2)
+    u, passive = zeros(n), falses(n)
+    tol = 10 * eps() * maximum(size(E)) * max(1, maximum(abs, E))
+    for _ in 1:(3n)
+        w = E' * (f - E * u)
+        t = 0
+        for j in 1:n
+            !passive[j] && w[j] > tol && (t == 0 || w[j] > w[t]) && (t = j)
+        end
+        t == 0 && return u, true
+        passive[t] = true
+        while true
+            z = zeros(n)
+            z[passive] = E[:, passive] \ f
+            if all(j -> !passive[j] || z[j] > 0, 1:n)
+                u = z
+                break
+            end
+            # Back along the way from u to z, to where the first weight reaches zero (at once for
+            # a weight that is zero already, where the ratio would be 0 / 0).
+            α, q = findmin(j -> !passive[j] || z[j] > 0 ? Inf : u[j] == 0 ? 0.0 : u[j] / (u[j] - z[j]), 1:n)
+            u .+= α .* (z .- u)
+            u[q] = 0.0
+            for j in 1:n
+                passive[j] && u[j] <= tol && ((passive[j], u[j]) = (false, 0.0))
+            end
+        end
+    end
+    return u, false
 end
 
 """
@@ -540,9 +692,10 @@ apart, not at all); [`redundant`](@ref) lists such pairs. With `epsilon = 0` and
 constraint, near copies of two components (10⁻³ to 4×10⁻² apart in L1 in the cases found) can
 also stop the search short of the optimum, by up to about 3×10⁻⁸ in `log π`, with
 `converged` and `unique` true; the posterior mode with a tiny `epsilon` (10⁻¹⁵) is then higher,
-and is the way to check. The default, the posterior mode, is not affected. The weights measure how concordant each
-component is with the reference relative to the others; they are not probabilities of the
-scenarios.
+and is the way to check (a prior that weak may not split the weight of near copies, and the
+result then says that its weights are not unique: its EMR is what counts). The default, the
+posterior mode, is not affected. The weights measure how concordant each component is with the
+reference relative to the others; they are not probabilities of the scenarios.
 
 # Examples
 
@@ -578,10 +731,12 @@ function synthesis_weights(design::EvaluationDesign{T}; epsilon::Real = default_
     converged = s.solved && s.residual <= 1.0e-8 * max(1, abs(s.ν))
     converged ||
         @warn "The weight search did not converge." iterations = s.iterations residual = s.residual
-    s.singular &&
+    unique = _unique_weights(β, M, s.α, W(epsilon), modal_baseline && K > 1, Int(baseline), s.tied, s.atzero,
+                             Float64(eps(T)) / 2)
+    unique ||
         @warn "The components are linearly dependent on this design (duplicated scenarios?): the weights are not unique."
     α = Vector{T}(s.α)
     return SynthesisWeights(α, _emr(design.β, design.M, α), _ess(design.mass, design.C, α),
                             T(epsilon), modal_baseline, Int(baseline), s.tied, s.atzero, T(s.ν),
-                            T(s.residual), s.iterations, converged, !s.singular)
+                            T(s.residual), s.iterations, converged, unique)
 end

@@ -17,34 +17,71 @@ code written for the one before.
   Its tolerances were absolute. A shape of 3 came out 0, with a residual of 0.118 spreads and
   nothing said, once the percentiles were 3e9 spreads from the origin or their spread was below
   1e-10; at a spread of 1e-9 the search stopped early. It now runs on the percentiles measured
-  from the middle one in units of their spread (`docs/method/implementation.md`, §4.2).
-- **The quantile of a `PercentileTilt` is no longer `Inf` just below a finite target.** Between
-  two targets it inverted the baseline's probability below the point, which next to an upper
-  target far in the tail rounds to 1: `quantile(tilt(Normal(), [0.15, 0.85] => [0.0, 12.0]),
-  prevfloat(0.85))` was `Inf`, and the quantiles before it were up to 0.04 off. In the upper
-  half of the baseline the probability above the point is now inverted, counted from the upper
-  target. Sampling inverts the quantile in intervals the baseline rarely visits, and gains the
-  same (`docs/method/implementation.md`, §4.3).
-- **An `EvaluationDesign` built from masses no longer loses cross moments to underflow.** A
-  term of `C` came from the product of two masses, which underflowed to zero and was dropped.
-  A component with a mass of 1e-200 where the reference has none had an ESS of 1 instead of 0,
-  and Float16 masses of 1/8192, the reference's own, an ESS of `Inf` instead of 1. Designs that
-  `discretize` builds in Float64 change by rounding only: `MonteCarlo` gives the reference mass
-  at every draw, and quadrature computes `C` itself (`docs/method/implementation.md`, §4.4).
+  from the middle one in units of their spread. A single percentile, which has no spread, is
+  measured in units of the fixed scale, or of its distance from the fixed location: in units of
+  1, a shape of 3 came out 0 at a scale of 1e-11, and a fitted scale of 1e-11 was reported on its
+  bound (`docs/method/implementation.md`, §4.2). The residuals, the fitted percentiles and
+  `rmse` are those of the distribution returned. They were those of the search, before its
+  location and scale were rounded back to the units given: an `rmse` of 1.7e-7 for the 8.5e-7
+  of the distribution, with percentiles near 1e10. The `rmse` neither underflows nor overflows
+  where the residuals do not: with percentiles in units of 1e-200 it was 0, and in units of
+  1e200 `Inf`, which also made `dof_interval` the whole grid.
+- **The quantiles of a `PercentileTilt` are no longer infinite next to a finite target.**
+  Between two targets the quantile inverted the baseline's probability below the point, which
+  next to an upper target far in the tail rounds to 1: `quantile(tilt(Normal(), [0.15, 0.85] =>
+  [0.0, 12.0]), prevfloat(0.85))` was `Inf`, and the quantiles before it were up to 0.04 off. In
+  the upper half of the baseline the probability above the point is now inverted, counted from
+  the upper target, and the outer intervals are treated in the same way: just above 0.15,
+  `tilt(Normal(), 0.15 => -12.0)` had its quantile `-Inf`. `cquantile` is computed from the upper
+  tail itself; through the quantile at `1 - u`, it lost the last digits of `u` next to a target.
+  Sampling inverts the quantile in intervals the baseline rarely visits, and gains the same
+  (`docs/method/implementation.md`, §4.3).
+- **An `EvaluationDesign` built from masses no longer loses cross moments to underflow or
+  overflow, nor its EMR to rounding.** A term of `C` came from the product of two masses, which
+  underflowed to zero and was dropped. A component with a mass of 1e-200 where the reference has
+  none had an ESS of 1 instead of 0, and Float16 masses of 1/8192, the reference's own, an ESS
+  of `Inf` instead of 1. A term whose quotient overflows no longer makes `C` infinite (a mass of
+  1e-10 where the reference has 1e-320 gave an ESS of 0 for 1e-300), and weights whose product
+  underflows no longer turn an infinite moment into an ESS of `NaN`. The EMR is summed in
+  Float64 at least: a Float32 design of a million equal masses had an EMR of 0.50452 for 0.5,
+  and the Float16 one above 0.125. `C` itself is still stored in the design's type: an ESS
+  below about 1/floatmax of that type, 1.5e-5 in Float16, comes out 0, as the docstring of `ess`
+  now says. Designs that `discretize` builds in Float64 change by rounding only: `MonteCarlo`
+  gives the reference mass at every draw, and quadrature computes `C` itself
+  (`docs/method/implementation.md`, §4.4).
+- **`redundant` finds copies in a design of a lower precision.** It computed the EMR of each
+  pair in the design's type. In Float16 the product of two masses of 1/8192 rounds to zero:
+  two identical columns of them had an EMR of 0 and were not reported, while `emr` gave 0.5 for
+  the same masses. Identical random columns had 0.4964 at 1000 nodes, from the rounding of each
+  term and of the stored column sums. The EMR of a pair is now computed in Float64 at least,
+  from column sums formed in that precision (`docs/method/implementation.md`, §4.3).
+- **`synthesis_weights` no longer calls maximum-likelihood weights unique where other weights do
+  as well.** It looked for steps that keep the mixture among the free weights only, and a
+  component at zero can take weight along such a step: mixtures of two uniforms with 0.1, 0.2
+  and 0.9 on the first, against a reference with 0.11, gave `[0.9, 0.1, 0]` with `unique = true`
+  and no warning, where `[0.9875, 0, 0.0125]` and every point between do as well. The test now
+  includes the components at zero and those tied with the baseline whose multipliers are zero,
+  with the signs the constraints allow (`docs/method/implementation.md`, §4.5). Linearly
+  dependent components whose weights the constraints still determine are reported unique, and a
+  design in a precision below Float64 is judged to the rounding of its masses.
 - **A tilt on percentiles of a Student-t or a skew-t has its baseline's moments, however close
   to the edge.** Existence was decided by a numerical test with a margin, which took a tail
   index within 1e-6 of the order for the order itself: `var(tilt(TDist(2.0000005), 0.5 => 0.0))`,
   of a tilt that leaves the distribution unchanged, was `Inf` instead of 4,000,001. It now
-  follows from the degrees of freedom of the baseline, and so does the rate at which the tail
-  beyond 1e140 is added, which was read off the integrand and lost digits near the edge (1e-4 of
-  the variance at 2 + 1e-10 degrees of freedom). Other baselines, and tilts on scores, are
-  examined numerically as before (`docs/method/implementation.md`, §4.3).
+  follows from the degrees of freedom of the baseline, also through an affine map
+  (`2 * TDist(ν)`, `TDist(ν) + 1`), and so does the rate at which the tail beyond 1e140 is
+  added, which was read off the integrand and lost digits near the edge (1e-4 of the variance at
+  2 + 1e-10 degrees of freedom). Other baselines, and tilts on scores, are examined numerically
+  as before (`docs/method/implementation.md`, §4.3).
 - **`RisksAndUncertainty.core_pce_percentiles` refuses inputs that are not quantiles and
   results that are not increasing.** Each pair of percentiles is scaled by its own ratio of
   model distances, and ratios far apart put an outer pair inside an inner one: from increasing
   inputs it returned `[-0.2, -0.9, 0.0, 0.9, 0.2]`, with nothing said. The error names the
   positions where the converted percentiles cross and the ratio of each pair. Inputs that are
-  not finite and strictly increasing, and a shift that is not finite, are refused too.
+  not finite and strictly increasing, and a shift that is not finite, are refused too. The
+  conversion is computed in Float64 whatever the type of the inputs (in Int8, 90 + 110
+  overflowed, and the conversion of `[90, 100, 110]` by equal model quantiles was refused as
+  crossed), and a result that overflows is refused rather than returned as `[NaN, 0.0, NaN]`.
 - **The documentation no longer calls the EMR the error rate of the best classifier.** It is
   the expected posterior probability of the wrong density, the error rate of a classifier that
   assigns a draw to each density with its posterior probability, which [P] calls the optimal
@@ -52,16 +89,40 @@ code written for the one before.
   between half the EMR and the EMR: for `Normal(0, 1)` and `Normal(1, 1)` the EMR is 0.398 and
   the smallest error rate 0.309. Methodology §3.1, the `emr` docstring, the README and the
   site's front page are corrected; the measure and the weights are unchanged.
+- **The documentation of `MonteCarlo` says when the error of the EMR falls as 1/√n.** It gave
+  the standard deviation of the estimate as infinite for a component with heavier tails than the
+  reference. With normalised weights, the default, the estimate lies between 0 and 0.5 on every
+  sample; what fails there is the rate 1/√n, which needs a positive effective sample size.
+  Without normalisation the estimate is not bounded by 0.5, and a small sample can exceed it:
+  two draws below 0.5 give 2/3 for `Uniform(0, 0.5)` against `Uniform(0, 1)`.
+- **The documentation of `redundant` says how the constraint on the baseline splits a copy of
+  it.** It said that the posterior mode splits the weight of two redundant components evenly,
+  and that the maximum-likelihood weights determine only their sum. When the constraint holds
+  another component at the baseline's weight, it sets the split between the baseline and a copy
+  of it instead. Against the reference `Normal(3, 1)`, with the baseline `Normal()`, a copy of it
+  and `Normal(3, 1)`, the posterior mode is `[0.498, 0.003, 0.498]` and the maximum-likelihood
+  weights are `[0.5, 0, 0.5]`, unique. The printed summary of such a synthesis says so
+  (methodology §6.4).
 - **`scripts/replicate_paper.jl` computes sample percentiles as the authors' code does.** The
   recreation of the authors' procedure took the percentiles of the baseline sample, of the
   scenario resamples (from which the backstop is built) and of the synthesis resamples with
   Julia's default convention, type 7 of Hyndman and Fan; MATLAB's `prctile`, which the authors
   call, is type 5. The 15th percentile of `[1, 2, 3, 4]` is 1.45 in the one and 1.1 in the
   other. On 10^6 draws the difference is far below the printed digits.
+- **`scripts/replicate_paper.jl` refuses a sample that cannot be tilted to its targets.** An
+  interval with a target probability and no draw of the baseline sample had an infinite factor.
+  On small samples a scenario row then came out with the baseline's percentiles, an ET% of 0 and
+  a weight, or the design refused a reference draw in the interval without naming the cause:
+  the December 2018 scenarios met one or the other in most runs at 200 draws or fewer. The error
+  names the interval. At the default of a million draws no interval is empty.
 - **`plot_synthesis` and `plot_scenarios` draw a synthesis of one variable in a multivariate
   type.** With an `MvNormal` of length one, say, `summary_table` worked, while `plot_synthesis`
   failed with a `MethodError` and `plot_scenarios` refused one variable as not one or two. Each
   distribution is now drawn by its marginal, as the table takes it.
+- **A scenario of other variables than its baseline is refused, with one message wherever it is
+  passed.** `plot_scenarios` drew a scenario of two variables against a baseline of one by its
+  first marginal, dropping the second variable without a word, and stopped in the contours for
+  three against two; `synthesize` and `redundant` refused it with a message about the reference.
 - **The documents say where the papers, the authors' code and the Federal Reserve documents are
   published.** The sources table of the method (§1) gave paths to local copies. It now links arXiv
   and the FEDS pages for the papers, federalreserve.gov for the Greenbook and the Tealbooks,

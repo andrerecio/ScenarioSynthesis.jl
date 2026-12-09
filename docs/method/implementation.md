@@ -256,7 +256,17 @@ not do. Times are on Apple silicon, one thread.
   targets, and every tolerance is relative to their spread. Taken in the units given, the
   tolerances were absolute: a shape of 3 came out 0, with a residual of 0.118 spreads, once the
   targets were $3\times10^{9}$ spreads from the origin or their spread was below $10^{-10}$; at a
-  spread of $10^{-9}$ the search stopped early on the floor of its sum of squares.
+  spread of $10^{-9}$ the search stopped early on the floor of its sum of squares. A single
+  percentile has no spread. At most one parameter is then free, and the unit is the fixed
+  scale or, with the scale free, the distance of the percentile from the fixed location; with a
+  unit of 1, a shape of 3 came out 0 at a scale of $10^{-11}$ (2.99996 at $10^{-8}$), and a
+  scale of $10^{-11}$ was reported on its bound.
+- **Residuals** are those of the distribution returned, whose location and scale are rounded
+  on the way back, formed as $(q-\xi)-\omega z$: scaled back from the search, they reported an
+  rmse of $1.7\times10^{-7}$ for the $8.5\times10^{-7}$ of the distribution, with targets near
+  $10^{10}$. `fitted` are its quantiles. The rmse is their norm over $\sqrt{m}$, scaled so that it
+  neither underflows nor overflows. Squared one by one, residuals of $10^{-201}$ gave 0 and
+  residuals of $10^{199}$ gave `Inf`, which also made `dof_interval` the whole grid.
 - **Symmetry.** Near $\alpha=0$ the shape acts like a shift of location, so symmetric
   percentiles are fitted by any $|\alpha|\lesssim10^{-5}$. When $\alpha=0$ fits as well (to
   $10^{-10}$ of the spread, or to the rounding of the targets) it is returned: the Dec-2007
@@ -285,10 +295,15 @@ not do. Times are on Apple silicon, one thread.
 - `PercentileTilt` holds the baseline, the targets and the scale factor of each interval, (6.6).
   Density, c.d.f., survival function and quantiles are the baseline's, piecewise, each computed
   from whichever tail of the baseline loses less to cancellation, so a target deep in a tail is
-  as exact as any other. Between two targets a quantile inverts the baseline's lower tail,
-  counted from the lower target, or in the upper half of the baseline its upper tail, counted
-  from the upper one; counted from the lower target throughout, it was `Inf` just below an upper
-  target 12 standard deviations out. `tilting_ess` is (6.7). No iteration, no baseline sample.
+  as exact as any other. A quantile inverts the baseline's lower tail, counted from the target
+  below the point (from the start of the line in the first interval), or in the upper half of
+  the baseline its upper tail, counted from the target above (from the end of the line in the
+  last interval). Counted from the lower target throughout, it was `Inf` just below an upper
+  target 12 standard deviations out; counted from the end of the line in the last interval, it
+  was `-Inf` just above a lower target 12 standard deviations out. `cquantile` does the same
+  from the upper tail, with the differences $u-(1-p)$ formed without rounding $1-p$; computed as
+  the quantile at $1-u$, it lost the last digits of $u$ next to a target. `tilting_ess` is
+  (6.7). No iteration, no baseline sample.
 - The baseline can be any continuous univariate distribution with a c.d.f. and quantiles,
   including a mixture or another tilt. A target interval to which the baseline gives no
   probability is an error.
@@ -395,7 +410,9 @@ jumps and quantiles.
 
 - A tilt on percentiles is its baseline times a constant in each outer interval, and has the
   baseline's tail index. For a Student-$t$ or a skew-$t$ baseline the index is the degrees of
-  freedom, and the moments of lower order exist. Otherwise existence is decided by the tail of
+  freedom, and the moments of lower order exist; an affine map of one (`2 * TDist(ν)`,
+  Distributions' `LocationScale`) keeps the index, which, looked for numerically, gave the
+  variance of $2t_{2.0000005}$ as `Inf`. Otherwise existence is decided by the tail of
   the density times the power, with a margin that takes an index within $10^{-6}$ of the order
   for the order itself: so decided, the variance of a tilt that left a Student-$t$ with
   2.0000005 degrees of freedom unchanged was `Inf`. A moment that does not exist is `NaN`, or
@@ -422,8 +439,13 @@ jumps and quantiles.
   one half, maximum above, median at one half. In `synthesize`, `backstop` may also be `false`
   or a distribution of the user's. A backstop that copies a scenario is kept, with a warning.
 - `redundant` measures the EMR between two components (§6.4, (6.8)–(6.9)) from the columns of a
-  design; before a synthesis the design is built against the equal-weight mixture of the
-  components. The printed result of `synthesize` names the pairs within $10^{-6}$ of 0.5.
+  design, each scaled by its sum, both in Float64 at least. In the design's type a Float16
+  design lost its copies: two identical columns of 8192 masses of 1/8192 gave 0, each product of
+  two masses rounding to zero, and identical random columns 0.4964. Before a synthesis the design
+  is built against the equal-weight mixture of the components. The printed result of
+  `synthesize` names the pairs within $10^{-6}$ of 0.5. When the constraint holds a component at
+  the baseline's weight, it also says that the constraint splits the baseline and a copy of it
+  unevenly (methodology §6.4). With nothing held, an uneven split is the data's, of a near copy.
   Nothing is dropped.
 
 ### 4.4 Evaluation design (C5)
@@ -435,7 +457,17 @@ holds the captured masses and the $K\times K$ matrix of cross moments $C_{jk}=\i
 nodes. From masses computed elsewhere, and by Monte Carlo, $C$ is summed over the nodes, each
 term formed as the smaller mass over $\beta_i$ times the larger, in Float64 at least; a node
 where $\beta_i=0$ and both masses are positive makes it infinite, however small they are. With
-the product of the masses formed first, the term underflowed and was dropped.
+the product of the masses formed first, the term underflowed and was dropped. Where the
+quotient overflows, the term is formed from the fractions and exponents of the three numbers
+(a mass of $10^{-10}$ where the reference has $10^{-320}$ made $C$ infinite for a term of
+$10^{300}$), and in $\alpha'C\alpha$ a term is $\alpha_j(\alpha_kC_{jk})$, which neither overflows
+nor turns an infinite moment into `NaN` when two weights multiply to zero. The EMR too is summed
+in Float64 at least: in Float32 a million equal masses gave 0.50452 for 0.5, and in Float16 8192
+of them 0.125. $C$ itself is stored in the design's type, so an entry beyond the largest number of
+that type is infinite, and an ESS below about $1/\texttt{floatmax}$ comes out 0. In Float16 that is
+any ESS below $1.5\times10^{-5}$: a mass of 0.5 where the reference has $2^{-20}$ gives 0 for
+$3.8\times10^{-6}$. Storing $C$ wider would give it a type parameter of its own in
+`EvaluationDesign`, for numbers that print as 0.0%.
 
 **Quadrature in one variable** (`src/evaluation/quadrature.jl`), the default.
 
@@ -558,8 +590,35 @@ zeros, without a barrier parameter.
   tried, and a refused release does not reset the count of steps taken without help from the
   objective.
 - **Linear dependence.** If the reduced Hessian is singular (duplicated scenarios with
-  $\epsilon=0$) a ridge is added, the result carries `unique = false`, and a warning is issued.
-  With $\epsilon>0$ duplicates get equal weights and the solution is unique.
+  $\epsilon=0$) a ridge is added to the Newton step. With $\epsilon>0$ duplicates get equal
+  weights and the solution is unique.
+- **Uniqueness**, decided at the end. With $\epsilon=0$ the gradient is orthogonal to every step
+  that keeps the mixture, so by the first-order conditions such a step changes no weight that a
+  constraint holds with a positive multiplier. It moves the free weights, the baseline with the
+  components tied to it by such a multiplier and, where the multiplier is zero, a component at
+  zero (up only) or one tied with the baseline (not above it). The weights are unique unless the
+  null space of the scaled Hessian on those coordinates, among steps that sum to zero (smallest
+  eigenvalue at most $10^{-11}$), holds a step of the allowed signs. For each of its $k$
+  coordinates and each sign, whether a step with that coordinate at least 1 (or at most $-1$)
+  keeps every sign to within $1.5\times10^{-8}$ is a least-distance problem, solved by nonnegative
+  least squares (Lawson and Hanson, 1974, ch. 23): $2k$ small problems, and no limit on the
+  number of components. The edges of the cone that the signs cut out, tried one by one, were
+  $\binom{q}{k-1}$ for $q$ signs, and beyond $10^5$ of them the test answered without looking
+  that the weights were not unique: ten pairs of copies at zero, 21 components, where the
+  baseline alone reproduces the reference. If there is such a step, `unique = false`, with a
+  warning. The final face alone, without the components at zero, called
+  a continuum of optima unique: mixtures of two uniforms with weights 0.1, 0.2 and 0.9 on the
+  first, against a reference with 0.11, gave $(0.9,0.1,0)$ with `unique` true, where
+  $(0.9875,0,0.0125)$ and every point between do as well. Linearly dependent components can have
+  unique weights: a copy of the baseline at zero while a component is tied with the baseline
+  (methodology §6.4), or a reference that a single point of the simplex reproduces (against the
+  mixture with 0.1, the weights $(1,0,0)$ above). With $\epsilon>0$ the test is the same, and the
+  prior makes the Hessian definite unless it is too weak to be resolved: with
+  $\epsilon=10^{-15}$, the split between the baseline and a near copy of it is not. For a design
+  in a lower precision, with rounding unit $u$, the two tolerances are at least $16u$ and
+  $(16u)^2$: rounded to Float32, the mixtures above had a multiplier of $3.3\times10^{-8}$ at
+  zero, and rounded to Float16 a curvature of $7.6\times10^{-8}$ along the segment of optima,
+  and with the tolerances of the search alone both were called unique.
 - **Underflow.** Where $\beta_i+F_i$ is below $\sqrt{\texttt{floatmin}}$ the Hessian term is
   formed from factors that cannot overflow (§8.3). In the Newton direction the step of the
   block with the largest terms is taken from the others through the sum constraint: for a

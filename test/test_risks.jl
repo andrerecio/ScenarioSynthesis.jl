@@ -157,6 +157,14 @@ end
     crossing = ([-2, -1, 0, 1, 2], [-10, -1, 0, 1, 10], [-1.0, -0.9, 0.0, 0.9, 1.0])
     @test_throws "cross at positions 1 and 2, 4 and 5" RU.core_pce_percentiles(crossing...)
     @test_throws "0.1 for positions 1 and 5, 0.9 for positions 2 and 4" RU.core_pce_percentiles(crossing...)
+    # The arithmetic is in Float64 whatever the inputs: in Int8, 90 + 110 overflowed, and these
+    # percentiles, which equal model quantiles leave as they are, were refused as crossed.
+    small = Int8[90, 100, 110]
+    @test RU.core_pce_percentiles(small, small, small) == [90.0, 100.0, 110.0]
+    # Inputs at which it overflows. NaN passed the test of the order: [NaN, 0.0, NaN].
+    huge = [-1e308, 0.0, 1e308]
+    @test_throws "not finite" RU.core_pce_percentiles(huge, huge, huge)
+    @test_throws "not finite" RU.core_pce_percentiles([-1.0, 0.0, 1.0], [-1e-300, 0.0, 1e-300], huge)
     # The fitted reference for inflation, and the parameters printed in the paper's figure,
     # which are those of the CPI percentiles before the conversion (methodology §14).
     inflation = fit_skewt(probs => core; fixed = (dof = ru.inflation_dof,)).distribution
