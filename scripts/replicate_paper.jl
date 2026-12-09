@@ -123,11 +123,26 @@ interval(values, v) = searchsortedfirst(values, v)
 # reweighted, and the effective sample size of those weights. The authors find the tilting vector
 # by twenty Newton steps on the sample; with indicator scores the solution is this ratio of the
 # target probability of each interval to the share of the sample in it.
+#
+# An interval with a target probability and no draw has no tilt, and is an error. Its factor was
+# Inf: the scenario row came out with the percentiles of the baseline (a median of +0.14 for a
+# target of -3, on 50 draws), an ET% of 0 and a weight, or the design refused a reference draw
+# in it with "component masses must be finite and non-negative". The December 2018 scenarios of
+# Table 4 met it at 200 draws in 28 runs of 40; at the default of a million draws no interval is
+# empty.
 function sample_tilt(x, probs, values)
     target = diff([0.0; probs; 1.0])
     share = zeros(length(target))
     for v in x
         share[interval(values, v)] += 1
+    end
+    for k in eachindex(share)
+        (share[k] == 0 && target[k] > 0) || continue
+        where = k == 1 ? "at or below $(values[1])" :
+                k > length(values) ? "above $(values[end])" : "in ($(values[k - 1]), $(values[k])]"
+        error("none of the $(length(x)) baseline draws is $where, to which the targets $values at " *
+              "$probs give a probability of $(target[k]): the sample cannot be tilted to them. " *
+              "Use more draws")
     end
     share ./= length(x)
     return target ./ share, inv(sum(target .^ 2 ./ share))

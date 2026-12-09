@@ -109,6 +109,12 @@ code written for the one before.
   Julia's default convention, type 7 of Hyndman and Fan; MATLAB's `prctile`, which the authors
   call, is type 5. The 15th percentile of `[1, 2, 3, 4]` is 1.45 in the one and 1.1 in the
   other. On 10^6 draws the difference is far below the printed digits.
+- **`scripts/replicate_paper.jl` refuses a sample that cannot be tilted to its targets.** An
+  interval with a target probability and no draw of the baseline sample had an infinite factor.
+  On small samples a scenario row then came out with the baseline's percentiles, an ET% of 0 and
+  a weight, or the design refused a reference draw in the interval without naming the cause:
+  the December 2018 scenarios met one or the other in most runs at 200 draws or fewer. The error
+  names the interval. At the default of a million draws no interval is empty.
 - **`plot_synthesis` and `plot_scenarios` draw a synthesis of one variable in a multivariate
   type.** With an `MvNormal` of length one, say, `summary_table` worked, while `plot_synthesis`
   failed with a `MethodError` and `plot_scenarios` refused one variable as not one or two. Each

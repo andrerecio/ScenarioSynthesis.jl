@@ -337,4 +337,17 @@ end
     end
     @test Core.eval(replication, :(agreement([0.4 1.3 2.5 28.7 62.6 0.41 0.31 0.27],
                                              [0.35 1.36 2.61 28.7 62.6 0.41 0.31 0.27]))) == [6, 1, 1]
+
+    # A sample with no draw where a target puts probability cannot be tilted to it: an error that
+    # names the interval. The factor of the interval was Inf, and on these 50 draws a scenario
+    # with a median of -3 came out with a median of +0.14, an ET% of 0 and 0.375 of the
+    # maximum-likelihood weights; a reference draw in such an interval stopped the design.
+    using StableRNGs
+    @test_throws "none of the 50 baseline draws is at or below -3.0" Core.eval(replication, :(
+        authors_procedure((reference = Normal(), baseline = Normal(), medians = [-3.0], band = false);
+                          n = 50, rng = $(StableRNG(1)))))
+    @test_throws "is in (0.0, 2.0]" Core.eval(replication, :(sample_tilt([-1.0, 3.0], [0.25, 0.75], [0.0, 2.0])))
+    @test_throws "is above 0.0" Core.eval(replication, :(sample_tilt([-1.0], [0.5], [0.0])))
+    factor, tilting_ess = Core.eval(replication, :(sample_tilt([-1.0, 1.0, 3.0, 5.0], [0.5], [2.0])))
+    @test factor == [1.0, 1.0] && tilting_ess == 1.0
 end
