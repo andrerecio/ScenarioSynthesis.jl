@@ -736,6 +736,18 @@ components, the posterior mode gives the two excluded scenarios the weight of th
 each, against 0.64 for the baseline alone in [P, Table 4]) — "equal weight", as [P] says — and the
 maximum-likelihood weights are not unique.
 
+*(Own note.)* "Equal weight" can fail for a copy of the baseline, because the constraint (4.3)
+treats the baseline and its copy differently. Moving weight from the baseline to the copy leaves
+the mixture unchanged but lowers the cap on every other component. When the constraint holds
+another component at the baseline's weight, the baseline keeps more than the copy, and the
+maximum-likelihood weights give the copy nothing; in the example below they are unique. With
+reference $\mathcal N(3,1)$, baseline $\mathcal N(0,1)$, a copy of it and $\mathcal N(3,1)$
+itself, the posterior mode is $(0.498,\,0.003,\,0.498)$ and the maximum-likelihood weights are
+$(0.5,\,0,\,0.5)$. With $\mathcal N(1,1)$ as the second scenario, the mode is
+$(0.442,\,0.116,\,0.442)$ against reference $\mathcal N(0.5,1)$, where that scenario is tied,
+and splits evenly ($0.413$ each) against $\mathcal N(0.2,1)$, where it is not. A pair that does
+not include the baseline is treated alike by the constraint, and is split evenly.
+
 ---
 
 ## 7. Backstop scenario

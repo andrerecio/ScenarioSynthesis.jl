@@ -441,7 +441,9 @@ jumps and quantiles.
   design lost its copies: two identical columns of 8192 masses of 1/8192 gave 0, each product of
   two masses rounding to zero, and identical random columns 0.4964. Before a synthesis the design
   is built against the equal-weight mixture of the components. The printed result of
-  `synthesize` names the pairs within $10^{-6}$ of 0.5.
+  `synthesize` names the pairs within $10^{-6}$ of 0.5. When the constraint holds a component at
+  the baseline's weight, it also says that the constraint splits the baseline and a copy of it
+  unevenly (methodology §6.4). With nothing held, an uneven split is the data's, of a near copy.
   Nothing is dropped.
 
 ### 4.4 Evaluation design (C5)

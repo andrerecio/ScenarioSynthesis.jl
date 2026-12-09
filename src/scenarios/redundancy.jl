@@ -36,8 +36,15 @@ Pairs of mixture components that cannot be told apart: those whose expected misc
 rate against each other is within `atol` of 0.5, the value for two identical densities.
 
 Redundant components — two scenarios with the same point forecast, or a scenario whose forecast
-is the baseline's — have weights that are not separately meaningful: only their sum is determined
-by the maximum-likelihood weights, and the posterior mode splits it evenly. The paper leaves such
+is the baseline's — have weights that are not separately meaningful, since the reference cannot
+tell them apart. As a rule only their sum is determined by the maximum-likelihood weights, and the
+posterior mode splits it evenly. The exception is the baseline and a copy of it when the
+constraint that no component outweighs the baseline holds another component at the baseline's
+weight: the constraint then sets their split, the baseline takes more of the sum, and the
+maximum-likelihood weights give the copy none (methodology §6.4). For
+`synthesize(Normal(3, 1), Normal(), [Normal(), Normal(3, 1)]; backstop = false)`, in which the
+first scenario copies the baseline and the second is tied with it, the posterior mode is
+`[0.498, 0.003, 0.498]` and the maximum-likelihood weights `[0.5, 0, 0.5]`. The paper leaves such
 scenarios out. Nothing is left out here: the pairs are reported and the choice is yours.
 
 Returns a vector of `(first, second, emr)`, most alike first, and empty when no pair is that

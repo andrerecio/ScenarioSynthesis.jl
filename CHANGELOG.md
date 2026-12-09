@@ -85,6 +85,14 @@ code written for the one before.
   between half the EMR and the EMR: for `Normal(0, 1)` and `Normal(1, 1)` the EMR is 0.398 and
   the smallest error rate 0.309. Methodology §3.1, the `emr` docstring, the README and the
   site's front page are corrected; the measure and the weights are unchanged.
+- **The documentation of `redundant` says how the constraint on the baseline splits a copy of
+  it.** It said that the posterior mode splits the weight of two redundant components evenly,
+  and that the maximum-likelihood weights determine only their sum. When the constraint holds
+  another component at the baseline's weight, it sets the split between the baseline and a copy
+  of it instead. Against the reference `Normal(3, 1)`, with the baseline `Normal()`, a copy of it
+  and `Normal(3, 1)`, the posterior mode is `[0.498, 0.003, 0.498]` and the maximum-likelihood
+  weights are `[0.5, 0, 0.5]`, unique. The printed summary of such a synthesis says so
+  (methodology §6.4).
 - **`scripts/replicate_paper.jl` computes sample percentiles as the authors' code does.** The
   recreation of the authors' procedure took the percentiles of the baseline sample, of the
   scenario resamples (from which the backstop is built) and of the synthesis resamples with

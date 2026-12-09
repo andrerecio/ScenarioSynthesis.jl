@@ -906,6 +906,39 @@ end
     @test !result.mle.unique && result.mode.unique
     text = sprint(show, MIME"text/plain"(), result)
     @test occursin("Not distinguishable", text) && occursin("Baseline = Supply constraints", text)
+    @test !occursin("split by the constraint", text)
+    # A copy of the baseline while the constraint holds another component at the baseline's
+    # weight: the constraint, not the data, splits the two, unevenly, and the maximum-likelihood
+    # weights give the copy nothing and are unique (methodology §6.4). The docstring promised an
+    # even split of the posterior mode, and a sum alone determined by the maximum likelihood.
+    held = @test_logs synthesize(Normal(3, 1), Normal(), [Normal(), Normal(3, 1)]; backstop = false)
+    @test held.mode.tied == [false, false, true]
+    @test within(held.mode.weights, [0.4983, 0.0034, 0.4983], 1e-4)
+    @test within(held.mle.weights, [0.5, 0.0, 0.5], 1e-9) && held.mle.unique
+    text = sprint(show, MIME"text/plain"(), held)
+    @test occursin("Baseline = Scenario 1", text)
+    @test occursin("Baseline and Scenario 1 are split by the constraint, not evenly", text)
+    # With the second scenario tied it is uneven, and without a tie even again.
+    tied = synthesize(Normal(0.5, 1), Normal(), [Normal(), Normal(1, 1)]; backstop = false)
+    @test tied.mode.tied[3] && within(tied.mode.weights, [0.442, 0.116, 0.442], 1e-3)
+    even = @test_logs (:warn, r"linearly dependent") synthesize(Normal(0.2, 1), Normal(), [Normal(), Normal(1, 1)];
+                                                               backstop = false)
+    @test !any(even.mode.tied)
+    @test even.mode.weights[1] ≈ even.mode.weights[2] rtol = 1e-6
+    @test !even.mle.unique
+    @test !occursin("split by the constraint", sprint(show, MIME"text/plain"(), even))
+    # A near copy of the baseline that the data split themselves, with nothing tied: the
+    # constraint splits nothing, whether it is on or off. The line was printed for both, with
+    # the mode at 0.458 and 0.542 against Normal(1, 1) and the constraint off, and at 0.542 and
+    # 0.458 against Normal(-1, 1) with it on.
+    for (reference, modal) in ((Normal(1, 1), false), (Normal(-1, 1), true), (Normal(-1, 1), false))
+        near = synthesize(reference, Normal(), [Normal(0.002, 1)]; backstop = false, modal_baseline = modal)
+        @test !any(near.mode.tied)
+        @test abs(near.mode.weights[1] - near.mode.weights[2]) > 0.08
+        shown = sprint(show, MIME"text/plain"(), near)
+        @test occursin("Baseline = Scenario 1", shown)
+        @test !occursin("split by the constraint", shown)
+    end
     clean = synthesize(reference, baseline_of(tb), tb.scenarios)
     @test isempty(redundant(clean))
     @test !occursin("Not distinguishable", sprint(show, MIME"text/plain"(), clean))
