@@ -451,6 +451,14 @@ end
     @test curves(only(axes_of(fig))) == 2
     @test renders(fig)
     @test renders(plot_scenarios(p, [alternative]))
+    # A scenario of other variables than the baseline is refused. One of two variables against a
+    # baseline of one was drawn by its first marginal, the second variable dropped unsaid; one of
+    # three against a baseline of two stopped in the contours.
+    wide = MvNormal([0.0, 100.0], [1.0 0.0; 0.0 1.0])
+    @test_throws "a scenario of 2 variables for a baseline of 1" plot_scenarios(p, [wide])
+    pair = MvNormal(zeros(2), [1.0 0.0; 0.0 1.0])
+    trio = MvNormal(zeros(3), [1.0 0.0 0.0; 0.0 1.0 0.0; 0.0 0.0 1.0])
+    @test_throws "a scenario of 3 variables for a baseline of 2" plot_scenarios(pair, [trio])
 end
 
 @testitem "Plots: two variables" tags = [:plots, :copula, :joint] begin

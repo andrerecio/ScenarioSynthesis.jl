@@ -570,4 +570,11 @@ end
                        method = MonteCarlo(5000; rng = StableRNG(1)))
     @test plain.mode.weights[1] > 0.9
     @test summary_table(plain).P50_1[1:2] ≈ [2.0, 1.0] atol = 1e-10
+    # A scenario of other variables than the baseline, refused with one message wherever it is
+    # passed (`plot_scenarios` drew one of two variables against a baseline of one).
+    trio = MvNormal(zeros(3), [1.0 0.0 0.0; 0.0 1.0 0.0; 0.0 0.0 1.0])
+    @test_throws "a scenario of 3 variables for a baseline of 2" synthesize(mvn, mvn, [trio]; backstop = false,
+                                                                            method = MonteCarlo(1000; rng = StableRNG(1)))
+    @test_throws "a scenario of 3 variables for a baseline of 2" redundant(mvn, [trio]; method = MonteCarlo(1000; rng = StableRNG(1)))
+    @test_throws "a scenario of 3 variables for a baseline of 2" backstop(baseline, [trio])
 end

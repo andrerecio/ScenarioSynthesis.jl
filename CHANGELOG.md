@@ -119,6 +119,10 @@ code written for the one before.
   type.** With an `MvNormal` of length one, say, `summary_table` worked, while `plot_synthesis`
   failed with a `MethodError` and `plot_scenarios` refused one variable as not one or two. Each
   distribution is now drawn by its marginal, as the table takes it.
+- **A scenario of other variables than its baseline is refused, with one message wherever it is
+  passed.** `plot_scenarios` drew a scenario of two variables against a baseline of one by its
+  first marginal, dropping the second variable without a word, and stopped in the contours for
+  three against two; `synthesize` and `redundant` refused it with a message about the reference.
 - **The documents say where the papers, the authors' code and the Federal Reserve documents are
   published.** The sources table of the method (§1) gave paths to local copies. It now links arXiv
   and the FEDS pages for the papers, federalreserve.gov for the Greenbook and the Tealbooks,

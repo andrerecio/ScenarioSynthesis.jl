@@ -199,7 +199,14 @@ end
 
 _as_density(baseline, s::Scenario) = scenario_density(baseline, s)
 _as_density(::ContinuousUnivariateDistribution, d::ContinuousUnivariateDistribution) = d
-_as_density(::ContinuousMultivariateDistribution, d::ContinuousMultivariateDistribution) = d
+# Every entry point converts its scenarios here, so the number of variables is checked here.
+# Unchecked, `plot_scenarios` drew a scenario of two variables against a baseline of one by its
+# first marginal, and dropped the second variable without a word.
+function _as_density(baseline::ContinuousMultivariateDistribution, d::ContinuousMultivariateDistribution)
+    length(d) == length(baseline) ||
+        throw(ArgumentError("a scenario of $(length(d)) variables for a baseline of $(length(baseline)): the scenarios must be distributions of the same variables as the baseline"))
+    return d
+end
 _as_density(baseline, x) =
     throw(ArgumentError("expected a Scenario or a continuous distribution of the same variables as the baseline; got $(typeof(x))"))
 
