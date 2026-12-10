@@ -693,6 +693,14 @@ end
         edge = EvaluationDesign(1:3, T[2.0^-20, 2.0^-10 - 2.0^-20, 1 - 2.0^-10], reshape(T[0.5, 0, 0.5], 3, 1))
         @test ess(edge, 1) == (T == Float16 ? 0 : 1 / (0.25 / 2.0^-20 + 0.25 / (1 - 2.0^-10)))
     end
+    # So is a cross moment of masses above 256 in Float16, at least the square of the mass, and
+    # the ESS of a component alone then comes out 0 too, as for the same weights given as a
+    # vector: the square of the mass overflowed in the design's type, and it was NaN.
+    large = EvaluationDesign(1:2, Float16[0.5, 0.5], reshape(Float16[150.0, 150.0], 2, 1))
+    @test large.C[1, 1] == Inf
+    @test ess(large, 1) === Float16(0)
+    @test ess(large) == [ess(large, 1)] == [ess(large, [1.0])]
+    @test ess(EvaluationDesign(1:2, Float16[0.5, 0.5], reshape(Float16[0.5, 0.5], 2, 1)), 1) === Float16(1)
 
     # Integer and mixed element types are promoted.
     @test EvaluationDesign(1:2, [1, 1] .// 2, [1 0; 0 1]) isa EvaluationDesign{Float64}

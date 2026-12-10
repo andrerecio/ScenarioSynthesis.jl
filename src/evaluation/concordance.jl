@@ -54,19 +54,30 @@ end
 # skipped, so an infinite moment only matters for components that are in the mixture. A term is
 # α_j (α_k C_jk): with weights of at most 1 it cannot overflow, and an infinite moment stays
 # infinite. Formed as (α_j α_k) C_jk, two weights of 1e-200 multiplied to zero, and zero times
-# an infinite moment gave an ESS of NaN for one of 0.
+# an infinite moment gave an ESS of NaN for one of 0. Computed in Float64 at least, as the EMR.
 function _ess(mass::AbstractVector, C::AbstractMatrix, α::AbstractVector)
-    num = zero(float(promote_type(eltype(mass), eltype(α))))
-    den = zero(float(promote_type(eltype(C), eltype(α))))
+    T = float(promote_type(eltype(mass), eltype(C), eltype(α)))
+    W = promote_type(T, Float64)
+    num = zero(W)
+    den = zero(W)
     @inbounds for k in eachindex(α)
         α[k] > 0 || continue
-        num += mass[k] * α[k]
+        num += W(mass[k]) * W(α[k])
         for j in eachindex(α)
             α[j] > 0 || continue
-            den += α[j] * (α[k] * C[j, k])
+            den += W(α[j]) * (W(α[k]) * W(C[j, k]))
         end
     end
-    return _ess_ratio(num^2, den)
+    return T(_ess_ratio(num^2, den))
+end
+
+# The ESS of component j alone, in Float64 at least and returned in the design's type. In that
+# type the square of a mass above √floatmax overflowed, 256 in Float16, and with C infinite the
+# ESS was NaN, where the same weights given as a vector gave 0.
+function _ess(mass::AbstractVector, C::AbstractMatrix, j::Integer)
+    T = float(promote_type(eltype(mass), eltype(C)))
+    W = promote_type(T, Float64)
+    return T(_ess_ratio(W(mass[j])^2, W(C[j, j])))
 end
 
 # mass² / C, and 0 for a mass of 0 (or one whose square underflows, as C then does): 0 / 0 is
@@ -143,8 +154,10 @@ or a logarithm, a plausible-looking small value with `converged = false` and a w
 `converged` of the design before reading a small effective sample size.
 
 The cross moments of a design are stored in its type, so that one beyond the largest number of
-that type is infinite: an effective sample size below about `1 / floatmax(T)` comes out 0. This
-matters only in a low precision: in Float16, below 1.5e-5.
+that type is infinite, and the effective sample size then comes out 0: for masses that add to
+one, any below about `1 / floatmax(T)`; and any at all for a mass above `√floatmax(T)`, whose
+cross moment is at least its square. This matters only in a low precision: in Float16, an ESS
+below 1.5e-5, or masses above 256, which are best normalised.
 
 The arguments are as for [`emr`](@ref). Unlike the EMR, the ESS is not symmetric: `p` is the
 density the draws come from.
@@ -163,10 +176,10 @@ end
 
 function ess(design::EvaluationDesign, j::Integer)
     _check_component(design, j)
-    return _ess_ratio(design.mass[j]^2, design.C[j, j])
+    return _ess(design.mass, design.C, j)
 end
 
-ess(design::EvaluationDesign) = [_ess_ratio(design.mass[j]^2, design.C[j, j]) for j in 1:_ncomponents(design)]
+ess(design::EvaluationDesign) = [_ess(design.mass, design.C, j) for j in 1:_ncomponents(design)]
 
 const _Density = Union{ContinuousUnivariateDistribution,ContinuousMultivariateDistribution}
 

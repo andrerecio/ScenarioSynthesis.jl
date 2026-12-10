@@ -205,13 +205,33 @@ end
     @test discretize(p, (components[1],), MonteCarlo(10; rng = StableRNG(2))) isa EvaluationDesign      # a tuple
     @test_throws ArgumentError MonteCarlo(1)
     @test_throws ArgumentError discretize(p, [], MonteCarlo(10))
-    # Weights that are not normalised overflow when a density ratio exceeds about e^709: here a
-    # spike of width 1e-306 on the farthest of the draws. Normalised, they do not.
+    # Weights that are not normalised overflow when a density ratio over the number of draws
+    # exceeds about e^709.78: here a spike of width 1e-310 on the farthest of the draws.
+    # Normalised, they do not.
     draws = rand(StableRNG(3), Normal(), 10^4)
-    spike = Normal(draws[argmax(abs.(draws))], 1e-306)
-    @test logpdf(spike, mean(spike)) - logpdf(Normal(), mean(spike)) > 710
+    far = draws[argmax(abs.(draws))]
+    spike = Normal(far, 1e-310)
+    @test logpdf(spike, far) - logpdf(Normal(), far) - log(10^4) > 710
     @test_throws "use `normalize = true`" discretize(Normal(), [spike], MonteCarlo(10^4; rng = StableRNG(3), normalize = false))
     @test discretize(Normal(), [spike], MonteCarlo(10^4; rng = StableRNG(3))).mass ≈ [1.0]
+    # A ratio above e^709.78 that the number of draws brings below it: the exponential of the
+    # largest log ratio overflowed first. The weights were refused as overflowing without
+    # normalisation, and the captured mass was Inf with it. A spike of width 1e-306.
+    narrow = Normal(far, 1e-306)
+    top = logpdf(narrow, far) - logpdf(Normal(), far)
+    @test 709.78 < top < 709.78 + log(10^4)
+    for normalize in (true, false)
+        design = discretize(Normal(), [narrow], MonteCarlo(10^4; rng = StableRNG(3), normalize))
+        @test captured_mass(design)[1] ≈ exp(top - log(10^4)) rtol = 1e-12
+    end
+    @test discretize(Normal(), [narrow], MonteCarlo(10^4; rng = StableRNG(3), normalize = false)).M[argmax(abs.(draws)), 1] ≈
+          exp(top - log(10^4)) rtol = 1e-12
+    # The same from log ratios given directly.
+    ratios = [vcat([712.0], zeros(99))]
+    for normalize in (true, false)
+        design = ScenarioSynthesis._importance_design(collect(1.0:100.0), zeros(100), ratios, MonteCarlo(100; normalize))
+        @test captured_mass(design)[1] ≈ exp(712 - log(100)) + 0.99 rtol = 1e-12
+    end
     @test sprint(show, MonteCarlo(500; rng = StableRNG(1))) == "MonteCarlo(500 draws, self-normalised weights)"
     @test sprint(show, MonteCarlo(500; normalize = false)) == "MonteCarlo(500 draws, weights not normalised)"
 

@@ -136,8 +136,8 @@ function _importance_design(nodes::AbstractVector, logp::Vector{Float64},
             M[i, j] = r
             total += r
         end
-        captured[j] = exp(top) * (total / n)
-        factor = method.normalize ? inv(total) : exp(top) / n
+        captured[j] = _exp_times(top, total / n)
+        factor = method.normalize ? inv(total) : _exp_times(top, 1 / n)
         isfinite(factor) ||
             throw(ArgumentError("the weights of component $j overflow; use `normalize = true`"))
         @inbounds for i in 1:n
@@ -149,6 +149,12 @@ function _importance_design(nodes::AbstractVector, logp::Vector{Float64},
     mass = vec(sum(M; dims = 1))
     return EvaluationDesign(nodes, β, M, mass, captured, 1.0, _cross_moments(β, M), true)
 end
+
+# exp(t) s for 0 < s <= 1: as written where exp(t) is a number, and from the logarithms where
+# only the product is. Above a largest log ratio of 709.78 exp(t) overflowed while the mean ratio
+# did not: `captured_mass` was Inf, and without normalisation the weights were refused as
+# overflowing.
+_exp_times(t::Float64, s::Float64) = (e = exp(t); isfinite(e) ? e * s : exp(t + log(s)))
 
 # Several variables: the draws are the columns of a matrix, and each is a node.
 function discretize(reference::ContinuousMultivariateDistribution,

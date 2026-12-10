@@ -174,6 +174,12 @@ code written for the one before.
   mean of a tilt that left `SkewT(0, 1e135, 2, 1.5)` unchanged was 2.6e-4 short. A tilt of a
   Student-t or a skew-t now takes its tail as far as it needs, and for other tilts such a moment
   is refused (`docs/method/implementation.md`, §4.3).
+- **`MonteCarlo` designs with a density ratio above e^709.78.** The exponential of the largest
+  log ratio overflowed before it was divided by the number of draws: `captured_mass` was `Inf`,
+  and without normalisation the weights were refused as overflowing. The ESS of a component
+  alone is computed in Float64 at least, as that of a mixture: in Float16 a mass above 256 had
+  an ESS of `NaN`, and now has 0, as the same weights given as a vector, its cross moment being
+  infinite in that type (the `ess` docstring says so).
 
 ## 0.3.1 — 2026-12-07
 

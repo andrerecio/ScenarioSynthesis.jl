@@ -476,7 +476,11 @@ of them 0.125. $C$ itself is stored in the design's type, so an entry beyond the
 that type is infinite, and an ESS below about $1/\texttt{floatmax}$ comes out 0. In Float16 that is
 any ESS below $1.5\times10^{-5}$: a mass of 0.5 where the reference has $2^{-20}$ gives 0 for
 $3.8\times10^{-6}$. Storing $C$ wider would give it a type parameter of its own in
-`EvaluationDesign`, for numbers that print as 0.0%.
+`EvaluationDesign`, for numbers that print as 0.0%. A mass above $\sqrt{\texttt{floatmax}}$, 256 in
+Float16, has $C_{jj}$ at least its square and infinite, and an ESS of 0 whatever its true value:
+masses in a low precision are best normalised. The ESS itself is computed in Float64 at least,
+for one component as for a mixture; in the design's type the square of such a mass overflowed
+too, and the ESS of the component alone was `NaN`.
 
 **Quadrature in one variable** (`src/evaluation/quadrature.jl`), the default.
 
@@ -560,7 +564,9 @@ $3.8\times10^{-6}$. Storing $C$ wider would give it a type parameter of its own 
 - **Captured mass.** `captured` is the average density ratio of each component before
   normalisation, which `captured_mass` returns; `mass` is the column sums of $M$, which the ESS
   formula needs. Self-normalisation hides mass outside the reference's support (§8.2).
-- Ratios are formed in logs and scaled by the largest. The log density of each distinct
+- Ratios are formed in logs and scaled by the largest, which is multiplied back from the
+  logarithms where its exponential overflows (beyond a log ratio of 709.78, where
+  `captured_mass` was `Inf`). The log density of each distinct
   distribution is computed once per sample: for the baseline and tilts of it, one skew-$t$
   evaluation per draw.
 - **Accuracy** against quadrature, Dec 2007, at $n=2\times10^5$: EMR within $4\times10^{-4}$,
