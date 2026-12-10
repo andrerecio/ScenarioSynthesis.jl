@@ -135,6 +135,15 @@ code written for the one before.
   within 1.5e-3 of the package's weights and below their objective, and no printed number of
   either paper that depends on the weights changes its agreement with the tables (methodology
   §10.5, §13.5).
+- **`bvar_draws` and `bvar_forecast` no longer fail after a fit with a hyperparameter on its
+  lower bound.** The curvature in such a coordinate is centred one step inside the bound, and
+  the step back could round to the number below it, where the posterior is -Inf: the curvature
+  had `NaN` in a row and a column and `Inf` on the diagonal, with `converged = true`, and the
+  sampler failed with "matrix contains Infs or NaNs" (two of 2,000 simulated pairs of series
+  with ψ on its lower bound). The points of the differences are now kept within the bounds, as
+  is the start of the chain, whose reflection could round past the upper bound. The marginal
+  likelihood no longer underflows for data in units below about 1e-81, and `fit_bvar` refuses
+  data without columns with a reason instead of failing inside.
 
 ## 0.3.1 — 2026-12-07
 
