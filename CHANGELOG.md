@@ -164,6 +164,9 @@ code written for the one before.
   square, for 0. It is now 0 there, and in general the density of the other variables for a
   variable independent of them. An outcome that is not a number has a log density that is not
   a number, as for `MvNormal`; it was -Inf.
+- **The kurtosis of a `SkewT` with very many degrees of freedom.** From the square root of the
+  largest number on (1.3e154 in Float64, 1.8e19 in Float32) ν² overflowed and the kurtosis was
+  `NaN`; it is now that of the skew-normal.
 
 ## 0.3.1 — 2026-12-07
 
