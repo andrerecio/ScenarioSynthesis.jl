@@ -96,7 +96,15 @@ function _expectation(d, k::Int, centre::Float64, cuts::Vector{Float64})
     for (edge, direction, open) in ((inner[1], -1, cuts[1] == -Inf), (inner[end], 1, cuts[end] == Inf))
         open || continue
         reach = log(_LARGEST_OUTCOME / (width + abs(edge)))
-        reach > 0 || continue
+        # A Student-t or a skew-t, the baselines whose tail index is known, computes its density
+        # in units of its own scale, and the bound on the outcome is not its own: its tail is
+        # taken out to e^30 widths, where what is left to the rate is exact to e^-30. Beyond
+        # 1e140 the tail was skipped, whole, for the others too: the mean of a tilt that left
+        # SkewT(0, 1e135, 2, 1.5) unchanged was 2.6e-4 short of that of its baseline. For the
+        # others it is now refused.
+        known && (reach = max(reach, 30.0))
+        reach > 0 ||
+            error("a moment of order $k of $d could not be computed: its tail lies beyond $_LARGEST_OUTCOME, where densities may not be computable")
         at(u) = weighted(edge + direction * width * expm1(u), log(width) + u)
         # Pieces of very different lengths: the integrand may be gone after u = 1 or last to the end.
         stops = [filter(<(reach), [0.0, 1.0, 10.0, 100.0]); reach]
@@ -137,14 +145,24 @@ distributions there differ: `Pareto` has an infinite mean where a tilt of it has
 """
 function mean(d::_TiltedDistribution)
     cuts = _moment_cuts(d)
-    return _has_moment(d, 1, cuts) ? _expectation(d, 1, 0.0, cuts) : NaN
+    return _has_moment(d, 1, cuts) ? _mean(d, cuts) : NaN
+end
+
+# The mean as the median plus the expected distance from it. Computed as the expected value of y
+# itself, its error was the tolerance of the quadrature times the distance from 0, not times the
+# spread: a tilt that left Normal(1e11, 1) unchanged had a mean 1.2e-4 off and a skewness of
+# 3.7e-4. At 1e12 the moments are still refused: there the spacing of the numbers, not the
+# centre, keeps the quadrature from its tolerance.
+function _mean(d::_TiltedDistribution, cuts::Vector{Float64})
+    centre = Float64(quantile(d, 0.5))
+    return centre + _expectation(d, 1, centre, cuts)
 end
 
 function var(d::_TiltedDistribution)
     cuts = _moment_cuts(d)
     _has_moment(d, 1, cuts) || return NaN
     _has_moment(d, 2, cuts) || return Inf
-    return _expectation(d, 2, _expectation(d, 1, 0.0, cuts), cuts)
+    return _expectation(d, 2, _mean(d, cuts), cuts)
 end
 
 # The central moment of order k over the standard deviation to the power k; `missing_value` when
@@ -153,7 +171,7 @@ function _standardised_moment(d::_TiltedDistribution, k::Int, missing_value::Flo
     cuts = _moment_cuts(d)
     _has_moment(d, 2, cuts) || return NaN
     _has_moment(d, k, cuts) || return missing_value
-    centre = _expectation(d, 1, 0.0, cuts)
+    centre = _mean(d, cuts)
     return _expectation(d, k, centre, cuts) / _expectation(d, 2, centre, cuts)^(k / 2)
 end
 

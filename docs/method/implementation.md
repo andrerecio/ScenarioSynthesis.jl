@@ -423,7 +423,16 @@ jumps and quantiles.
   there: densities cannot be computed beyond about $10^{154}$, and close to the edge of
   existence much of a moment lies beyond (70% of the variance at 2.001 degrees of freedom). The
   rate follows from the tail index where it is known; read off the integrand, it loses digits
-  near the edge (the variance at $2+10^{-10}$ degrees of freedom was $10^{-4}$ off).
+  near the edge (the variance at $2+10^{-10}$ degrees of freedom was $10^{-4}$ off). The bound
+  of $10^{140}$ is on the outcome, but a Student-$t$ or a skew-$t$ computes its density in units
+  of its scale: for a tilt of one the tail is taken out to $e^{30}$ widths of the cuts whatever
+  the scale (a scale of $10^{135}$ had its tail skipped, and a mean $2.6\times10^{-4}$ short). For
+  other tilts a tail that lies beyond $10^{140}$ is refused.
+- The mean is the median plus the expected distance from it, and the central moments are taken
+  about it. As the expected value of $y$ itself its error was the tolerance times the distance
+  from 0: $1.2\times10^{-4}$ for an unchanged tilt of $N(10^{11},1)$. What is left there is the
+  spacing of the numbers near the median ($1.5\times10^{-5}$ at $10^{11}$); at $10^{12}$ the
+  quadrature cannot reach its tolerance and the moments are refused.
 - Accuracy $10^{-12}$ or better against closed forms away from the edge of existence, and up to
   it for tilts on percentiles of Student-$t$ and skew-$t$ baselines ($10^{-13}$ for the variance
   at $2+10^{-14}$ degrees of freedom); 3 ms a moment with a skew-$t$ baseline.

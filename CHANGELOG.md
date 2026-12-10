@@ -167,6 +167,13 @@ code written for the one before.
 - **The kurtosis of a `SkewT` with very many degrees of freedom.** From the square root of the
   largest number on (1.3e154 in Float64, 1.8e19 in Float32) ν² overflowed and the kurtosis was
   `NaN`; it is now that of the skew-normal.
+- **Moments of tilts far from the origin, and on a large scale.** The mean was the expected value
+  of y itself, with an error of the tolerance times the distance from 0: a tilt that left
+  `Normal(1e11, 1)` unchanged had a mean 1.2e-4 off and a skewness of 3.7e-4. It is now the
+  median plus the expected distance from it. A tail that lay beyond 1e140 was skipped whole: the
+  mean of a tilt that left `SkewT(0, 1e135, 2, 1.5)` unchanged was 2.6e-4 short. A tilt of a
+  Student-t or a skew-t now takes its tail as far as it needs, and for other tilts such a moment
+  is refused (`docs/method/implementation.md`, §4.3).
 
 ## 0.3.1 — 2026-12-07
 
