@@ -163,7 +163,10 @@ percentiles or scores (see [`tilt`](@ref)).
 """
 scenario_density(::ContinuousUnivariateDistribution, s::Scenario{<:ContinuousUnivariateDistribution}) = s.spec
 
-scenario_density(::ContinuousMultivariateDistribution, s::Scenario{<:ContinuousMultivariateDistribution}) = s.spec
+# The number of variables is checked here: a scenario of two variables against a baseline of one
+# was returned as it was, and `plot_scenarios` drew it by its first marginal.
+scenario_density(baseline::ContinuousMultivariateDistribution, s::Scenario{<:ContinuousMultivariateDistribution}) =
+    _same_variables(baseline, s.spec, " \"$(s.name)\"")
 
 function scenario_density(baseline::ContinuousUnivariateDistribution, s::Scenario{_LocationShift})
     length(s.spec.median) == 1 ||
@@ -197,18 +200,24 @@ function scenario_density(baseline::ContinuousUnivariateDistribution, s::Scenari
     return tilt(baseline, [lo, 0.5, hi] => collect(values))
 end
 
+# Every entry point converts its scenarios here, so the number of variables is checked here, and
+# for a `Scenario` in `scenario_density`. Unchecked, `plot_scenarios` drew a scenario of two
+# variables against a baseline of one by its first marginal, and dropped the second variable
+# without a word.
 _as_density(baseline, s::Scenario) = scenario_density(baseline, s)
 _as_density(::ContinuousUnivariateDistribution, d::ContinuousUnivariateDistribution) = d
-# Every entry point converts its scenarios here, so the number of variables is checked here.
-# Unchecked, `plot_scenarios` drew a scenario of two variables against a baseline of one by its
-# first marginal, and dropped the second variable without a word.
-function _as_density(baseline::ContinuousMultivariateDistribution, d::ContinuousMultivariateDistribution)
-    length(d) == length(baseline) ||
-        throw(ArgumentError("a scenario of $(length(d)) variables for a baseline of $(length(baseline)): the scenarios must be distributions of the same variables as the baseline"))
-    return d
-end
+_as_density(baseline::ContinuousMultivariateDistribution, d::ContinuousMultivariateDistribution) =
+    _same_variables(baseline, d, "")
 _as_density(baseline, x) =
     throw(ArgumentError("expected a Scenario or a continuous distribution of the same variables as the baseline; got $(typeof(x))"))
+
+# `d`, if it has as many variables as the baseline; `name` is that of the scenario, if it has one.
+function _same_variables(baseline::ContinuousMultivariateDistribution, d::ContinuousMultivariateDistribution,
+                         name::AbstractString)
+    length(d) == length(baseline) ||
+        throw(ArgumentError("a scenario$name of $(length(d)) variables for a baseline of $(length(baseline)): the scenarios must be distributions of the same variables as the baseline"))
+    return d
+end
 
 function _middle(x::Vector{Float64})
     s = sort(x)

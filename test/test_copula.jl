@@ -577,4 +577,10 @@ end
                                                                             method = MonteCarlo(1000; rng = StableRNG(1)))
     @test_throws "a scenario of 3 variables for a baseline of 2" redundant(mvn, [trio]; method = MonteCarlo(1000; rng = StableRNG(1)))
     @test_throws "a scenario of 3 variables for a baseline of 2" backstop(baseline, [trio])
+    # And as a `Scenario`, which `scenario_density` returned as it was.
+    @test_throws "a scenario \"Trio\" of 3 variables for a baseline of 2" synthesize(mvn, mvn, [Scenario("Trio", trio)];
+                                                                                  backstop = false,
+                                                                                  method = MonteCarlo(1000; rng = StableRNG(1)))
+    @test_throws "a scenario \"Trio\" of 3 variables for a baseline of 2" redundant(mvn, [Scenario("Trio", trio)];
+                                                                                 method = MonteCarlo(1000; rng = StableRNG(1)))
 end

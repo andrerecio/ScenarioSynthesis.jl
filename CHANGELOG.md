@@ -155,6 +155,9 @@ code written for the one before.
   divergent. A tail that has stopped falling after 120 doublings but holds less than the
   tolerance was dropped (`TDist(2)` against `TDist(4)` at `rtol = 1e-2`: 0.067); it now flags
   the design unless the integral is found infinite (`docs/method/implementation.md`, §4.4).
+- **A scenario of other variables than its baseline is refused when given as a `Scenario`
+  too.** `scenario_density` returned a joint distribution in a `Scenario` as it was, and
+  `plot_scenarios` drew one of two variables against a baseline of one by its first marginal.
 
 ## 0.3.1 — 2026-12-07
 
