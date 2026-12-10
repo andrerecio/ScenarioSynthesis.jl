@@ -201,6 +201,10 @@ end
     @test_throws ArgumentError RU.histogram_percentiles([0.0, 0.0], [10, 30, 60])
     @test_throws ArgumentError RU.histogram_percentiles([0.0, 1.0], [0.1, 0.3, 0.6])       # not in percent
     @test_throws ArgumentError RU.histogram_percentiles([0.0, 1.0], [-10, 50, 60])
+    # Edges that are not finite: `issorted` let NaN through, and [NaN, 1.0] and [-Inf, Inf]
+    # became the percentile values.
+    @test_throws "must be finite" RU.histogram_percentiles([NaN, 1.0], [30, 40, 30])
+    @test_throws "must be finite" RU.histogram_percentiles([-Inf, Inf], [30, 40, 30])
 
     # A skew-t for each: the first step of the conversion of [P2, appendix D]. The fit follows
     # the histogram to a tenth of a point of growth or so.

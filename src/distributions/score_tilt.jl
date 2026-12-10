@@ -788,6 +788,10 @@ function _build_score_tilt(baseline::ContinuousUnivariateDistribution, @nospecia
     all(isfinite, targets) || throw(ArgumentError("targets must be finite; got $targets"))
     all(s -> !isempty(methods(s)), scores) ||
         throw(ArgumentError("scores must be functions of the outcome"))
+    # Checked as `Quadrature` checks its own: the filter below dropped a NaN or an infinite one
+    # without a word.
+    all(x -> x isa Real && isfinite(x), breakpoints) ||
+        throw(ArgumentError("breakpoints must be finite; got $(collect(breakpoints))"))
 
     lo, hi = Float64(minimum(baseline)), Float64(maximum(baseline))
     knots = Float64[]

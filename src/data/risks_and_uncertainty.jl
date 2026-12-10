@@ -96,6 +96,8 @@ annual = fit_skewt(ScenarioSynthesis.RisksAndUncertainty.histogram_percentiles(h
 function histogram_percentiles(edges::AbstractVector{<:Real}, percent::AbstractVector{<:Real})
     length(percent) == length(edges) + 1 ||
         throw(DimensionMismatch("$(length(edges)) edges make $(length(edges) + 1) bins; got $(length(percent)) probabilities"))
+    # Finite first: `issorted` lets NaN through, and [NaN, 1.0] became the percentile values.
+    all(isfinite, edges) || throw(ArgumentError("the edges must be finite; got $edges"))
     issorted(edges; lt = <=) || throw(ArgumentError("the edges must increase"))
     all(>=(0), percent) || throw(ArgumentError("probabilities cannot be negative"))
     abs(sum(percent) - 100) <= 0.5 ||

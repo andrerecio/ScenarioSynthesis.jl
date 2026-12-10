@@ -180,6 +180,10 @@ code written for the one before.
   alone is computed in Float64 at least, as that of a mixture: in Float16 a mass above 256 had
   an ESS of `NaN`, and now has 0, as the same weights given as a vector, its cross moment being
   infinite in that type (the `ess` docstring says so).
+- **Inputs refused with a reason:** `RisksAndUncertainty.histogram_percentiles` with edges that
+  are not finite (`[NaN, 1.0]` became the percentile values), `synthesize` with two variables
+  of one name and no percentiles, and `tilt` on scores with breakpoints that are not finite,
+  which were dropped unsaid.
 
 ## 0.3.1 — 2026-12-07
 

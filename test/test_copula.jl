@@ -536,6 +536,9 @@ end
     @test named.variables == ["growth", "inflation"]
     @test named.mode.weights == result.mode.weights
     @test_throws "P15_x" synthesize(reference, baseline, scenarios; backstop = false, variables = ["x", "x"])
+    # Also without percentiles, where there are no columns to tell them apart: it was accepted.
+    @test_throws "must be distinct" synthesize(reference, baseline, scenarios; backstop = false, probs = Float64[],
+                                               variables = ["x", "x"])
     @test synthesize(Normal(), Normal(0.1, 1), [Scenario("a"; median = 0.5)]; variables = "growth", backstop = false).variables == ["growth"]
     printed = sprint(show, MIME"text/plain"(), result)
     @test occursin("P50_inflation", printed) && occursin("Stagflation", printed)
