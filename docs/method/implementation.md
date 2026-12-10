@@ -488,7 +488,19 @@ $3.8\times10^{-6}$. Storing $C$ wider would give it a type parameter of its own 
   negligible too. For a slowly falling tail the rest is many times the last piece. When the
   tail has not died out after 120 doublings, the rest is summed as a geometric series if its
   ratio is below one and set to infinity otherwise: this returns an ESS of 0 for a divergent
-  $\int p_j^2/p$ and the right value just short of divergence. The masses are not extrapolated.
+  $\int p_j^2/p$ and the right value just short of divergence. A tail that has stopped falling
+  but holds less than the tolerance flags the design, unless the integral is found infinite as
+  follows. The masses are not extrapolated.
+- **Divergence far out** (`_divergent_tails!`). The extension stops where its pieces stop
+  mattering, which for a component narrower than the reference in the body and heavier in the
+  tails is before the tails take over: $p_j^2/p$ falls near the body and rises without bound
+  further out ($SkewT(0, 0.5, 0, 50)$ against $N(0,1)$ stopped near 15, with an ESS of 0.67 for 0).
+  On each infinite side of the reference, $\int p_jp_k/p$ is therefore set to infinity when it
+  diverges there, decided from the tail indices when the reference and both components have
+  them (`_tail_index`: Student-$t$, skew-$t$, tilts on percentiles and affine maps of them;
+  divergent when $\nu_j+\nu_k\le\nu$), and otherwise from the log integrand times the distance
+  at $10^{50}$ and $10^{100}$ interquartile ranges, which must fall by a margin, as for the
+  moments of a tilt (§4.3). A tail within about $10^{-6}$ of the edge counts as divergent there.
 - **Grading.** Beyond the outermost cuts of each density no piece is more than 16 times as wide
   as its distance from them plus an eighth of the range between them. Without it a far
   breakpoint or a much wider component leaves a piece whose nodes all lie beyond where

@@ -129,7 +129,12 @@ It is 1 only when the two coincide. It is 0 when the integral diverges: when `f`
 sufficiently heavier than those of `p`, or puts mass where `p` has none. For a synthesis,
 `1 - ess` measures how incomplete the scenario set is relative to the reference.
 
-By [`Quadrature`](@ref), a divergence in an infinite tail gives exactly 0. One at a finite end of
+By [`Quadrature`](@ref), a divergence in an infinite tail gives exactly 0. It is decided from
+the tail indices when the reference and the component are Student-t or skew-t densities, or
+tilts on percentiles or moved and scaled copies of them, and otherwise from the integrand far
+out, 1e50 and 1e100 interquartile ranges of the reference from its median. There a tail within
+about 1e-6 of divergence, an integrand that falls like `|y|^-(1 + 1e-6)` or slower, counts as
+divergent, although its integral is finite. One at a finite end of
 the support (a gamma component against a log-normal reference, near zero) gives
 exactly 0 when the cross moment overflows at once, a tiny number such as 1e-283 when it is only
 astronomically large, both with `converged = true`; and, for a divergence that is a small power

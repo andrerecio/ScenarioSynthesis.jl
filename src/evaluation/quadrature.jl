@@ -445,13 +445,16 @@ mutable struct _Accumulator
     # The integrals of `q` on which halving gave up; whether the design has converged depends on
     # what they come to (`_settle!`).
     unresolved::Vector{Bool}
+    # Pairs (j, k), j ≤ k, whose ∫ p_j p_k / p was still not falling at the end of a tail, by
+    # less than the tolerance (`_extend!`).
+    stalled::Vector{NTuple{2,Int}}
     # The pieces themselves, kept only on request: the grid for two variables is built on them.
     panels::Union{Nothing,Vector{_Panel}}
 end
 
 _Accumulator(K::Int, keep::Bool = false) =
     _Accumulator(zeros(3K + 2), zeros(K, K), Float64[], Float64[], Float64[], 0, true,
-                 fill(false, 3K + 2), keep ? _Panel[] : nothing)
+                 fill(false, 3K + 2), NTuple{2,Int}[], keep ? _Panel[] : nothing)
 
 function _store!(acc::_Accumulator, P::_Panel, scale::Vector{Float64})
     K = size(P.lq, 2)
@@ -502,6 +505,7 @@ function _merge!(acc::_Accumulator, sub::_Accumulator)
     acc.npanels += sub.npanels
     acc.converged &= sub.converged
     acc.unresolved .|= sub.unresolved
+    append!(acc.stalled, sub.stalled)
     acc.panels === nothing || append!(acc.panels, sub.panels)
     return acc
 end
@@ -566,13 +570,18 @@ end
 
 # What halving gave up on, at its depth, at adjacent numbers or when the pieces ran out: the
 # design has not converged, unless it is only integrals ∫ p_j² / p that come out infinite, which
-# nothing in the pieces where halving stopped would make finite.
+# nothing in the pieces where halving stopped would make finite. The same for the tails that
+# stalled below the tolerance (`_extend!`): an ESS with weight on j and k is 0 if the integral of
+# the pair, of j or of k is infinite.
 function _settle!(acc::_Accumulator)
     K = size(acc.C, 1)
     for m in eachindex(acc.unresolved)
         acc.unresolved[m] || continue
         j = m - (2K + 1)
         (1 <= j <= K && acc.C[j, j] == Inf) || (acc.converged = false)
+    end
+    for (j, k) in acc.stalled
+        Inf in (acc.C[j, k], acc.C[j, j], acc.C[k, k]) || (acc.converged = false)
     end
     return acc
 end
@@ -665,9 +674,80 @@ function _extend!(acc::_Accumulator, ctx::_QuadContext, edge::Float64, width::Fl
             acc.C[j, k] += tail * ratio / (1 - ratio)
         elseif tail > ctx.rtol * acc.C[j, k]
             acc.C[j, k] = Inf
+        else
+            # A tail that has stopped falling and holds less than the tolerance. Dropped, it made
+            # a divergent integral finite: t(2) against t(4) at rtol = 1e-2 had an ESS of 0.067,
+            # with `converged = true`. Whether the integral diverges is decided far out
+            # (`_divergent_tails!`); unless that makes it infinite, or the integral of j or k
+            # alone, in which case its value does not enter any ESS, the design has not
+            # converged (`_settle!`).
+            push!(acc.stalled, (j, k))
         end
     end
     return acc
+end
+
+# Whether ∫ p_j p_k / p diverges in the infinite tails of the reference: the integral is set to
+# infinity for every pair whose integrand does not fall far out, whatever the extension found.
+# The extension sees the tail out to where its pieces stop mattering, and for a component
+# narrower than the reference in the body and heavier in the tails, that is before the tails
+# take over: p_j² / p fell over the first pieces and the extension stopped near 15, while
+# further out it rises without bound. SkewT(0, 0.5, 0, 50) against a normal reference had an
+# ESS of 0.67 for 0, and a part of weight 1e-6 with a Student-t tail of index 2 against t(4)
+# 0.94 for 0, both with `converged = true`.
+#
+# Decided from the tail indices where the type gives them for the reference and both components
+# (`_tail_index`): the integrand falls like |y|^-(ν_j + ν_k - ν + 1), and diverges when
+# ν_j + ν_k ≤ ν. Otherwise from the logarithm of the integrand times the distance from the
+# reference's median, at 1e50 and 1e100 interquartile ranges, as for the moments of a tilt
+# (`_moment_end`): it must fall, and by a margin. At an index of exactly ν − ν_j it is level,
+# the logarithmic divergence of t(2) against t(4), and rounding would decide. A tail within
+# about 1e-6 of that edge counts as divergent, although its integral, about the inverse of that
+# distance, is finite. Looked at nearer, 1e12 and 1e24 and then 1e4 and 1e8 interquartile ranges
+# out, where a log density cannot be computed that far. The reference's log density is -Inf
+# far out only by underflow or overflow, on an infinite side: that point is not used.
+function _divergent_tails!(acc::_Accumulator, ctx::_QuadContext)
+    K = length(ctx.components)
+    reference = ctx.reference
+    index = _tail_index(reference)
+    indices = [_tail_index(d) for d in ctx.components]
+    known = index !== nothing && isfinite(index) && all(ν -> ν !== nothing && isfinite(ν), indices)
+    for dir in (-1, 1)
+        (dir > 0 ? maximum(reference) == Inf : minimum(reference) == -Inf) || continue
+        if known
+            for k in 1:K, j in 1:k
+                indices[j] + indices[k] <= index && (acc.C[j, k] = Inf)
+            end
+            continue
+        end
+        centre, far = _overflow_distance(ctx)
+        spread = far / _OVERFLOW_IQRS
+        (isfinite(spread) && spread > 0 && isfinite(centre)) || continue
+        ys = [centre + dir * spread * t for t in (1.0e50, 1.0e100, 1.0e12, 1.0e24, 1.0e4, 1.0e8)]
+        lp = [_far_logpdf(reference, y) for y in ys]
+        lp[lp .== -Inf] .= NaN
+        lq = [_far_logpdf(d, y) for y in ys, d in ctx.components]
+        for k in 1:K, j in 1:k
+            for m in (1, 3, 5)
+                yn, yf = ys[m], ys[m + 1]
+                dn, df = abs(yn - centre), abs(yf - centre)
+                (isfinite(yf) && dn > 0 && df > 1.0e3 * dn) || continue
+                a = lq[m, j] + lq[m, k] - lp[m] + log(dn)
+                b = lq[m + 1, j] + lq[m + 1, k] - lp[m + 1] + log(df)
+                (isnan(a) || isnan(b)) && continue
+                (b == -Inf || b < a - 1.0e-6 * log(df / dn)) || (acc.C[j, k] = Inf)
+                break
+            end
+        end
+    end
+    return acc
+end
+
+# A log density far out: -Inf or finite, NaN where it is not a number or is +Inf.
+function _far_logpdf(d, y::Float64)
+    isfinite(y) || return NaN
+    l = Float64(logpdf(d, y))
+    return l == Inf ? NaN : l
 end
 
 # Where each density has its mass: the interval between its quantiles at the smallest level of the
@@ -828,6 +908,7 @@ function _quadrature(reference, components, method::Quadrature; keep::Bool = fal
 
     _extend!(acc, ctx, points[1], _tail_width(points, cores, -1), -1)
     _extend!(acc, ctx, points[end], _tail_width(points, cores, +1), +1)
+    _divergent_tails!(acc, ctx)
 
     C = acc.C
     for k in 1:K, j in 1:(k - 1)

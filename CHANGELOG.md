@@ -144,6 +144,17 @@ code written for the one before.
   is the start of the chain, whose reflection could round past the upper bound. The marginal
   likelihood no longer underflows for data in units below about 1e-81, and `fit_bvar` refuses
   data without columns with a reason instead of failing inside.
+- **Quadrature gives an ESS of 0 for every integral ∫ p_j² / p that diverges in an infinite
+  tail.** The tail extension stops where its pieces stop mattering, which for a component
+  narrower than the reference in the body and heavier in the tails is before the tails take
+  over: `SkewT(0, 0.5, 0, 50)` against a normal reference had an ESS of 0.67, and a part of
+  weight 1e-6 with tail index 2 against `TDist(4)` 0.94, both with `converged = true`, for 0.
+  Divergence is now decided far out, from the tail indices of Student-t and skew-t densities
+  (and of tilts on percentiles and affine maps of them) and otherwise from the integrand at
+  1e50 and 1e100 interquartile ranges, where a tail within about 1e-6 of divergence counts as
+  divergent. A tail that has stopped falling after 120 doublings but holds less than the
+  tolerance was dropped (`TDist(2)` against `TDist(4)` at `rtol = 1e-2`: 0.067); it now flags
+  the design unless the integral is found infinite (`docs/method/implementation.md`, §4.4).
 
 ## 0.3.1 — 2026-12-07
 
