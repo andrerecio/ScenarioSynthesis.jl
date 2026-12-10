@@ -74,6 +74,28 @@ end
     @test logpdf(bounded, [-1.0, 0.0]) == -Inf
     @test isfinite(logpdf(bounded, [1.0, 0.0]))
     @test insupport(bounded, [1.0, 0.0]) && !insupport(bounded, [-1.0, 0.0])
+    # On an end of a bounded support the normal score is infinite. The density of the copula is
+    # then 0 for a variable correlated with another, and does not depend on the score for one
+    # that is not: independent uniforms had a log density of -Inf on the edges of the square,
+    # for 0, and so had one uniform alone.
+    square = GaussianCopulaDistribution([Uniform(0, 1), Uniform(0, 1)], 0.0)
+    for x in ([0.0, 0.5], [0.5, 1.0], [0.0, 1.0], [1.0, 1.0])
+        @test logpdf(square, x) == 0
+    end
+    @test logpdf(GaussianCopulaDistribution([Uniform(0, 1)], ones(1, 1)), [0.0]) == 0
+    @test logpdf(GaussianCopulaDistribution([Uniform(0, 1), Uniform(0, 1)], 0.5), [0.0, 0.5]) == -Inf
+    # Three variables, the first independent of the other two: on the end of its support the
+    # density is that of the other two.
+    block = [1.0 0.0 0.0; 0.0 1.0 0.4; 0.0 0.4 1.0]
+    partial = GaussianCopulaDistribution([Uniform(0, 1), Normal(), SkewT(0.0, 1.0, 1.0, 5.0)], block)
+    @test logpdf(partial, [0.0, 0.3, -0.2]) ≈ logpdf(partial, [0.5, 0.3, -0.2]) rtol = 1e-14
+    @test isfinite(logpdf(partial, [0.5, 0.3, -0.2]))
+    # An outcome that is not a number has a log density that is not a number, as for MvNormal;
+    # it was -Inf.
+    @test isnan(logpdf(NORMALS, [NaN, 0.0]))
+    @test isnan(logpdf(NORMALS, [0.0, NaN]))
+    @test isnan(logpdf(bounded, [-1.0, NaN]))
+    @test isnan(logpdf(MvNormal(zeros(2), COVARIANCE), [NaN, 0.0]))
 
     # Draws: each variable has its marginal (its distribution function at the draws is uniform)
     # and the normal scores have the correlation of the copula.

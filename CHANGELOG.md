@@ -158,6 +158,12 @@ code written for the one before.
 - **A scenario of other variables than its baseline is refused when given as a `Scenario`
   too.** `scenario_density` returned a joint distribution in a `Scenario` as it was, and
   `plot_scenarios` drew one of two variables against a baseline of one by its first marginal.
+- **The log density of a `GaussianCopulaDistribution` on an end of a bounded support, and at
+  an outcome that is not a number.** The normal score is infinite on such an end, and the log
+  density was -Inf whatever the dependence: independent uniforms had -Inf on the edges of the
+  square, for 0. It is now 0 there, and in general the density of the other variables for a
+  variable independent of them. An outcome that is not a number has a log density that is not
+  a number, as for `MvNormal`; it was -Inf.
 
 ## 0.3.1 — 2026-12-07
 
