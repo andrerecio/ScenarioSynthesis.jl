@@ -135,6 +135,55 @@ code written for the one before.
   within 1.5e-3 of the package's weights and below their objective, and no printed number of
   either paper that depends on the weights changes its agreement with the tables (methodology
   §10.5, §13.5).
+- **`bvar_draws` and `bvar_forecast` no longer fail after a fit with a hyperparameter on its
+  lower bound.** The curvature in such a coordinate is centred one step inside the bound, and
+  the step back could round to the number below it, where the posterior is -Inf: the curvature
+  had `NaN` in a row and a column and `Inf` on the diagonal, with `converged = true`, and the
+  sampler failed with "matrix contains Infs or NaNs" (two of 2,000 simulated pairs of series
+  with ψ on its lower bound). The points of the differences are now kept within the bounds, as
+  is the start of the chain, whose reflection could round past the upper bound. The marginal
+  likelihood no longer underflows for data in units below about 1e-81, and `fit_bvar` refuses
+  data without columns with a reason instead of failing inside.
+- **Quadrature gives an ESS of 0 for every integral ∫ p_j² / p that diverges in an infinite
+  tail.** The tail extension stops where its pieces stop mattering, which for a component
+  narrower than the reference in the body and heavier in the tails is before the tails take
+  over: `SkewT(0, 0.5, 0, 50)` against a normal reference had an ESS of 0.67, and a part of
+  weight 1e-6 with tail index 2 against `TDist(4)` 0.94, both with `converged = true`, for 0.
+  Divergence is now decided far out, from the tail indices of Student-t and skew-t densities
+  (and of tilts on percentiles and affine maps of them) and otherwise from the integrand at
+  1e50 and 1e100 interquartile ranges, where a tail within about 1e-6 of divergence counts as
+  divergent. A tail that has stopped falling after 120 doublings but holds less than the
+  tolerance was dropped (`TDist(2)` against `TDist(4)` at `rtol = 1e-2`: 0.067); it now flags
+  the design unless the integral is found infinite (`docs/method/implementation.md`, §4.4).
+- **A scenario of other variables than its baseline is refused when given as a `Scenario`
+  too.** `scenario_density` returned a joint distribution in a `Scenario` as it was, and
+  `plot_scenarios` drew one of two variables against a baseline of one by its first marginal.
+- **The log density of a `GaussianCopulaDistribution` on an end of a bounded support, and at
+  an outcome that is not a number.** The normal score is infinite on such an end, and the log
+  density was -Inf whatever the dependence: independent uniforms had -Inf on the edges of the
+  square, for 0. It is now 0 there, and in general the density of the other variables for a
+  variable independent of them. An outcome that is not a number has a log density that is not
+  a number, as for `MvNormal`; it was -Inf.
+- **The kurtosis of a `SkewT` with very many degrees of freedom.** From the square root of the
+  largest number on (1.3e154 in Float64, 1.8e19 in Float32) ν² overflowed and the kurtosis was
+  `NaN`; it is now that of the skew-normal.
+- **Moments of tilts far from the origin, and on a large scale.** The mean was the expected value
+  of y itself, with an error of the tolerance times the distance from 0: a tilt that left
+  `Normal(1e11, 1)` unchanged had a mean 1.2e-4 off and a skewness of 3.7e-4. It is now the
+  median plus the expected distance from it. A tail that lay beyond 1e140 was skipped whole: the
+  mean of a tilt that left `SkewT(0, 1e135, 2, 1.5)` unchanged was 2.6e-4 short. A tilt of a
+  Student-t or a skew-t now takes its tail as far as it needs, and for other tilts such a moment
+  is refused (`docs/method/implementation.md`, §4.3).
+- **`MonteCarlo` designs with a density ratio above e^709.78.** The exponential of the largest
+  log ratio overflowed before it was divided by the number of draws: `captured_mass` was `Inf`,
+  and without normalisation the weights were refused as overflowing. The ESS of a component
+  alone is computed in Float64 at least, as that of a mixture: in Float16 a mass above 256 had
+  an ESS of `NaN`, and now has 0, as the same weights given as a vector, its cross moment being
+  infinite in that type (the `ess` docstring says so).
+- **Inputs refused with a reason:** `RisksAndUncertainty.histogram_percentiles` with edges that
+  are not finite (`[NaN, 1.0]` became the percentile values), `synthesize` with two variables
+  of one name and no percentiles, and `tilt` on scores with breakpoints that are not finite,
+  which were dropped unsaid.
 
 ## 0.3.1 — 2026-12-07
 

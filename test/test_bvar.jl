@@ -381,6 +381,57 @@ end
     @test _reflect_into!([1.25, -0.25, 2.5, -1.75], zeros(4), ones(4)) == [0.75, 0.25, 0.5, 0.25]
 end
 
+@testitem "BVAR: steps that round past a bound" tags = [:bvar] setup = [BVARSetup] begin
+    using ScenarioSynthesis: _bounds, _conjugate, _curvature, _omega, _reflect_into!
+
+    # Two series, the second the first a period later, and ψ of both on its lower bound. The
+    # curvature in a coordinate on a bound is centred one step inside it, and the step back
+    # rounded to the number below the bound, where the posterior is -Inf: the curvature had NaN
+    # in the row and column of ψ[1] and Inf on its diagonal, with `converged = true`, and
+    # `bvar_draws` failed with "matrix contains Infs or NaNs".
+    rng = StableRNG(1373)
+    x1 = cumsum(randn(rng, 60)) .* 0.3
+    x2 = vcat(0.0, x1[1:(end - 1)]) .+ 1e-3 .* randn(rng, 60)
+    fit = @test_logs (:warn, r"psi\[1\] = .*\(lower bound\)") fit_bvar(hcat(x1, x2); lags = 1, sum_of_coefficients = false,
+                                                                         single_unit_root = false)
+    lower, upper = _bounds(fit.model)
+    @test fit.converged
+    @test fit.mode[2:3] == lower[2:3]
+    @test all(isfinite, fit.curvature)
+    draws = bvar_draws(fit, 2_000; rng = StableRNG(1))
+    @test 0.05 < draws.acceptance < 0.8
+
+    # The same on functions known in closed form, -Inf outside the bounds: one falling from its
+    # lower bound with a slope of 1000, one from its upper bound with a slope of 1000 - 2u.
+    l = 0.0009765172387018054
+    @test (l + 1e-6) - 1e-6 < l                       # the step back from l + 1e-6 is below l
+    falling(γ) = l <= γ[1] <= 10 ? -1000 * γ[1] - γ[1]^2 : -Inf
+    @test _curvature(falling, [l], [l], [10.0], [-1])[1, 1] ≈ (1000 + 2l)^2 rtol = 1e-6
+    u = 7.832285328335241
+    @test (u - 1e-3 * u) + 1e-3 * u > u               # the step forward from u - h is above u
+    rising(γ) = 0 <= γ[1] <= u ? 1000 * γ[1] - γ[1]^2 : -Inf
+    @test _curvature(rising, [u], [0.0], [u], [1])[1, 1] ≈ (1000 - 2u)^2 rtol = 1e-6
+
+    # A reflection is computed from the rounded width, and lower + width can round past the upper
+    # bound: a tie of the subtraction rounded up, then one of the addition. -1 was reflected to
+    # the number above the bound.
+    lo, hi = 3 * 2.0^-53, 1 + 3 * 2.0^-52
+    @test lo + (hi - lo) > hi
+    @test lo <= _reflect_into!([-1.0], [lo], [hi])[1] <= hi
+    @test lo <= _reflect_into!([nextfloat(hi)], [lo], [hi])[1] <= hi
+
+    # In units of 1e-85, ψ is near 1e-170 and the product of two values of it underflows to 0:
+    # the marginal likelihood divided by it was not a number. Scaling the data and the prior mean
+    # by c and ψ by c² moves the log marginal likelihood by -nT log c and nothing else.
+    m = model()
+    ω, ψ = _omega(m, HYPER), HYPER.psi
+    c = 1e-85
+    plain = _conjugate(m.Y, m.X, m.prior_mean, ω, ψ, 5)
+    small = _conjugate(c .* m.Y, m.X, c .* m.prior_mean, ω, c^2 .* ψ, 5)
+    @test small.logm ≈ plain.logm - length(m.Y) * log(c) rtol = 1e-12
+    @test small.B ≈ c .* plain.B rtol = 1e-10
+end
+
 @testitem "BVAR: draws from the posterior" tags = [:bvar] setup = [BVARSetup] begin
     using ScenarioSynthesis: _bounds, _log_posterior, _posterior
 
@@ -611,6 +662,8 @@ end
     @test_throws ArgumentError fit_bvar(broken; lags = 2)
     @test_throws ArgumentError fit_bvar(hcat(DATA, ones(size(DATA, 1))); lags = 2)   # a constant column
     @test_throws UndefKeywordError fit_bvar(DATA)                                   # the lags are not guessed
+    # No variables: it failed inside, "reducing over an empty collection is not allowed".
+    @test_throws "no variables" fit_bvar(zeros(10, 0); lags = 1)
 
     # The arguments of the sampler are checked before the arrays for the draws are made: a
     # negative number gave "invalid Array dimensions", and a bad `scale` with many draws ran

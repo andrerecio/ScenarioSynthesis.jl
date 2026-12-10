@@ -171,25 +171,37 @@ end
 _from_score(m::ContinuousUnivariateDistribution, z::Real) =
     z <= 0 ? quantile(m, normcdf(z)) : cquantile(m, normccdf(z))
 
-# Log density of the copula at the scores `z`: −½ log det R − ½ z'(R⁻¹ − I)z.
+# Log density of the copula at the scores `z`: −½ log det R − ½ z'(R⁻¹ − I)z. The terms of
+# R⁻¹ − I that are 0 are left out, so that a score of a variable independent of the others may be
+# infinite.
 function _copula_logdensity(d::GaussianCopulaDistribution, z::AbstractVector{<:Real})
     q = 0.0
     @inbounds for j in eachindex(z), i in eachindex(z)
-        q += z[i] * d.form[i, j] * z[j]
+        f = d.form[i, j]
+        iszero(f) || (q += z[i] * f * z[j])
     end
     return -(d.logdet + q) / 2
 end
 
+# A score is infinite at an end of a bounded support, where the marginal's density need not be 0.
+# There the copula's density is 0 if the variable is correlated with another, and does not depend
+# on the score otherwise: an independent copula of two uniforms had a log density of -Inf on the
+# edges of the square, for 0. An outcome that is not a number has a log density that is not a
+# number, as for the normal distributions of Distributions; it was -Inf.
 function Distributions._logpdf(d::GaussianCopulaDistribution, x::AbstractVector{<:Real})
+    any(isnan, x) && return NaN
     total = 0.0
     z = Vector{Float64}(undef, length(d))
     for (k, m) in enumerate(d.marginals)
         lf = logpdf(m, x[k])
+        isnan(lf) && return NaN
         lf == -Inf && return -Inf
         total += lf
         z[k] = _normal_score(m, x[k])
     end
-    all(isfinite, z) || return -Inf
+    for k in eachindex(z)
+        (isfinite(z[k]) || all(iszero, view(d.form, :, k))) || return -Inf
+    end
     return total + _copula_logdensity(d, z)
 end
 

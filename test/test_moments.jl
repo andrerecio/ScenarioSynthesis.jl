@@ -135,6 +135,39 @@ end
     @test kurtosis(unchanged(reference)) == kurtosis(reference) == Inf
 end
 
+@testitem "Moments of tilts: far from the origin, and on a large scale" tags = [:moments, :tilting] begin
+    using Distributions
+
+    unchanged(d) = tilt(d, 0.5 => median(d))
+    # Far from the origin relative to the spread. The mean was the expected value of y itself,
+    # with an error of the tolerance times the distance from 0: a mean 1.2e-4 off at 1e11 and a
+    # skewness of 3.7e-4. It is now the median plus the expected distance from it. (At 1e12
+    # numbers are 1.2e-4 apart and the density cannot be integrated to the tolerance: the
+    # moments are refused.)
+    # What is left is the spacing of the numbers near μ, 1.5e-5 at 1e11.
+    for μ in (1e8, 1e11)
+        far = unchanged(Normal(μ, 1.0))
+        @test mean(far) - μ == 0
+        @test abs(skewness(far)) < 1e-10
+        @test var(far) ≈ 1 rtol = 1e-7
+    end
+    skewed = SkewT(1e8, 2.0, 3.0, 9.0)
+    @test abs(mean(unchanged(skewed)) - mean(skewed)) <= 2 * eps(1e8)
+    @test skewness(unchanged(skewed)) ≈ skewness(skewed) rtol = 1e-7
+    # On a large scale: the tail beyond the cuts lay beyond 1e140, where it was skipped whole.
+    # The mean of a skew-t with a scale of 1e135 and 1.5 degrees of freedom, unchanged, was
+    # 2.6e-4 short. A Student-t or a skew-t computes its density in units of its own scale, and
+    # its tail is now taken as far as it needs.
+    for scale in (1e125, 1e135, 1e150)
+        wide = SkewT(0.0, scale, 2.0, 1.5)
+        @test mean(unchanged(wide)) ≈ mean(wide) rtol = 1e-12
+        heavy = SkewT(0.0, scale, -1.0, 2.5)
+        @test var(unchanged(heavy)) ≈ var(heavy) rtol = 1e-10
+    end
+    # For other baselines that tail is refused, not skipped.
+    @test_throws "beyond 1.0e140" mean(tilt(Normal(0.0, 1e139), 0.5 => 1e138))
+end
+
 @testitem "Moments of tilts: tilts of tilts, mixtures, the synthesis" tags = [:moments, :tilting, :synthesis] begin
     using Distributions
     using QuadGK: quadgk

@@ -102,6 +102,51 @@ end
     @test emr(TDist(50), TDist(3)) ≈ emr_direct(TDist(50), TDist(3), 0.0) atol = 1e-9
 end
 
+@testitem "Evaluation: a divergence beyond where the tail extension stops" tags = [:evaluation] setup = [EvaluationSetup] begin
+    using Logging
+
+    # A component narrower than the reference in the body and heavier in the tails: p_j² / p
+    # falls over the first pieces of the extension, which stopped near 15, and rises without
+    # bound further out. These had an ESS between 0.67 and 0.94, with `converged = true`. The
+    # first and the last are decided from the integrand far out, the other two from the tail
+    # indices: 20 + 20 < 50, and 25 + 25 = 50, a logarithmic divergence.
+    for (p, f) in ((Normal(), SkewT(0, 0.5, 0, 50)),
+                   (TDist(50), SkewT(0, 0.5, 0, 20)),
+                   (TDist(50), SkewT(0, 0.8, 0, 25)),
+                   (TDist(4), MixtureModel([Normal(), TDist(2)], [1 - 1e-6, 1e-6])))
+        design = discretize(p, [f])
+        @test design.converged
+        @test ess(design, 1) == 0
+    end
+    # A logarithmic divergence at a coarse tolerance: after 120 doublings each piece of the tail
+    # held less than the tolerance, and the rest was dropped. The ESS was 0.067.
+    coarse = discretize(TDist(4), [TDist(2)], Quadrature(; rtol = 1e-2))
+    @test coarse.converged
+    @test ess(coarse, 1) == 0
+
+    # Just short of divergence the integrals stay finite, from the tail indices and from the
+    # integrand far out: 2.0001 + 2.0001 > 4, and a part with a tail index of 2.01.
+    near = ess(TDist(4), TDist(2 + 1e-4))
+    @test near > 0
+    @test near ≈ ess(discretize(TDist(4), [TDist(2 + 1e-4)], Quadrature(; rtol = 1e-13)), 1) rtol = 1e-8
+    mixed = MixtureModel([Normal(), TDist(2.01)], [1 - 1e-6, 1e-6])
+    @test ess(TDist(4), mixed) ≈ ess(TDist(4), Normal()) rtol = 1e-6
+    # Closer still, the tail no longer falls after 120 doublings and holds less than the
+    # tolerance: the integral is finite, about 1e9 times a piece, and cannot be computed. The
+    # design says so; it was dropped, with `converged = true`.
+    stalled = with_logger(NullLogger()) do
+        discretize(TDist(4), [TDist(2 + 5e-10)], Quadrature(; rtol = 1e-2))
+    end
+    @test !stalled.converged
+    # Not when the cross moment of a pair stalls in that way and comes out infinite: then the
+    # integral of one of the two alone is infinite (here of N(0, 1e4)), and the cross moment
+    # enters no ESS that is not 0.
+    wide = discretize(Normal(), Any[Normal(0, 1.3), Normal(0, 1e4)])
+    @test wide.converged
+    @test isinf(wide.C[1, 2])
+    @test ess(wide, 1) ≈ gaussian_scale_ess(1.3) rtol = 1e-8
+end
+
 @testitem "Evaluation: a far point in the mesh" tags = [:evaluation] setup = [EvaluationSetup] begin
     # A breakpoint far out, or a component with a very wide support, left one piece between the
     # last cut of the densities and that point. Its nodes lay beyond where ∫ f² / p dies out, the
@@ -648,6 +693,14 @@ end
         edge = EvaluationDesign(1:3, T[2.0^-20, 2.0^-10 - 2.0^-20, 1 - 2.0^-10], reshape(T[0.5, 0, 0.5], 3, 1))
         @test ess(edge, 1) == (T == Float16 ? 0 : 1 / (0.25 / 2.0^-20 + 0.25 / (1 - 2.0^-10)))
     end
+    # So is a cross moment of masses above 256 in Float16, at least the square of the mass, and
+    # the ESS of a component alone then comes out 0 too, as for the same weights given as a
+    # vector: the square of the mass overflowed in the design's type, and it was NaN.
+    large = EvaluationDesign(1:2, Float16[0.5, 0.5], reshape(Float16[150.0, 150.0], 2, 1))
+    @test large.C[1, 1] == Inf
+    @test ess(large, 1) === Float16(0)
+    @test ess(large) == [ess(large, 1)] == [ess(large, [1.0])]
+    @test ess(EvaluationDesign(1:2, Float16[0.5, 0.5], reshape(Float16[0.5, 0.5], 2, 1)), 1) === Float16(1)
 
     # Integer and mixed element types are promoted.
     @test EvaluationDesign(1:2, [1, 1] .// 2, [1 0; 0 1]) isa EvaluationDesign{Float64}

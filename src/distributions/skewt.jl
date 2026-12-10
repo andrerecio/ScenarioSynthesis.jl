@@ -530,7 +530,9 @@ function kurtosis(d::SkewT{T}) where {T}
     δ = _delta(α)
     μ = _std_mean(α, ν)
     κ2 = _std_var(α, ν)
-    fourth = isinf(ν) ? T(3) : 3 * ν^2 / ((ν - 2) * (ν - 4))
+    # As a product of two ratios: ν² and (ν - 2)(ν - 4) overflow from √floatmax on (1.3e154 in
+    # Float64, 1.8e19 in Float32), and their quotient was NaN.
+    fourth = 3 * _dofratio(ν, 2) * _dofratio(ν, 4)
     κ4 = fourth - 4 * μ^2 * (3 - δ^2) * _dofratio(ν, 3) + 6 * μ^2 * _dofratio(ν, 2) - 3 * μ^4 -
          3 * κ2^2
     return κ4 / κ2^2

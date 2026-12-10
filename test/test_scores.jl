@@ -797,6 +797,10 @@ end
     @test_throws DimensionMismatch tilt(BASELINE, (tanh, atan) => (0.1,))
     @test_throws ArgumentError tilt(BASELINE, tanh => NaN)
     @test_throws ArgumentError tilt(BASELINE, [0.5] => [1.0]; breakpoints = [1.0])   # percentiles take none
+    # Breakpoints that are not finite are refused, as by `Quadrature`; they were dropped unsaid.
+    for points in ([NaN], [0.3, Inf], (-Inf,))
+        @test_throws "breakpoints must be finite" tilt(Normal(), identity => 0.5; breakpoints = points)
+    end
 end
 
 @testitem "Scenarios given by scores" tags = [:tilting, :scores] setup = [ScoresSetup] begin

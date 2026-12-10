@@ -62,6 +62,7 @@ function _bvar_model(data::AbstractMatrix{<:Real}; lags::Integer, sum_of_coeffic
                      estimate_psi::Bool, estimate_alpha::Bool, hyperpriors::Bool, stationary,
                      constant_variance::Real)
     total, n = size(data)
+    n >= 1 || throw(ArgumentError("the data have no variables: give each variable as a column"))
     lags >= 1 || throw(ArgumentError("`lags` must be at least 1"))
     all(isfinite, data) || throw(ArgumentError("the data have missing or infinite values"))
     total - lags >= 4 ||
@@ -215,7 +216,10 @@ function _conjugate(Y::AbstractMatrix, X::AbstractMatrix, b::AbstractMatrix, ω:
     S = Symmetric(E' * E)
     R = UpperTriangular(Matrix(F.R))
     logdet_precision = 2 * sum(log ∘ abs, diag(R))
-    scaled = Symmetric(I + S ./ sqrt.(ψ * ψ'))
+    # √ψ_i √ψ_j rather than √(ψ_i ψ_j): the product underflows to 0 for ψ below 1e-162 (data in
+    # units of 1e-81), and S ./ 0 is infinite.
+    root = sqrt.(ψ)
+    scaled = Symmetric(I + S ./ (root * root'))
     logdet_scale = sum(log, ψ) + logdet(cholesky(scaled))
     logm = -n * T * log(π) / 2 + sum(loggamma((T + d - j) / 2) - loggamma((d - j) / 2) for j in 0:(n - 1)) -
            n * sum(log, ω) / 2 + d * sum(log, ψ) / 2 - n * logdet_precision / 2 - (T + d) * logdet_scale / 2
@@ -417,7 +421,7 @@ function _curvature(f, γ::Vector{Float64}, lower, upper, side)
     least = 1.0e-6 .* min.(1.0, upper .- lower)
     steps = [side[i] == 0 ? min(max(1.0e-3 * abs(γ[i]), least[i]), (γ[i] - lower[i]) / 2, (upper[i] - γ[i]) / 2) :
              min(max(1.0e-3 * abs(γ[i]), least[i]), (upper[i] - lower[i]) / 4) for i in eachindex(γ)]
-    H = -_central_hessian(f, γ .- side .* steps, steps)
+    H = -_central_hessian(f, γ .- side .* steps, steps, lower, upper)
     any(!=(0), side) || return H
     top = f(γ)
     for i in eachindex(γ)
@@ -449,12 +453,23 @@ function _on_bounds_message(m::_BVARModel, γ, side)
            "the curvature in it is one-sided (see BVARFit)."
 end
 
-# Hessian by central differences, each coordinate with a step proportional to `steps`.
-function _central_hessian(f, x::Vector{Float64}, steps::Vector{Float64})
+# Hessian by central differences, each coordinate with a step proportional to `steps`. A point
+# of the differences is kept inside [lower, upper]: centred one step inside a bound, the step
+# back can round past it, (lower + h) - h being the number just below `lower`, where the
+# posterior is -Inf. The curvature had then NaN in a row and a column and Inf on the diagonal,
+# and the sampler failed with "matrix contains Infs or NaNs" (two of 2,000 simulated pairs of
+# series with ψ on its lower bound). Away from a bound the steps are at most half the distance
+# to it, and nothing changes.
+function _central_hessian(f, x::Vector{Float64}, steps::Vector{Float64}, lower, upper)
     n = length(x)
     H = Matrix{Float64}(undef, n, n)
     fx = f(x)
-    shifted(i, a, j, b) = (z = copy(x); z[i] += a; z[j] += b; f(z))
+    function shifted(i, a, j, b)
+        z = copy(x)
+        z[i] = clamp(z[i] + a, lower[i], upper[i])
+        z[j] = clamp(z[j] + b, lower[j], upper[j])
+        return f(z)
+    end
     for i in 1:n
         H[i, i] = (shifted(i, steps[i], i, 0.0) - 2fx + shifted(i, -steps[i], i, 0.0)) / steps[i]^2
         for j in (i + 1):n
@@ -637,13 +652,14 @@ function _check_sampling(draws::Integer, burnin::Integer, scale::Real)
 end
 
 # `γ` with each coordinate outside [lower, upper] reflected at the bounds it crosses, as often as
-# it takes to land inside; coordinates inside are left as they are.
+# it takes to land inside; coordinates inside are left as they are. The reflection is computed
+# from a rounded width, and lower + width can round past `upper`: the result is clamped.
 function _reflect_into!(γ::Vector{Float64}, lower, upper)
     for i in eachindex(γ)
         lower[i] <= γ[i] <= upper[i] && continue
         width = upper[i] - lower[i]
         r = mod(γ[i] - lower[i], 2width)
-        γ[i] = lower[i] + (r <= width ? r : 2width - r)
+        γ[i] = clamp(lower[i] + (r <= width ? r : 2width - r), lower[i], upper[i])
     end
     return γ
 end

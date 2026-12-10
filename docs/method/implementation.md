@@ -423,7 +423,16 @@ jumps and quantiles.
   there: densities cannot be computed beyond about $10^{154}$, and close to the edge of
   existence much of a moment lies beyond (70% of the variance at 2.001 degrees of freedom). The
   rate follows from the tail index where it is known; read off the integrand, it loses digits
-  near the edge (the variance at $2+10^{-10}$ degrees of freedom was $10^{-4}$ off).
+  near the edge (the variance at $2+10^{-10}$ degrees of freedom was $10^{-4}$ off). The bound
+  of $10^{140}$ is on the outcome, but a Student-$t$ or a skew-$t$ computes its density in units
+  of its scale: for a tilt of one the tail is taken out to $e^{30}$ widths of the cuts whatever
+  the scale (a scale of $10^{135}$ had its tail skipped, and a mean $2.6\times10^{-4}$ short). For
+  other tilts a tail that lies beyond $10^{140}$ is refused.
+- The mean is the median plus the expected distance from it, and the central moments are taken
+  about it. As the expected value of $y$ itself its error was the tolerance times the distance
+  from 0: $1.2\times10^{-4}$ for an unchanged tilt of $N(10^{11},1)$. What is left there is the
+  spacing of the numbers near the median ($1.5\times10^{-5}$ at $10^{11}$); at $10^{12}$ the
+  quadrature cannot reach its tolerance and the moments are refused.
 - Accuracy $10^{-12}$ or better against closed forms away from the edge of existence, and up to
   it for tilts on percentiles of Student-$t$ and skew-$t$ baselines ($10^{-13}$ for the variance
   at $2+10^{-14}$ degrees of freedom); 3 ms a moment with a skew-$t$ baseline.
@@ -467,7 +476,11 @@ of them 0.125. $C$ itself is stored in the design's type, so an entry beyond the
 that type is infinite, and an ESS below about $1/\texttt{floatmax}$ comes out 0. In Float16 that is
 any ESS below $1.5\times10^{-5}$: a mass of 0.5 where the reference has $2^{-20}$ gives 0 for
 $3.8\times10^{-6}$. Storing $C$ wider would give it a type parameter of its own in
-`EvaluationDesign`, for numbers that print as 0.0%.
+`EvaluationDesign`, for numbers that print as 0.0%. A mass above $\sqrt{\texttt{floatmax}}$, 256 in
+Float16, has $C_{jj}$ at least its square and infinite, and an ESS of 0 whatever its true value:
+masses in a low precision are best normalised. The ESS itself is computed in Float64 at least,
+for one component as for a mixture; in the design's type the square of such a mass overflowed
+too, and the ESS of the component alone was `NaN`.
 
 **Quadrature in one variable** (`src/evaluation/quadrature.jl`), the default.
 
@@ -488,7 +501,19 @@ $3.8\times10^{-6}$. Storing $C$ wider would give it a type parameter of its own 
   negligible too. For a slowly falling tail the rest is many times the last piece. When the
   tail has not died out after 120 doublings, the rest is summed as a geometric series if its
   ratio is below one and set to infinity otherwise: this returns an ESS of 0 for a divergent
-  $\int p_j^2/p$ and the right value just short of divergence. The masses are not extrapolated.
+  $\int p_j^2/p$ and the right value just short of divergence. A tail that has stopped falling
+  but holds less than the tolerance flags the design, unless the integral is found infinite as
+  follows. The masses are not extrapolated.
+- **Divergence far out** (`_divergent_tails!`). The extension stops where its pieces stop
+  mattering, which for a component narrower than the reference in the body and heavier in the
+  tails is before the tails take over: $p_j^2/p$ falls near the body and rises without bound
+  further out ($SkewT(0, 0.5, 0, 50)$ against $N(0,1)$ stopped near 15, with an ESS of 0.67 for 0).
+  On each infinite side of the reference, $\int p_jp_k/p$ is therefore set to infinity when it
+  diverges there, decided from the tail indices when the reference and both components have
+  them (`_tail_index`: Student-$t$, skew-$t$, tilts on percentiles and affine maps of them;
+  divergent when $\nu_j+\nu_k\le\nu$), and otherwise from the log integrand times the distance
+  at $10^{50}$ and $10^{100}$ interquartile ranges, which must fall by a margin, as for the
+  moments of a tilt (§4.3). A tail within about $10^{-6}$ of the edge counts as divergent there.
 - **Grading.** Beyond the outermost cuts of each density no piece is more than 16 times as wide
   as its distance from them plus an eighth of the range between them. Without it a far
   breakpoint or a much wider component leaves a piece whose nodes all lie beyond where
@@ -539,7 +564,9 @@ $3.8\times10^{-6}$. Storing $C$ wider would give it a type parameter of its own 
 - **Captured mass.** `captured` is the average density ratio of each component before
   normalisation, which `captured_mass` returns; `mass` is the column sums of $M$, which the ESS
   formula needs. Self-normalisation hides mass outside the reference's support (§8.2).
-- Ratios are formed in logs and scaled by the largest. The log density of each distinct
+- Ratios are formed in logs and scaled by the largest, which is multiplied back from the
+  logarithms where its exponential overflows (beyond a log ratio of 709.78, where
+  `captured_mass` was `Inf`). The log density of each distinct
   distribution is computed once per sample: for the baseline and tilts of it, one skew-$t$
   evaluation per draw.
 - **Accuracy** against quadrature, Dec 2007, at $n=2\times10^5$: EMR within $4\times10^{-4}$,

@@ -314,6 +314,19 @@ end
         @test var(SkewT(0, 1, 1, ν)) ≈ var(SkewT(0, 1, 1)) rtol = 4 / ν + 1e-14
         @test skewness(SkewT(0, 1, 1, ν)) ≈ skewness(SkewT(0, 1, 1)) rtol = 20 / ν + 1e-12
     end
+    # Up to the largest finite ν, the kurtosis too: from √floatmax on, ν² and (ν - 2)(ν - 4)
+    # overflowed and the kurtosis was NaN (1.3e154 in Float64, 1.8e19 in Float32).
+    for ν in (1e15, 1e155, 1e300, floatmax(Float64))
+        @test kurtosis(SkewT(0.0, 1.0, 3.0, ν)) ≈ kurtosis(SkewT(0.0, 1.0, 3.0, Inf)) rtol = 1e-12
+        @test abs(kurtosis(SkewT(0.0, 1.0, 0.0, ν))) < 1e-14
+    end
+    @test kurtosis(SkewT(0.0, 1.0, 9.0, 1e6)) ≈ kurtosis(SkewT(0.0, 1.0, 9.0)) rtol = 1e-4
+    # In Float32 the kurtosis is a difference of terms near 3 and loses some of its digits.
+    for ν in (1.0f20, 1.0f30, floatmax(Float32))
+        k = kurtosis(SkewT(0.0f0, 1.0f0, 3.0f0, ν))
+        @test k isa Float32
+        @test k ≈ kurtosis(SkewT(0.0, 1.0, 3.0, Inf)) rtol = 1e-4
+    end
 end
 
 @testitem "SkewT: sampling" tags = [:skewt] setup = [SkewTSetup] begin

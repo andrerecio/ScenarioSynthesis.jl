@@ -459,6 +459,13 @@ end
     pair = MvNormal(zeros(2), [1.0 0.0; 0.0 1.0])
     trio = MvNormal(zeros(3), [1.0 0.0 0.0; 0.0 1.0 0.0; 0.0 0.0 1.0])
     @test_throws "a scenario of 3 variables for a baseline of 2" plot_scenarios(pair, [trio])
+    # The same distributions given as a `Scenario`: `scenario_density` returned them as they were,
+    # and the first was drawn by its first marginal.
+    named = Scenario("Two vars", wide)
+    @test_throws "a scenario \"Two vars\" of 2 variables for a baseline of 1" scenario_density(p, named)
+    @test_throws "a scenario \"Two vars\" of 2 variables for a baseline of 1" plot_scenarios(p, [named])
+    @test_throws "a scenario \"Three\" of 3 variables for a baseline of 2" plot_scenarios(pair, [Scenario("Three", trio)])
+    @test scenario_density(pair, Scenario("Same", pair)) === pair
 end
 
 @testitem "Plots: two variables" tags = [:plots, :copula, :joint] begin

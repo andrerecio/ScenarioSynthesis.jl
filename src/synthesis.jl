@@ -119,6 +119,8 @@ function synthesize(reference::_Density, baseline::_Density, scenarios;
     columns = [length(labels) > 1 ? _percent_label(p) * "_" * v : _percent_label(p) for v in labels for p in levels]
     allunique(columns) ||
         throw(ArgumentError("two percentile columns would have the same name, $(first(c for c in columns if count(==(c), columns) > 1)): give distinct `probs` (to six decimals of a percent) and distinct `variables`"))
+    # Without percentiles there are no columns to tell two names apart: ["x", "x"] was accepted.
+    allunique(labels) || throw(ArgumentError("the names of the variables must be distinct; got $labels"))
 
     names = String[baseline_name]
     densities = Kind[baseline]
