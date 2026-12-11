@@ -220,6 +220,13 @@ code written for the one before.
   index the type does not give sent every pair to the numerical test far out, which takes a tail
   within 1e-6 of divergence for a divergent one: next to a normal, `TDist(2.0000001)` against
   `TDist(4)` had an ESS of 0, and 1.2e-6 alone.
+- **The distribution function of a tilt next to a target far in the tail.** Above the last
+  target it was 1 less the tail above, also where that tail is nearly 1: next to a target at
+  1e-12 it fell by 2.2e-5 of itself from the target to the next number, and next to one at 1e-20
+  it was 0 (its logarithm -Inf); mirrored for `ccdf` next to a target at `prevfloat(1.0)`, below
+  which `cdf` rounded to 1, above its value at the target. Where a tail of an outer interval is
+  above one half, the probability is now counted from the target, and the logarithms of
+  probabilities above one half are taken as `log1p` of the complement.
 
 ## 0.3.1 — 2026-12-07
 

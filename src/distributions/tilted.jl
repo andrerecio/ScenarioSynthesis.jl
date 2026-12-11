@@ -153,39 +153,70 @@ end
 
 pdf(d::PercentileTilt, y::Real) = exp(logpdf(d, y))
 
+# In an outer interval the tail probability is the baseline's times a constant, and the other
+# 1 less it; where that tail is above one half, so that the difference would lose digits, the
+# other is counted from the target instead, as in the inner intervals, and the tail is 1 less
+# it. Always the difference, the probability next to a target at 1e-12,
+# `cdf(tilt(Normal(), 1e-12 => 0.0), nextfloat(0.0))`, was 2.2e-5 below its value at 0, next to
+# one at 1e-20 it was 0, and its logarithm -Inf; always the product, the probability below a
+# target at prevfloat(1.0) rounded to 1, above its value at the target.
 function cdf(d::PercentileTilt, y::Real)
     isnan(y) && return oftype(float(y), NaN)
     k = _interval(d, y)
-    k == 1 && return d.scale[1] * cdf(d.baseline, y)
-    k > length(d.probs) && return 1 - d.scale[k] * ccdf(d.baseline, y)
+    if k == 1
+        below = d.scale[1] * cdf(d.baseline, y)
+        return below <= 0.5 ? below : 1 - ccdf(d, y)
+    elseif k > length(d.probs)
+        tail = d.scale[k] * ccdf(d.baseline, y)
+        tail <= 0.5 && return 1 - tail
+    end
     return d.probs[k - 1] + d.scale[k] * _mass_between(d.baseline, d.values[k - 1], y)
 end
 
 function ccdf(d::PercentileTilt, y::Real)
     isnan(y) && return oftype(float(y), NaN)
     k = _interval(d, y)
-    k == 1 && return 1 - d.scale[1] * cdf(d.baseline, y)
-    k > length(d.probs) && return d.scale[k] * ccdf(d.baseline, y)
+    if k > length(d.probs)
+        above = d.scale[k] * ccdf(d.baseline, y)
+        return above <= 0.5 ? above : 1 - cdf(d, y)
+    elseif k == 1
+        tail = d.scale[1] * cdf(d.baseline, y)
+        tail <= 0.5 && return 1 - tail
+    end
     return (1 - d.probs[k]) + d.scale[k] * _mass_between(d.baseline, y, d.values[k])
 end
 
 # In an outer interval the tilt is the baseline times a constant, so the logarithm of its tail
 # probability is that of the baseline's plus the logarithm of the constant: finite where the
-# probability itself underflows (methodology §12.4).
+# probability itself underflows (methodology §12.4). Where the probability is above one half,
+# its logarithm is that of 1 less the complement, which the functions above count from a target.
+# Taken from the constant, which is rounded, it was good to 1e-16 and no better: next to a
+# target at 1e-12, `logccdf` was -9.99978e-13 above the target and -1.0e-12 below it, so not
+# monotone.
 function logcdf(d::PercentileTilt, y::Real)
     isnan(y) && return oftype(float(y), NaN)
     k = _interval(d, y)
-    k == 1 && return log(d.scale[1]) + _logcdf(d.baseline, y)
-    k > length(d.probs) && return log1p(-d.scale[k] * ccdf(d.baseline, y))
-    return log(cdf(d, y))
+    if k == 1
+        d.scale[1] * cdf(d.baseline, y) <= 0.5 && return log(d.scale[1]) + _logcdf(d.baseline, y)
+    elseif k > length(d.probs)
+        tail = d.scale[k] * ccdf(d.baseline, y)
+        tail <= 0.5 && return log1p(-tail)
+    end
+    below = cdf(d, y)
+    return below <= 0.5 ? log(below) : log1p(-ccdf(d, y))
 end
 
 function logccdf(d::PercentileTilt, y::Real)
     isnan(y) && return oftype(float(y), NaN)
     k = _interval(d, y)
-    k == 1 && return log1p(-d.scale[1] * cdf(d.baseline, y))
-    k > length(d.probs) && return log(d.scale[k]) + _logccdf(d.baseline, y)
-    return log(ccdf(d, y))
+    if k > length(d.probs)
+        d.scale[k] * ccdf(d.baseline, y) <= 0.5 && return log(d.scale[k]) + _logccdf(d.baseline, y)
+    elseif k == 1
+        tail = d.scale[1] * cdf(d.baseline, y)
+        tail <= 0.5 && return log1p(-tail)
+    end
+    above = ccdf(d, y)
+    return above <= 0.5 ? log(above) : log1p(-cdf(d, y))
 end
 
 # In the interval of the point: the baseline probability below it, counted from the lower edge
