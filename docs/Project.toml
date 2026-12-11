@@ -9,6 +9,6 @@ path = ".."
 
 [compat]
 CairoMakie = "0.15"
-Distributions = "0.25"
+Distributions = "0.25.128"
 Documenter = "1"
 julia = "1.11"

@@ -811,12 +811,19 @@ dependency is added to `[deps]` in the change that first uses it (Aqua flags unu
 used: Optim, JuMP, Roots, LsqFit, Tables.jl.
 
 `julia = "1.10"`. The lower bounds in `[compat]` are the lowest versions under which the suite
-passes:
+passes, and for Distributions the lowest that returns the quantiles of a mixture whatever the
+units:
 
 - QuadGK 2.9.4: earlier versions throw a `DomainError` the score tilts cannot catch, evaluate
   the integrand at the ends of an interval, or fail on tiny intervals;
-- Distributions 0.25.80, the first with `AffineDistribution` of a negative scale;
-- SpecialFunctions 2.1.4; StatsFuns 1.0.0.
+- Distributions 0.25.128. Until then the quantile of a mixture is a bisection that stops at a
+  width of 3.7e-11 whatever the size of the outcomes: it does not end for outcomes from 2.6e5
+  on, which lie further apart, and stops before its first step for outcomes in units of 1e-12.
+  The percentiles of a synthesis, the mesh of a mixture taken as reference (`redundant` uses
+  one) and the range of a plot are such quantiles. The bound before was 0.25.80, the first
+  with `AffineDistribution` of a negative scale;
+- SpecialFunctions 2.1.4; StatsFuns 1.0.0, though Distributions 0.25.128 does not install with
+  a StatsFuns before 1.5.2.
 
 The `docs` environment needs Julia 1.11: it finds the package through `[sources]`, which 1.10
 does not read, and the Markdown parser of 1.10 reads `[P] (…)` in the methodology as a link.

@@ -236,7 +236,7 @@ tilt moves the median and leaves the tails where they were.
 ```julia
 baseline = SkewT(1.3, 1.146, 0.0, 50.0)
 credit_crunch = location_shift(baseline, -0.35)
-quantile(credit_crunch, [0.15, 0.5, 0.85]) - quantile(baseline, [0.15, 0.5, 0.85])   # -1.65 each
+quantile.(credit_crunch, [0.15, 0.5, 0.85]) - quantile.(baseline, [0.15, 0.5, 0.85])   # -1.65 each
 ```
 """
 function location_shift(baseline::ContinuousUnivariateDistribution, median::Real)
