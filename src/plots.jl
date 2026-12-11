@@ -291,6 +291,9 @@ end
 # such a side the region goes on beyond the range; the mass it has there is missing from the
 # sums, so the level comes out too low and the outline too wide.
 function _grid_levels(density::AbstractMatrix{<:Real}, cell::Union{Real,AbstractMatrix{<:Real}}, probs)
+    # With none, the levels were an empty vector of `Any`, which Makie refused with an error of
+    # its own, about iso values.
+    isempty(probs) && throw(ArgumentError("`probs` must hold at least one probability"))
     finite(v) = isfinite(v) ? Float64(v) : 0.0
     if cell isa Real
         values = sort!(finite.(vec(density)); rev = true)

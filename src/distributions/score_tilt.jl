@@ -510,19 +510,19 @@ function _solve_tilt(baseline, scores::Vector{Any}, m::Vector{Float64}, cuts::Ve
         deviation = sqrt.(max.(diag(H), 0.0))
         residual = maximum(abs.(g) ./ deviation)
         solved = residual <= _TILT_TOL
+        # In units of each score's standard deviation, so that the test for dependence is one of
+        # correlation. Under the baseline itself, before it can be met: with targets that the
+        # baseline meets the search stopped at once, and (identity, y -> 2y) => (0, 0) on a
+        # normal was a tilt where (0.1, 0.2) was refused.
+        factor = cholesky(Symmetric(H ./ (deviation * deviation')); check = false)
+        dependent = !issuccess(factor) || minimum(diag(factor.U)) < 1.0e-6
+        iteration == 1 && dependent &&
+            throw(ArgumentError("the scores are linearly dependent under the baseline: drop one of them"))
         edge = deviation .<= _TILT_EDGE .* spread
         any(edge) && (solved || any(edge .& wasedge .& (deviation .<= before))) && _no_tilt(_EDGE_MESSAGE)
         solved && return _polish(baseline, scores, m, cuts, τ, K, g, H, deviation, residual)
         wasedge, before = edge, deviation
-
-        # In units of each score's standard deviation, so that the test for dependence is one of
-        # correlation.
-        factor = cholesky(Symmetric(H ./ (deviation * deviation')); check = false)
-        if !issuccess(factor) || minimum(diag(factor.U)) < 1.0e-6
-            iteration == 1 &&
-                throw(ArgumentError("the scores are linearly dependent under the baseline: drop one of them"))
-            _no_tilt(_EDGE_MESSAGE)
-        end
+        dependent && _no_tilt(_EDGE_MESSAGE)
         step = -((factor \ (g ./ deviation)) ./ deviation)
         span = _span(atknots, step)
         capped = span > reach

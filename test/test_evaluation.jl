@@ -720,6 +720,17 @@ end
     @test ess(unscaled, 1) ≈ 2e200 rtol = 1e-14
     @test ess(unscaled, [1.0]) ≈ 2e200 rtol = 1e-14
 
+    # Captured masses negative or not a number, masses that add up beyond the largest number and
+    # designs without nodes are refused. The first two were accepted and returned by
+    # `captured_mass`; the last gave an EMR and an ESS of 0. An infinite captured mass is an
+    # average density ratio beyond that number, and is kept.
+    one_column = reshape([1.0, 0.0], 2, 1)
+    @test_throws "non-negative" EvaluationDesign(1:2, [0.5, 0.5], one_column; captured = [-1.0])
+    @test_throws "non-negative" EvaluationDesign(1:2, [0.5, 0.5], one_column; captured = [NaN])
+    @test captured_mass(EvaluationDesign(1:2, [0.5, 0.5], one_column; captured = [Inf])) == [Inf]
+    @test_throws "finite numbers" EvaluationDesign(1:2, [0.5, 0.5], reshape([1e308, 1e308], 2, 1))
+    @test_throws "at least one node" EvaluationDesign(Float64[], Float64[], zeros(0, 1))
+
     # Integer and mixed element types are promoted.
     @test EvaluationDesign(1:2, [1, 1] .// 2, [1 0; 0 1]) isa EvaluationDesign{Float64}
 

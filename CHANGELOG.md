@@ -227,6 +227,14 @@ code written for the one before.
   which `cdf` rounded to 1, above its value at the target. Where a tail of an outer interval is
   above one half, the probability is now counted from the target, and the logarithms of
   probabilities above one half are taken as `log1p` of the complement.
+- **Inputs refused with a reason, continued:** `synthesis_weights` with an `epsilon` whose
+  weights round to 0 in the type of the design (below 1e-44 in Float32, 1e-6 in Float16: a
+  weight was 0 and not marked as such); `EvaluationDesign` with negative or `NaN` captured
+  masses, masses that add up beyond the largest number, or no nodes; `plot_contours` and
+  `plot_scenarios` with no probabilities (Makie's own error before); `tilt` with linearly
+  dependent scores whose targets the baseline meets (a tilt was returned for `(0, 0)`); and
+  `Scenario` with percentiles that are not strictly increasing in (0, 1) or with breakpoints that
+  are not finite, refused before only when the density was built.
 
 ## 0.3.1 — 2026-12-07
 

@@ -102,9 +102,9 @@ end
 # A number or a collection of numbers as a vector: `collect` makes a number a 0-dimensional array.
 _float_vector(x) = x isa Real ? [Float64(x)] : collect(Float64, x)
 
-function _percentile_tilt(baseline::ContinuousUnivariateDistribution, targets::Pair)
-    probs = _float_vector(first(targets))
-    values = _float_vector(last(targets))
+# Percentiles a tilt can have, whatever the baseline: probabilities strictly between 0 and 1, and
+# probabilities and finite values both strictly increasing. Also checked by `Scenario`.
+function _check_percentiles(probs::Vector{Float64}, values::Vector{Float64})
     m = length(probs)
     m >= 1 || throw(ArgumentError("at least one percentile is needed"))
     length(values) == m ||
@@ -114,6 +114,14 @@ function _percentile_tilt(baseline::ContinuousUnivariateDistribution, targets::P
     all(isfinite, values) || throw(ArgumentError("percentile values must be finite; got $values"))
     (issorted(probs; lt = <=) && issorted(values; lt = <=)) ||
         throw(ArgumentError("probabilities and values must both be strictly increasing; got $probs => $values"))
+    return nothing
+end
+
+function _percentile_tilt(baseline::ContinuousUnivariateDistribution, targets::Pair)
+    probs = _float_vector(first(targets))
+    values = _float_vector(last(targets))
+    _check_percentiles(probs, values)
+    m = length(probs)
 
     edges = [-Inf; values; Inf]
     mass = [_mass_between(baseline, edges[k], edges[k + 1]) for k in 1:(m + 1)]

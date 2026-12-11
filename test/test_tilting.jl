@@ -350,8 +350,14 @@ end
     @test_throws DimensionMismatch Scenario("x"; percentiles = [0.2, 0.5] => [1.0])
     @test_throws ArgumentError Scenario("x"; median = 1.0, band = (0.6, 0.85))
     @test_throws ArgumentError Scenario("x"; median = 1.0, band = (0.15, 1.0))
-    # Targets are checked against the baseline when the density is built.
-    @test_throws ArgumentError scenario_density(BASELINE, Scenario("x"; percentiles = [0.5, 0.2] => [0.0, 1.0]))
+    # Percentiles that no tilt of any baseline can have are refused with the scenario, as the
+    # tilt refuses them. Only their number was checked, and [0.5, 0.5] => [1.0, 2.0] made a
+    # scenario, refused when its density was built.
+    @test_throws "strictly increasing" Scenario("x"; percentiles = [0.5, 0.2] => [0.0, 1.0])
+    @test_throws "strictly increasing" Scenario("x"; percentiles = [0.5, 0.5] => [1.0, 2.0])
+    @test_throws "strictly between 0 and 1" Scenario("x"; percentiles = [0.0, 0.5] => [1.0, 2.0])
+    @test_throws "must be finite" Scenario("x"; percentiles = [0.5] => [Inf])
+    @test_throws "at least one percentile" Scenario("x"; percentiles = Float64[] => Float64[])
 
     # Backstop (7.1): lowest P15, median of the medians, highest P85 of the alternatives.
     scenarios = [Scenario("S$j"; median = m) for (j, m) in enumerate(MEDIANS)]
