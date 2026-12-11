@@ -184,6 +184,57 @@ code written for the one before.
   are not finite (`[NaN, 1.0]` became the percentile values), `synthesize` with two variables
   of one name and no percentiles, and `tilt` on scores with breakpoints that are not finite,
   which were dropped unsaid.
+- **The ESS of a design with masses above √floatmax.** The square of the mass overflowed, and
+  against an infinite cross moment the ESS was `NaN`: so for a `MonteCarlo` design without
+  normalisation and a log density ratio of 712 at one draw. It is now 0 there, and finite where
+  the cross moment is. Weights that add up beyond the largest number without overflowing one by
+  one (a hundred log ratios of 710) are refused as overflowing weights are; they gave a mass of
+  `Inf`.
+- **Moments of tilts next to an end where the density is infinite, and on the largest scales.**
+  Quadrature in the outcome met the end itself: the mean of a score tilt of `Beta(0.5, 0.5)`
+  stopped with a `DomainError`, as did the moments of a tilt of `Beta(0.3, 0.3)` on its median,
+  and those of `Beta(2, 0.3)` and `Gamma(0.3) + 1` missed the tolerance. Such an end is now
+  integrated in the logarithm of the distance from it. Moments are computed in units of the
+  interquartile range: the kurtosis of a tilt that left a skew-t on a scale of 1e100 unchanged
+  stopped with a `DomainError`, the fourth power of the distance overflowing. The tail of a
+  skew-t on a scale of 1e300 was taken beyond the largest number (a `DomainError`), and on one
+  of 1e295 the mean was 2.7e-7 off (`docs/method/implementation.md`, §4.3).
+- **`SkewT` with very many degrees of freedom.** For |z| below √(ν / floatmax), ν / z²
+  overflowed in the skewing factor of the density and the distribution function, which took the
+  factor of z = 0:
+  with ν = 1e308 and shape 5 the density at 0.5 was about half what it is, P(Z ≤ -0.5) 0.055 for
+  2.7e-4 and the 10% quantile 0.284 for 0.081. Where ν is beyond the rounding error of 1, z²
+  and (αz)², the skew-t is now computed as the skew-normal it then equals.
+- **Quantiles of `SkewT` at probabilities of a higher precision.** A probability that converts
+  to 0 in the type of the parameters had its quantile at ∓1.3e154, the edge of the search, for
+  ∓Inf; and the tail above 1 - 1e-20 in `BigFloat` was formed after the conversion, so 0. The
+  tail nearer the probability is now formed in its own type and then converted.
+- **`bvar_draws` for data in extreme units.** In units of 1e80 the square of a step of the
+  differences overflowed and the curvature in ψ, about 1e-321, was 0; in units of 1e-45 the
+  slope of the prior of ψ at its bound made the curvature `Inf`; in units of 1e-78, without
+  hyperpriors, the second difference itself did. In each case the proposal had infinite or
+  zero entries and the sampler failed with "matrix contains Infs or NaNs". The differences are
+  now divided by one step at a time, the curvature clamped to the largest number, and the
+  proposal factored in units of each hyperparameter's curvature (`docs/method/bvar.md`, §7.3).
+- **Divergence of ∫ p_j p_k / p from the tail indices pair by pair.** One component whose
+  index the type does not give sent every pair to the numerical test far out, which takes a tail
+  within 1e-6 of divergence for a divergent one: next to a normal, `TDist(2.0000001)` against
+  `TDist(4)` had an ESS of 0, and 1.2e-6 alone.
+- **The distribution function of a tilt next to a target far in the tail.** Above the last
+  target it was 1 less the tail above, also where that tail is nearly 1: next to a target at
+  1e-12 it fell by 2.2e-5 of itself from the target to the next number, and next to one at 1e-20
+  it was 0 (its logarithm -Inf); mirrored for `ccdf` next to a target at `prevfloat(1.0)`, below
+  which `cdf` rounded to 1, above its value at the target. Where a tail of an outer interval is
+  above one half, the probability is now counted from the target, and the logarithms of
+  probabilities above one half are taken as `log1p` of the complement.
+- **Inputs refused with a reason, continued:** `synthesis_weights` with an `epsilon` whose
+  weights round to 0 in the type of the design (below 1e-44 in Float32, 1e-6 in Float16: a
+  weight was 0 and not marked as such); `EvaluationDesign` with negative or `NaN` captured
+  masses, masses that add up beyond the largest number, or no nodes; `plot_contours` and
+  `plot_scenarios` with no probabilities (Makie's own error before); `tilt` with linearly
+  dependent scores whose targets the baseline meets (a tilt was returned for `(0, 0)`); and
+  `Scenario` with percentiles that are not strictly increasing in (0, 1) or with breakpoints that
+  are not finite, refused before only when the density was built.
 
 ## 0.3.1 — 2026-12-07
 

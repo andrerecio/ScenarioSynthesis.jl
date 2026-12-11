@@ -166,6 +166,64 @@ end
     end
     # For other baselines that tail is refused, not skipped.
     @test_throws "beyond 1.0e140" mean(tilt(Normal(0.0, 1e139), 0.5 => 1e138))
+    # Taken out to e^30 widths whatever the width, the tail of a skew-t reached beyond the largest
+    # number: on a scale of 1e300 the mean stopped with a DomainError, and on one of 1e295 it was
+    # 2.7e-7 off. It now goes as far as numbers go, and what is left beyond is that of the power.
+    for scale in (1e295, 1e300)
+        wide = SkewT(0.0, scale, 2.0, 1.5)
+        @test mean(unchanged(wide)) ≈ mean(wide) rtol = 1e-10
+    end
+    # A standardised moment is a ratio of two moments in units of the spread. In the units of the
+    # outcome the fourth power of the distance overflowed where the kurtosis does not: on a scale
+    # of 1e100 the skewness was computed and the kurtosis stopped with a DomainError.
+    for scale in (1e100, 1e200)
+        k10 = SkewT(0.0, scale, 2.0, 10.0)
+        @test skewness(unchanged(k10)) ≈ skewness(k10) rtol = 1e-10
+        @test kurtosis(unchanged(k10)) ≈ kurtosis(k10) rtol = 1e-10
+    end
+    @test var(unchanged(SkewT(0.0, 1e200, 2.0, 10.0))) == Inf                  # 1e400 and more
+end
+
+@testitem "Moments of tilts: an end of the support where the density is infinite" tags = [:moments, :tilting] begin
+    using Distributions
+
+    # A tilt on the median is a mixture of the two halves of its baseline cut at the target, with
+    # probability one half each. For a beta, E[y^j | y < v] is the product of (a + i) / (a + b + i)
+    # over i < j times I_v(a + j, b) / I_v(a, b), the distribution functions of betas; for a gamma
+    # the same with (a + i) θ and gammas. Next to an end where the density is infinite,
+    # quadrature in the outcome met the end itself: Beta(0.3, 0.3) stopped with a DomainError
+    # (NaN), Beta(2, 0.3) and Gamma(0.3) + 1 missed the tolerance.
+    function exact(a, b, v, factor, shifted)
+        function part(j, lower)
+            c = prod(factor(i) for i in 0:(j - 1))
+            F, Fj = shifted(0), shifted(j)
+            return lower ? c * cdf(Fj, v) / cdf(F, v) : c * ccdf(Fj, v) / ccdf(F, v)
+        end
+        m1, m2, m3, m4 = [(part(j, true) + part(j, false)) / 2 for j in 1:4]
+        s2 = m2 - m1^2
+        μ3 = m3 - 3m1 * m2 + 2m1^3
+        μ4 = m4 - 4m1 * m3 + 6m1^2 * m2 - 3m1^4
+        return m1, s2, μ3 / s2^1.5, μ4 / s2^2 - 3
+    end
+    beta(a, b, v) = exact(a, b, v, i -> (a + i) / (a + b + i), j -> Beta(a + j, b))
+    gamma(a, θ, v) = exact(a, θ, v, i -> (a + i) * θ, j -> Gamma(a + j, θ))
+    for (d, (m, s2, s, k)) in ((tilt(Beta(0.3, 0.3), 0.5 => 0.6), beta(0.3, 0.3, 0.6)),
+                               (tilt(Beta(2.0, 0.3), 0.5 => 0.8), beta(2.0, 0.3, 0.8)),
+                               (tilt(Beta(0.5, 0.5), 0.5 => 0.3), beta(0.5, 0.5, 0.3)),
+                               (tilt(Beta(0.3, 2.0), 0.5 => 0.05), beta(0.3, 2.0, 0.05)),
+                               (tilt(Gamma(0.3, 1.0), 0.5 => 0.5), gamma(0.3, 1.0, 0.5)))
+        @test mean(d) ≈ m rtol = 1e-8
+        @test var(d) ≈ s2 rtol = 1e-8
+        @test skewness(d) ≈ s rtol = 1e-7
+        @test kurtosis(d) ≈ k rtol = 1e-7
+    end
+    # Moved off 0, so that the end is not the origin.
+    m, s2, _, _ = gamma(0.3, 1.0, 0.5)
+    moved = tilt(Gamma(0.3, 1.0) + 1.0, 0.5 => 1.5)
+    @test mean(moved) ≈ 1 + m rtol = 1e-8
+    @test var(moved) ≈ s2 rtol = 1e-8
+    # A tilt on a score: its mean is its target, to the tolerance of the tilt.
+    @test mean(tilt(Beta(0.5, 0.5), identity => 0.6)) ≈ 0.6 atol = 1e-8
 end
 
 @testitem "Moments of tilts: tilts of tilts, mixtures, the synthesis" tags = [:moments, :tilting, :synthesis] begin

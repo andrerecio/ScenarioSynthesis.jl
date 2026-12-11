@@ -789,8 +789,11 @@ end
     @test_throws ArgumentError tilt(Uniform(0, 1), identity => 1.5)
     @test_throws ArgumentError tilt(Normal(), identity => 40.0)          # eight hundred nats away
 
-    # Scores that carry no information of their own.
+    # Scores that carry no information of their own. Also with targets the baseline meets: the
+    # search stopped there before the test, and (0, 0) gave a tilt where (0.1, 0.2) was refused.
     @test occursin("linearly dependent", message(() -> tilt(Normal(), (identity, y -> 2y + 1) => (0.3, 1.6))))
+    @test occursin("linearly dependent", message(() -> tilt(Normal(), (identity, y -> 2y) => (0.0, 0.0))))
+    @test occursin("linearly dependent", message(() -> tilt(Normal(), (identity, y -> 2y + 1) => (0.0, 1.0))))
     @test occursin("constant", message(() -> tilt(Normal(), (y -> 1.0) => 1.0)))
 
     @test_throws ArgumentError tilt(BASELINE, "median" => 1.0)
@@ -832,6 +835,11 @@ end
     @test_throws ArgumentError Scenario("x"; mean = Inf)
     @test_throws DimensionMismatch Scenario("x"; score = (identity, abs2), target = 1.0)
     @test_throws ArgumentError Scenario("x"; median = 1.0, breakpoints = [0.0])
+    # Breakpoints are checked with the scenario, as its targets are; a NaN was kept, and refused
+    # only when the density was built.
+    for points in ([NaN], [0.3, Inf])
+        @test_throws "breakpoints must be finite" Scenario("x"; score = identity, target = 0.5, breakpoints = points)
+    end
 
     # In a synthesis they are the densities they stand for, and the backstop is built from them.
     reference = Normal(0.8, 1.6)

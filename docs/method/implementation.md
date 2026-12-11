@@ -425,9 +425,20 @@ jumps and quantiles.
   rate follows from the tail index where it is known; read off the integrand, it loses digits
   near the edge (the variance at $2+10^{-10}$ degrees of freedom was $10^{-4}$ off). The bound
   of $10^{140}$ is on the outcome, but a Student-$t$ or a skew-$t$ computes its density in units
-  of its scale: for a tilt of one the tail is taken out to $e^{30}$ widths of the cuts whatever
-  the scale (a scale of $10^{135}$ had its tail skipped, and a mean $2.6\times10^{-4}$ short). For
+  of its scale: for a tilt of one the tail is taken out to $e^{30}$ widths of the cuts, or as
+  far as numbers go, whichever is nearer (a scale of $10^{135}$ had its tail skipped, and a mean
+  $2.6\times10^{-4}$ short; on one of $10^{300}$ the reach of $e^{30}$ widths overflowed). For
   other tilts a tail that lies beyond $10^{140}$ is refused.
+- Moments are computed in units of the interquartile range, rounded to a power of two, and the
+  standardised ones as ratios of two such moments: in the units of the outcome the fourth power
+  of the distance overflows where the kurtosis does not (a scale of $10^{100}$). The unit is not
+  the span of the cuts: QuadGK controls the error of the integral against its norm, and in those
+  units the means of skew-$t$ tilts were $2\times10^{-10}$ off.
+- An end of the support where the density is infinite (a beta with a shape below 1, a gamma
+  with one below 1) is integrated in the logarithm of the distance from it, $y=e+(c-e)e^{-u}$
+  from the nearest cut $c$, out to the smallest distance a number there can have, and the rest
+  from the rate of decay. Quadrature in the outcome met the end itself: `Beta(0.3, 0.3)` gave
+  `NaN`, `Beta(2, 0.3)` missed its tolerance.
 - The mean is the median plus the expected distance from it, and the central moments are taken
   about it. As the expected value of $y$ itself its error was the tolerance times the distance
   from 0: $1.2\times10^{-4}$ for an unchanged tilt of $N(10^{11},1)$. What is left there is the

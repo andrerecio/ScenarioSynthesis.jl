@@ -432,6 +432,55 @@ end
     @test small.B ≈ c .* plain.B rtol = 1e-10
 end
 
+@testitem "BVAR: data in extreme units" tags = [:bvar] setup = [BVARSetup] begin
+    using Logging
+    using ScenarioSynthesis: _bounds, _central_hessian, _proposal
+
+    quiet(f) = with_logger(f, NullLogger())
+    sd(fit) = ((scaled, unit) = _proposal(fit); sqrt.(diag(scaled)) ./ unit)
+    walks = cumsum(randn(StableRNG(1), 40, 2); dims = 1)
+    plain = quiet(() -> fit_bvar(walks; lags = 1))
+    psi = findall(==(:psi), plain.names)
+    others = setdiff(eachindex(plain.names), psi)
+
+    # In units of 1e80, ψ is near 1e160. The square of a step overflowed and the curvature in ψ,
+    # about 1e-321, was 0; the proposal was formed in the units of ψ, where its variance is near
+    # 1e320, and `bvar_draws` failed with "matrix contains Infs or NaNs". Now the curvature and
+    # the proposal are those of the walks in units of 1, with ψ in units of 1e160, up to the
+    # digits of a subnormal number and the prior of ψ, which is not invariant to the units.
+    large = quiet(() -> fit_bvar(walks .* 1e80; lags = 1))
+    @test all(isapprox(large.curvature[i, i], plain.curvature[i, i] * 1e-320; rtol = 0.02) for i in psi)
+    @test all(isapprox(sd(large)[i], sd(plain)[i] * 1e160; rtol = 0.02) for i in psi)
+    @test all(isapprox(sd(large)[i], sd(plain)[i]; rtol = 1e-3) for i in others)
+    lower, upper = _bounds(large.model)
+    chain = bvar_draws(large, 2_000; rng = StableRNG(2))
+    @test all(lower[i] <= γ <= upper[i] for i in eachindex(lower) for γ in chain.hyperparameters[:, i])
+    @test 0.1 < chain.acceptance < 0.6
+    # The differences, divided by one step at a time: -(x / 1e158)² / 2 with a step of 1e155.
+    @test _central_hessian(x -> -(x[1] / 1e158)^2 / 2, [1e158], [1e155], [0.0], [1e160])[1, 1] ≈ -1e-316 rtol = 1e-6
+
+    # In units of 1e-45 the slope of the prior of ψ at its bound is about 1e170, and its square
+    # is beyond the largest number: the curvature is Inf there, and the sampler failed as above.
+    # It takes the largest number instead. The posterior of ψ is narrower than the spacing of the
+    # numbers at ψ, which stays on its bound.
+    small = quiet(() -> fit_bvar(walks .* 1e-45; lags = 1))
+    @test all(small.curvature[i, i] == Inf for i in psi)
+    chain = bvar_draws(small, 500; rng = StableRNG(2))
+    lower, upper = _bounds(small.model)
+    @test all(lower[i] <= γ <= upper[i] for i in eachindex(lower) for γ in chain.hyperparameters[:, i])
+    @test all(chain.hyperparameters[:, i] == fill(small.mode[i], 500) for i in psi)
+    # In units of 1e-78, with flat hyperpriors, the second difference itself overflows; the
+    # square of the step underflowed to 0 before. The chain samples ψ, if wastefully: the
+    # proposal is that of a curvature of floatmax, wider than the posterior (acceptance 0.006).
+    flat = quiet(() -> fit_bvar(walks .* 1e-78; lags = 1, hyperpriors = false))
+    @test all(flat.curvature[i, i] == Inf for i in psi)
+    chain = bvar_draws(flat, 2_000; rng = StableRNG(2))
+    lower, upper = _bounds(flat.model)
+    @test all(lower[i] <= γ <= upper[i] for i in eachindex(lower) for γ in chain.hyperparameters[:, i])
+    @test chain.acceptance > 0.002
+    @test all(std(chain.hyperparameters[:, i]) > 0 for i in psi)
+end
+
 @testitem "BVAR: draws from the posterior" tags = [:bvar] setup = [BVARSetup] begin
     using ScenarioSynthesis: _bounds, _log_posterior, _posterior
 

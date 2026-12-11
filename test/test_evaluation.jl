@@ -131,6 +131,14 @@ end
     @test near ≈ ess(discretize(TDist(4), [TDist(2 + 1e-4)], Quadrature(; rtol = 1e-13)), 1) rtol = 1e-8
     mixed = MixtureModel([Normal(), TDist(2.01)], [1 - 1e-6, 1e-6])
     @test ess(TDist(4), mixed) ≈ ess(TDist(4), Normal()) rtol = 1e-6
+    # From the tail indices pair by pair. A component whose index the type does not give, here
+    # a normal, sent every pair to the integrand far out, which takes a tail within 1e-6 of
+    # divergence for a divergent one: TDist(2.0000001) had an ESS of 0 next to a normal, and of
+    # 1.2e-6 alone.
+    alone = ess(discretize(TDist(4), [TDist(2.0000001)]), 1)
+    @test alone > 1e-6
+    @test ess(discretize(TDist(4), [TDist(2.0000001), Normal()]), 1) ≈ alone rtol = 1e-8
+    @test ess(discretize(TDist(4), [Normal(), TDist(2.0000001)]), 2) ≈ alone rtol = 1e-8
     # Closer still, the tail no longer falls after 120 doublings and holds less than the
     # tolerance: the integral is finite, about 1e9 times a piece, and cannot be computed. The
     # design says so; it was dropped, with `converged = true`.
@@ -701,6 +709,27 @@ end
     @test ess(large, 1) === Float16(0)
     @test ess(large) == [ess(large, 1)] == [ess(large, [1.0])]
     @test ess(EvaluationDesign(1:2, Float16[0.5, 0.5], reshape(Float16[0.5, 0.5], 2, 1)), 1) === Float16(1)
+    # In Float64 too, above √floatmax, 1.3e154: the square of the mass overflowed, and against
+    # the infinite cross moment the ESS was NaN, alone and as a vector of weights.
+    huge = EvaluationDesign([0.0, 1.0], [0.5, 0.5], reshape([1e200, 1e200], 2, 1))
+    @test huge.C[1, 1] == Inf
+    @test ess(huge, 1) === ess(huge, [1.0]) === 0.0
+    # Where the square overflows and the cross moment does not, the ESS is formed without the
+    # square: (mass / C) mass. Against reference masses of 1e200 it is 2e200; it was Inf.
+    unscaled = EvaluationDesign([0.0, 1.0], [1e200, 1e200], reshape([1e160, 1e160], 2, 1))
+    @test ess(unscaled, 1) ≈ 2e200 rtol = 1e-14
+    @test ess(unscaled, [1.0]) ≈ 2e200 rtol = 1e-14
+
+    # Captured masses negative or not a number, masses that add up beyond the largest number and
+    # designs without nodes are refused. The first two were accepted and returned by
+    # `captured_mass`; the last gave an EMR and an ESS of 0. An infinite captured mass is an
+    # average density ratio beyond that number, and is kept.
+    one_column = reshape([1.0, 0.0], 2, 1)
+    @test_throws "non-negative" EvaluationDesign(1:2, [0.5, 0.5], one_column; captured = [-1.0])
+    @test_throws "non-negative" EvaluationDesign(1:2, [0.5, 0.5], one_column; captured = [NaN])
+    @test captured_mass(EvaluationDesign(1:2, [0.5, 0.5], one_column; captured = [Inf])) == [Inf]
+    @test_throws "finite numbers" EvaluationDesign(1:2, [0.5, 0.5], reshape([1e308, 1e308], 2, 1))
+    @test_throws "at least one node" EvaluationDesign(Float64[], Float64[], zeros(0, 1))
 
     # Integer and mixed element types are promoted.
     @test EvaluationDesign(1:2, [1, 1] .// 2, [1 0; 0 1]) isa EvaluationDesign{Float64}

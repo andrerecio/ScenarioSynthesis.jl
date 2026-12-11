@@ -55,6 +55,8 @@ struct EvaluationDesign{T<:AbstractFloat,N<:AbstractVector}
                               converged::Bool) where {T<:AbstractFloat,N<:AbstractVector}
         n, K = size(M)
         K >= 1 || throw(ArgumentError("an evaluation design needs at least one component"))
+        # Without nodes, every component had a mass of 0, an EMR of 0 and an ESS of 0.
+        n >= 1 || throw(ArgumentError("an evaluation design needs at least one node"))
         length(nodes) == n ||
             throw(DimensionMismatch("$(length(nodes)) nodes but $n rows of component masses"))
         length(β) == n ||
@@ -65,6 +67,14 @@ struct EvaluationDesign{T<:AbstractFloat,N<:AbstractVector}
             throw(ArgumentError("base probabilities must be finite and non-negative"))
         all(x -> isfinite(x) && x >= 0, M) ||
             throw(ArgumentError("component masses must be finite and non-negative"))
+        # Masses that add up beyond the largest number of the type gave an ESS of NaN. A
+        # captured mass may be infinite (an average density ratio beyond that number, with the
+        # weights normalised), but not negative or not a number: -1 and NaN were accepted and
+        # returned by `captured_mass`.
+        all(x -> isfinite(x) && x >= 0, mass) ||
+            throw(ArgumentError("the masses of the components must add up to finite numbers; got $mass: scale them down"))
+        all(x -> x >= 0, captured) ||
+            throw(ArgumentError("captured masses must be non-negative; got $captured"))
         return new{T,N}(nodes, β, M, mass, captured, refmass, C, converged)
     end
 end

@@ -149,6 +149,40 @@ end
     @test quantile(low, 0.0) == cquantile(low, 1.0) == -Inf && quantile(low, 1.0) == cquantile(low, 0.0) == Inf
 end
 
+@testitem "Tilting: the distribution function next to a target far in the tail" tags = [:tilting] setup = [TiltingSetup] begin
+    # Above the last target the probability below the point was 1 less the tail above it, and
+    # below the first the probability above it 1 less the tail below, also where that tail is
+    # nearly 1: next to a target at 1e-12 the distribution function fell by 2.2e-5 of itself from
+    # the target to the next number, next to one at 1e-20 it fell to 0, and its logarithm to
+    # -Inf; mirrored, next to a target at prevfloat(1), the tail above the target was 0. Below that
+    # target, the probability below the point, the baseline's times a constant, rounded to 1. Exact:
+    # p Φ(y) / Φ(v) below the target v, and p + (1 - p) (Φ(y) - Φ(v)) / (1 - Φ(v)) above it.
+    # Close to a target off the median, the mass of the baseline between the two is a difference
+    # of two values of Φ, good to 1e-16 of Φ and no better: 1e-7 of the mass at 1e-9 from 0, a
+    # third of it at the number next to -3. There the functions are only required to be monotone.
+    standard = Normal(big(0.0), big(1.0))
+    function exact(p, v, y)
+        p, F, Fy = big(p), cdf(standard, big(v)), cdf(standard, big(y))
+        below = y <= v ? p * Fy / F : p + (1 - p) * (Fy - F) / (1 - F)
+        return below, 1 - below
+    end
+    for (p, v) in ((1e-12, 0.0), (1e-20, 0.0), (1e-20, -3.0), (prevfloat(1.0), 0.7), (1 - 1e-14, 2.0))
+        d = tilt(Normal(), p => v)
+        ys = [v - 1, v - 1e-3, v, v + 1e-3, v + 0.5, v + 1, v + 3]
+        iszero(v) && append!(ys, [-1e-300, prevfloat(v), nextfloat(v), 1e-300])
+        around = sort!([ys; prevfloat(v, 2); prevfloat(v); nextfloat(v); nextfloat(v, 2)])
+        @test issorted(cdf.(d, around)) && issorted(ccdf.(d, around); rev = true)
+        @test issorted(logcdf.(d, around)) && issorted(logccdf.(d, around); rev = true)
+        for y in ys
+            below, above = exact(p, v, y)
+            @test cdf(d, y) ≈ below rtol = 1e-12
+            @test ccdf(d, y) ≈ above rtol = 1e-12
+            @test logcdf(d, y) ≈ log(below) rtol = 1e-12
+            @test logccdf(d, y) ≈ log(above) rtol = 1e-12
+        end
+    end
+end
+
 @testitem "Tilting: effective sample size of the tilt" tags = [:tilting] setup = [TiltingSetup] begin
     # Closed form (6.7); for a median alone 4 F0 (1 - F0).
     for m in MEDIANS
@@ -316,8 +350,14 @@ end
     @test_throws DimensionMismatch Scenario("x"; percentiles = [0.2, 0.5] => [1.0])
     @test_throws ArgumentError Scenario("x"; median = 1.0, band = (0.6, 0.85))
     @test_throws ArgumentError Scenario("x"; median = 1.0, band = (0.15, 1.0))
-    # Targets are checked against the baseline when the density is built.
-    @test_throws ArgumentError scenario_density(BASELINE, Scenario("x"; percentiles = [0.5, 0.2] => [0.0, 1.0]))
+    # Percentiles that no tilt of any baseline can have are refused with the scenario, as the
+    # tilt refuses them. Only their number was checked, and [0.5, 0.5] => [1.0, 2.0] made a
+    # scenario, refused when its density was built.
+    @test_throws "strictly increasing" Scenario("x"; percentiles = [0.5, 0.2] => [0.0, 1.0])
+    @test_throws "strictly increasing" Scenario("x"; percentiles = [0.5, 0.5] => [1.0, 2.0])
+    @test_throws "strictly between 0 and 1" Scenario("x"; percentiles = [0.0, 0.5] => [1.0, 2.0])
+    @test_throws "must be finite" Scenario("x"; percentiles = [0.5] => [Inf])
+    @test_throws "at least one percentile" Scenario("x"; percentiles = Float64[] => Float64[])
 
     # Backstop (7.1): lowest P15, median of the medians, highest P85 of the alternatives.
     scenarios = [Scenario("S$j"; median = m) for (j, m) in enumerate(MEDIANS)]

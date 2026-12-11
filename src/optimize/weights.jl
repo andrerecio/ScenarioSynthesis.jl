@@ -83,6 +83,14 @@ const _SNAP_TO_ZERO = 1.0e-13    # maximum-likelihood weights below this are zer
 # number, rounded to a power of ten (1e-150 in Float64), so that weights of its order square.
 _epsilon_floor(::Type{T}) where {T} = T(10)^(round(Int, log10(sqrt(floatmin(T)))) + 4)
 
+# The same for a design solved in a higher precision than its own: the weights the prior keeps
+# positive, at least epsilon / (1 + K epsilon), are rounded back to the design's type, and must
+# not round to zero there. Twice the smallest positive number of that type, rounded up to a power
+# of ten: 1e-44 in Float32, 1e-6 in Float16. Checked against Float64 alone, a Float32 design
+# with epsilon = 1e-50 had a weight rounded to 0, not reported as such, and an epsilon of 0.
+_epsilon_floor(::Type{W}, ::Type{T}) where {W,T} =
+    W === T ? _epsilon_floor(W) : max(_epsilon_floor(W), exp10(W(ceil(log10(2 * Float64(nextfloat(zero(T))))))))
+
 # Components that share one value: the baseline with those tied to it, then every other
 # component that is not at zero.
 function _blocks(K::Int, b::Int, modal::Bool, tied::BitVector, atzero::BitVector)
@@ -722,9 +730,11 @@ function synthesis_weights(design::EvaluationDesign{T}; epsilon::Real = default_
     # is epsilon / α²: below about 1e-161 in Float64 α² underflows, the Hessian is -Inf and the
     # search ended with NaN and wrong weights. No such epsilon means anything; zero is the
     # maximum likelihood.
-    epsilon == 0 || epsilon >= _epsilon_floor(W) ||
-        throw(ArgumentError("epsilon must be 0 or at least $(_epsilon_floor(W)): below that the " *
-                            "weights it keeps positive are too small to square in $W. Use " *
+    floor = _epsilon_floor(W, T)
+    epsilon == 0 || epsilon >= floor ||
+        throw(ArgumentError("epsilon must be 0 or at least $floor: below that the weights it " *
+                            "keeps positive are too small to square in $W" *
+                            (W === T ? "" : " or to be told from zero in $T") * ". Use " *
                             "epsilon = 0 for the maximum-likelihood weights; got $epsilon"))
     β, M = W === T ? (design.β, design.M) : (Vector{W}(design.β), Matrix{W}(design.M))
     s = _solve_weights(β, M, W(epsilon), modal_baseline, Int(baseline), Int(maxiter))

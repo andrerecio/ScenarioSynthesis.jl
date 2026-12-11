@@ -68,7 +68,7 @@ function _ess(mass::AbstractVector, C::AbstractMatrix, α::AbstractVector)
             den += W(α[j]) * (W(α[k]) * W(C[j, k]))
         end
     end
-    return T(_ess_ratio(num^2, den))
+    return T(_ess_ratio(num, den))
 end
 
 # The ESS of component j alone, in Float64 at least and returned in the design's type. In that
@@ -77,12 +77,19 @@ end
 function _ess(mass::AbstractVector, C::AbstractMatrix, j::Integer)
     T = float(promote_type(eltype(mass), eltype(C)))
     W = promote_type(T, Float64)
-    return T(_ess_ratio(W(mass[j])^2, W(C[j, j])))
+    return T(_ess_ratio(W(mass[j]), W(C[j, j])))
 end
 
 # mass² / C, and 0 for a mass of 0 (or one whose square underflows, as C then does): 0 / 0 is
-# NaN, while no draw of the reference can stand for a density that has no mass on them.
-_ess_ratio(m2, c) = iszero(m2) ? zero(m2 / one(c)) : m2 / c
+# NaN, while no draw of the reference can stand for a density that has no mass on them. Where
+# the square overflows, (mass / C) mass: C is at least mass² / refmass, so the result does not,
+# and an infinite C gives 0. The square itself overflowed above √floatmax, 1.3e154 in Float64,
+# and against an infinite C the ESS was NaN for 0.
+function _ess_ratio(m, c)
+    m2 = m^2
+    iszero(m2) && return zero(m2 / one(c))
+    return isfinite(m2) ? m2 / c : (m / c) * m
+end
 
 """
     emr(design, α)

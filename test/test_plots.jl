@@ -502,6 +502,11 @@ end
     @test renders(fig)
     # Any joint distribution with a density, given the range.
     @test renders(plot_contours(MvTDist(4.0, zeros(2), [1.0 0.3; 0.3 1.0]); limits = ((-4, 4), (-4, 4))))
+    # No region asked for is refused with a reason. The levels were an empty vector, which Makie
+    # refused with an error of its own about iso values, in each of the three plots.
+    @test_throws "at least one probability" plot_contours(baseline; probs = Float64[])
+    @test_throws "at least one probability" plot_contours(baseline; probs = (), limits = ((-2, 6), (0, 4)))
+    @test_throws "at least one probability" plot_scenarios(baseline, scenarios; probs = Float64[])
     # A region of 95 percent reaches beyond the 1st and 99th percentiles of the marginals: the
     # range chosen by itself is widened to hold it, and the same range given is refused.
     fig = plot_contours(baseline; probs = (0.5, 0.95))
@@ -535,6 +540,7 @@ end
     # A range that does not hold the regions asked for is refused, not drawn wrong.
     @test_throws ArgumentError plot_synthesis(result; limits = ((1, 3), (1.5, 2.5)))
     @test_throws ArgumentError plot_synthesis(result; limits = (-4, 7, 1))
+    @test_throws "at least one probability" plot_synthesis(result; probs = Float64[])
     # One range for two variables: the error says what is expected. It said "`limits` must be
     # (low, high); got -4".
     @test_throws "for each of the 2 variables" plot_synthesis(result; limits = (-4, 7))

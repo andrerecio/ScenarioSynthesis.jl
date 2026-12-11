@@ -109,7 +109,11 @@ function Scenario(name::AbstractString; median::Union{Nothing,Real,AbstractVecto
         length(scores) == length(targets) ||
             throw(DimensionMismatch("$(length(scores)) scores but $(length(targets)) targets"))
         all(isfinite, targets) || throw(ArgumentError("targets must be finite; got $targets"))
-        spec = _ScoreTargets(scores, targets, _float_vector(breakpoints))
+        # Checked here as the targets are, and as the tilt checks them: a NaN was kept, and the
+        # scenario refused only when its density was built.
+        points = _float_vector(breakpoints)
+        all(isfinite, points) || throw(ArgumentError("breakpoints must be finite; got $points"))
+        spec = _ScoreTargets(scores, targets, points)
         return Scenario{typeof(spec)}(String(name), spec)
     end
     isempty(breakpoints) || throw(ArgumentError("`breakpoints` are for a scenario given by scores"))
@@ -118,8 +122,9 @@ function Scenario(name::AbstractString; median::Union{Nothing,Real,AbstractVecto
             throw(ArgumentError("`percentiles` must be given as probabilities => values"))
         probs = _float_vector(first(percentiles))
         values = _float_vector(last(percentiles))
-        length(probs) == length(values) ||
-            throw(DimensionMismatch("$(length(probs)) probabilities but $(length(values)) values"))
+        # As the tilt checks them, whatever the baseline. Only their number was checked here:
+        # [0.5, 0.5] => [1.0, 2.0] made a scenario, refused when its density was built.
+        _check_percentiles(probs, values)
         return Scenario{_PercentileTargets}(String(name), _PercentileTargets(probs, values))
     end
     median === nothing &&

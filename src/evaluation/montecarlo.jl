@@ -138,11 +138,16 @@ function _importance_design(nodes::AbstractVector, logp::Vector{Float64},
         end
         captured[j] = _exp_times(top, total / n)
         factor = method.normalize ? inv(total) : _exp_times(top, 1 / n)
-        isfinite(factor) ||
+        # Without normalisation the weights add up to the captured mass, which can overflow
+        # where each weight does not: a hundred log ratios of 710 gave weights of 2.5e306 and a
+        # mass and a captured mass of Inf, and an ESS of NaN.
+        (isfinite(factor) && (method.normalize || isfinite(captured[j]))) ||
             throw(ArgumentError("the weights of component $j overflow; use `normalize = true`"))
         @inbounds for i in 1:n
             M[i, j] *= factor
         end
+        method.normalize || isfinite(sum(view(M, :, j))) ||
+            throw(ArgumentError("the weights of component $j overflow; use `normalize = true`"))
     end
 
     β = fill(1 / n, n)

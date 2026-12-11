@@ -556,6 +556,15 @@ end
     @test synthesis_weights(design; epsilon = 1e-150).converged
     @test_throws ArgumentError synthesize(Normal(), Normal(0.2, 1.1), [Scenario("a", Normal(0.9, 0.8))];
                                           backstop = false, epsilon = 1e-200)
+    # A design in a lower precision is solved in Float64 and its weights rounded back, where those
+    # the prior keeps positive, at least epsilon / (1 + K epsilon), must not round to 0. A Float32
+    # design with epsilon = 1e-50 had a weight of 0, not marked as zero, and an epsilon of 0.
+    for (T, least) in ((Float32, 1e-44), (Float16, 1e-6))
+        lone = EvaluationDesign([0.0, 1.0], T[0.5, 0.5], T[0.5 0.0; 0.5 0.0])
+        @test_throws "told from zero in $T" synthesis_weights(lone; epsilon = least / 10)
+        w = synthesis_weights(lone; epsilon = least)
+        @test w.epsilon > 0 && w.weights[2] > 0
+    end
     @test_throws ArgumentError synthesis_weights(design; baseline = 0)
     @test_throws ArgumentError synthesis_weights(design; baseline = 5)
     @test_throws ArgumentError synthesis_weights(design; maxiter = 0)
