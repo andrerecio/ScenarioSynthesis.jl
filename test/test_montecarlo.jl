@@ -232,6 +232,19 @@ end
         design = ScenarioSynthesis._importance_design(collect(1.0:100.0), zeros(100), ratios, MonteCarlo(100; normalize))
         @test captured_mass(design)[1] ≈ exp(712 - log(100)) + 0.99 rtol = 1e-12
     end
+    # Without normalisation the mass there is 1.65e307, and its cross moment beyond the largest
+    # number: the ESS is 0, as the docstring of `ess` says. It was NaN.
+    spiked = ScenarioSynthesis._importance_design(collect(1.0:100.0), zeros(100), [vcat([712.0], fill(-1000.0, 99))],
+                                                  MonteCarlo(100; normalize = false))
+    @test captured_mass(spiked)[1] ≈ exp(712 - log(100)) rtol = 1e-12
+    @test ess(spiked, 1) === ess(spiked, [1.0]) === 0.0
+    # Weights that do not overflow one by one but add up beyond the largest number: a hundred
+    # log ratios of 710 gave weights of 2.5e306, a mass and a captured mass of Inf, and an ESS of
+    # NaN. They are refused as the weights that overflow are; normalised, they are 1/100 each.
+    level = [fill(710.0, 100)]
+    @test_throws "use `normalize = true`" ScenarioSynthesis._importance_design(collect(1.0:100.0), zeros(100), level,
+                                                                              MonteCarlo(100; normalize = false))
+    @test ScenarioSynthesis._importance_design(collect(1.0:100.0), zeros(100), level, MonteCarlo(100)).M == fill(0.01, 100, 1)
     @test sprint(show, MonteCarlo(500; rng = StableRNG(1))) == "MonteCarlo(500 draws, self-normalised weights)"
     @test sprint(show, MonteCarlo(500; normalize = false)) == "MonteCarlo(500 draws, weights not normalised)"
 

@@ -701,6 +701,16 @@ end
     @test ess(large, 1) === Float16(0)
     @test ess(large) == [ess(large, 1)] == [ess(large, [1.0])]
     @test ess(EvaluationDesign(1:2, Float16[0.5, 0.5], reshape(Float16[0.5, 0.5], 2, 1)), 1) === Float16(1)
+    # In Float64 too, above √floatmax, 1.3e154: the square of the mass overflowed, and against
+    # the infinite cross moment the ESS was NaN, alone and as a vector of weights.
+    huge = EvaluationDesign([0.0, 1.0], [0.5, 0.5], reshape([1e200, 1e200], 2, 1))
+    @test huge.C[1, 1] == Inf
+    @test ess(huge, 1) === ess(huge, [1.0]) === 0.0
+    # Where the square overflows and the cross moment does not, the ESS is formed without the
+    # square: (mass / C) mass. Against reference masses of 1e200 it is 2e200; it was Inf.
+    unscaled = EvaluationDesign([0.0, 1.0], [1e200, 1e200], reshape([1e160, 1e160], 2, 1))
+    @test ess(unscaled, 1) ≈ 2e200 rtol = 1e-14
+    @test ess(unscaled, [1.0]) ≈ 2e200 rtol = 1e-14
 
     # Integer and mixed element types are promoted.
     @test EvaluationDesign(1:2, [1, 1] .// 2, [1 0; 0 1]) isa EvaluationDesign{Float64}

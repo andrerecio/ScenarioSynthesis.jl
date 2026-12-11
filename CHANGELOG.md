@@ -184,6 +184,12 @@ code written for the one before.
   are not finite (`[NaN, 1.0]` became the percentile values), `synthesize` with two variables
   of one name and no percentiles, and `tilt` on scores with breakpoints that are not finite,
   which were dropped unsaid.
+- **The ESS of a design with masses above √floatmax.** The square of the mass overflowed, and
+  against an infinite cross moment the ESS was `NaN`: so for a `MonteCarlo` design without
+  normalisation and a log density ratio of 712 at one draw. It is now 0 there, and finite where
+  the cross moment is. Weights that add up beyond the largest number without overflowing one by
+  one (a hundred log ratios of 710) are refused as overflowing weights are; they gave a mass of
+  `Inf`.
 
 ## 0.3.1 — 2026-12-07
 
