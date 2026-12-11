@@ -190,6 +190,15 @@ code written for the one before.
   the cross moment is. Weights that add up beyond the largest number without overflowing one by
   one (a hundred log ratios of 710) are refused as overflowing weights are; they gave a mass of
   `Inf`.
+- **Moments of tilts next to an end where the density is infinite, and on the largest scales.**
+  Quadrature in the outcome met the end itself: the mean of a score tilt of `Beta(0.5, 0.5)`
+  stopped with a `DomainError`, as did the moments of a tilt of `Beta(0.3, 0.3)` on its median,
+  and those of `Beta(2, 0.3)` and `Gamma(0.3) + 1` missed the tolerance. Such an end is now
+  integrated in the logarithm of the distance from it. Moments are computed in units of the
+  interquartile range: the kurtosis of a tilt that left a skew-t on a scale of 1e100 unchanged
+  stopped with a `DomainError`, the fourth power of the distance overflowing. The tail of a
+  skew-t on a scale of 1e300 was taken beyond the largest number (a `DomainError`), and on one
+  of 1e295 the mean was 2.7e-7 off (`docs/method/implementation.md`, §4.3).
 
 ## 0.3.1 — 2026-12-07
 

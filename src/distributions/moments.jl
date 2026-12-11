@@ -57,7 +57,23 @@ function _has_moment(d, k::Int, cuts::Vector{Float64})
 end
 
 # Expected value of (y − centre)^k, with the density normalised by its own integral over the same
-# pieces.
+# pieces (`_moment_in_units`).
+function _expectation(d, k::Int, centre::Float64, cuts::Vector{Float64})
+    moment, unit = _moment_in_units(d, k, centre, cuts)
+    for _ in 1:k
+        moment *= unit
+    end
+    return moment
+end
+
+# The same in units of the interquartile range, rounded to a power of two so that the change of
+# units is exact, and that unit: the expected value of ((y − centre) / unit)^k. A standardised
+# moment is a ratio of two of these, in which the unit cancels. Taken in the units of the
+# outcome, the fourth power overflowed where the kurtosis does not: a tilt that left
+# SkewT(0, 1e100, 2, 10) unchanged had a skewness but no kurtosis. The unit is that of the body
+# of the distribution, not the span of the cuts: QuadGK controls the error of the norm of the
+# integrand, and in units 1e6 times the spread, the span for 1.5 degrees of freedom, the moment
+# was a part of it too small to be controlled, and the mean of a skew-t 2e-10 off.
 #
 # Beyond the last cut on an infinite side the outcome is written as edge ± width (exp(u) − 1) and
 # the integral taken over u. A moment close to the edge of existence has an integrand that falls
@@ -74,8 +90,29 @@ end
 # Read off the integrand instead, the rate is a difference of two close numbers and loses digits
 # near the edge: the variance at 2 + 1e-10 degrees of freedom came out 1e-4 off.
 #
+# Next to a finite end of the support where the density is infinite, the outcome is written as
+# end + (knot − end) exp(−u), as for the integrals of a tilt on scores (`_log_stretched_integral`):
+# a density that grows like a power of the distance to the end falls exponentially in u. In the
+# outcome, quadrature could not get close enough to the end, where numbers are 1e-16 apart, and
+# met the end itself, where the density is infinite: the mean of a tilt of Beta(0.5, 0.5) on its
+# mean stopped with a DomainError, and those of tilts of Beta(2, 0.3) and of Gamma(0.3) + 1 on
+# their medians missed their tolerance. The stretch ends where outcomes are told apart to six
+# digits (`_closest`), and what lies beyond is added from its rate of decay there. Knots closer
+# than e times that to the end are left out of the pieces, and the stretch passes through them.
+#
 # The result is refused if its error estimate is not small.
-function _expectation(d, k::Int, centre::Float64, cuts::Vector{Float64})
+function _moment_in_units(d, k::Int, centre::Float64, cuts::Vector{Float64})
+    lo, hi = cuts[1], cuts[end]
+    pole(finish) = isfinite(finish) && !(logpdf(d, finish) < Inf)
+    poles = (pole(lo), pole(hi))
+    near(y) = (poles[1] && y - lo < ℯ * _closest(lo)) || (poles[2] && hi - y < ℯ * _closest(hi))
+    knots = filter(!near, cuts[2:(end - 1)])
+    isempty(knots) && (knots = cuts[2:(end - 1)])
+    inner = [isfinite(lo) && !poles[1] ? [lo] : Float64[]; knots; isfinite(hi) && !poles[2] ? [hi] : Float64[]]
+    width = inner[end] > inner[1] ? inner[end] - inner[1] : 1.0
+    isfinite(width) || (width = inner[end] / 2 - inner[1] / 2)
+    spread = Float64(quantile(d, 0.75)) - Float64(quantile(d, 0.25))
+    unit = isfinite(spread) && spread > 0 ? exp2(round(log2(spread))) : 1.0
     # Density, density times the power, and the same in absolute value as a scale for the error.
     # In logarithms: far out the density is too small for a number while its product with the
     # power and with the stretch of the tail variable is not.
@@ -83,51 +120,93 @@ function _expectation(d, k::Int, centre::Float64, cuts::Vector{Float64})
         lw = logpdf(d, y) + logjacobian
         (isnan(lw) || lw == -Inf) && return zeros(3)
         distance = abs(y - centre)
-        size = distance == 0 ? 0.0 : exp(lw + k * log(distance))
+        size = distance == 0 ? 0.0 : exp(lw + k * log(distance / unit))
         return [exp(lw), (y < centre && isodd(k)) ? -size : size, size]
     end
-    inner = filter(isfinite, cuts)
     total, err = length(inner) >= 2 ?
                  quadgk(y -> weighted(y, 0.0), inner...; rtol = 1.0e-10, maxevals = _TILT_MAXEVALS) :
                  (zeros(3), 0.0)
-    width = inner[end] > inner[1] ? inner[end] - inner[1] : 1.0
     index = _tail_index(d)
     known = index !== nothing && isfinite(index)
-    for (edge, direction, open) in ((inner[1], -1, cuts[1] == -Inf), (inner[end], 1, cuts[end] == Inf))
-        open || continue
-        reach = log(_LARGEST_OUTCOME / (width + abs(edge)))
-        # A Student-t or a skew-t, the baselines whose tail index is known, computes its density
-        # in units of its own scale, and the bound on the outcome is not its own: its tail is
-        # taken out to e^30 widths, where what is left to the rate is exact to e^-30. Beyond
-        # 1e140 the tail was skipped, whole, for the others too: the mean of a tilt that left
-        # SkewT(0, 1e135, 2, 1.5) unchanged was 2.6e-4 short of that of its baseline. For the
-        # others it is now refused.
-        known && (reach = max(reach, 30.0))
-        reach > 0 ||
-            error("a moment of order $k of $d could not be computed: its tail lies beyond $_LARGEST_OUTCOME, where densities may not be computable")
-        at(u) = weighted(edge + direction * width * expm1(u), log(width) + u)
-        # Pieces of very different lengths: the integrand may be gone after u = 1 or last to the end.
-        stops = [filter(<(reach), [0.0, 1.0, 10.0, 100.0]); reach]
-        tail, tail_err = quadgk(at, stops...; rtol = 1.0e-10, maxevals = _TILT_MAXEVALS)
-        back = min(10.0, reach / 2)
-        last, before = at(reach), at(reach - back)
-        for i in 1:3
-            last[i] == 0 && continue
-            if known
-                rate = i == 1 ? index : index - k
-            else
-                before[i] == 0 && continue
-                rate = log(abs(before[i]) / abs(last[i])) / back
-            end
-            rate > 0 || error("a moment of order $k of $d could not be computed: its integrand does not fall in the tail")
-            tail[i] += last[i] / rate
-        end
+    for (finish, direction) in ((lo, -1), (hi, 1))
+        edge = direction < 0 ? inner[1] : inner[end]
+        edge == finish && continue
+        tail, tail_err = isfinite(finish) ? _pole_side(weighted, finish, edge, cuts) :
+                         _infinite_side(weighted, d, k, centre, edge, direction, width, known ? index : nothing)
         total += tail
         err += tail_err
     end
     err <= 1.0e-6 * max(total[3], total[1]) ||
         error("a moment of order $k of $d could not be computed: the quadrature did not reach its tolerance")
-    return total[2] / total[1]
+    return total[2] / total[1], unit
+end
+
+# The integral of `weighted` from `edge`, the outermost cut, out to an infinite end in
+# `direction`, written in u as above; `index` is the tail index where it is known.
+function _infinite_side(weighted, d, k::Int, centre::Float64, edge::Float64, direction::Int, width::Float64,
+                        index::Union{Nothing,Float64})
+    limit = _LARGEST_OUTCOME
+    reach = log(limit / (width + abs(edge)))
+    # A Student-t or a skew-t, the baselines whose tail index is known, computes its density in
+    # units of its own scale, and the bound on the outcome is not its own: its tail is taken out
+    # to e^30 widths, or as far as numbers go. Beyond 1e140 the tail was skipped, whole, for the
+    # others too: the mean of a tilt that left SkewT(0, 1e135, 2, 1.5) unchanged was 2.6e-4 short
+    # of that of its baseline. For the others it is now refused. Taken to e^30 widths whatever the
+    # width, the outcome overflowed: the mean of a tilt that left SkewT(0, 1e300, 2, 1.5)
+    # unchanged stopped with a DomainError, and at a scale of 1e295 it was 2.7e-7 off.
+    if index !== nothing
+        limit = floatmax(Float64) / 4
+        reach = max(reach, min(30.0, log(limit / (width + abs(edge)))))
+    end
+    reach > 0 ||
+        error("a moment of order $k of $d could not be computed: its tail lies beyond $limit, where densities may not be computable")
+    at(u) = weighted(edge + direction * width * expm1(u), log(width) + u)
+    # Pieces of very different lengths: the integrand may be gone after u = 1 or last to the end.
+    stops = [filter(<(reach), [0.0, 1.0, 10.0, 100.0]); reach]
+    tail, tail_err = quadgk(at, stops...; rtol = 1.0e-10, maxevals = _TILT_MAXEVALS)
+    back = min(10.0, reach / 2)
+    last, before = at(reach), at(reach - back)
+    # A power of the distance from the centre falls in u at its own rate only where that distance
+    # is about width exp(u): far out, or not at a shorter reach. What is left beyond the reach is
+    # then that of the power itself, the integrand there times the distance from the centre over
+    # the rate, divided by the stretch width exp(u).
+    beyond = (abs(edge - centre) + width * expm1(reach)) / (width * exp(reach))
+    for i in 1:3
+        last[i] == 0 && continue
+        if index !== nothing
+            rate = i == 1 ? index : index - k
+            factor = beyond
+        else
+            before[i] == 0 && continue
+            rate = log(abs(before[i]) / abs(last[i])) / back
+            factor = 1.0
+        end
+        rate > 0 || error("a moment of order $k of $d could not be computed: its integrand does not fall in the tail")
+        tail[i] += factor * last[i] / rate
+    end
+    return tail, tail_err
+end
+
+# The integral of `weighted` from `edge`, the outermost knot, to `finish`, a finite end of the
+# support where the density is infinite, written in u as above.
+function _pole_side(weighted, finish::Float64, edge::Float64, cuts::Vector{Float64})
+    span = abs(edge - finish)
+    reach = log(span / _closest(finish))
+    reach > 1 ||
+        return quadgk(y -> weighted(y, 0.0), minmax(edge, finish)...; rtol = 1.0e-10, maxevals = _TILT_MAXEVALS)
+    at(u) = weighted(finish + (edge - finish) * exp(-u), log(span) - u)
+    passed = [log(span / abs(y - finish)) for y in cuts if min(edge, finish) < y < max(edge, finish)]
+    stops = sort!(unique!([0.0; filter(u -> 0 < u < reach, [1.0; 10.0; 100.0; passed]); reach]))
+    tail, tail_err = quadgk(at, stops...; rtol = 1.0e-10, maxevals = _TILT_MAXEVALS)
+    back = min(10.0, reach / 2)
+    last, before = at(reach), at(reach - back)
+    for i in 1:3
+        (last[i] == 0 || before[i] == 0) && continue
+        rate = log(abs(before[i]) / abs(last[i])) / back
+        rate > 0 || error("a moment could not be computed: the density does not fall in u towards the end $finish of its support")
+        tail[i] += last[i] / rate
+    end
+    return tail, tail_err
 end
 
 """
@@ -172,7 +251,7 @@ function _standardised_moment(d::_TiltedDistribution, k::Int, missing_value::Flo
     _has_moment(d, 2, cuts) || return NaN
     _has_moment(d, k, cuts) || return missing_value
     centre = _mean(d, cuts)
-    return _expectation(d, k, centre, cuts) / _expectation(d, 2, centre, cuts)^(k / 2)
+    return first(_moment_in_units(d, k, centre, cuts)) / first(_moment_in_units(d, 2, centre, cuts))^(k / 2)
 end
 
 skewness(d::_TiltedDistribution) = _standardised_moment(d, 3, NaN)
