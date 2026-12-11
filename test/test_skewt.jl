@@ -267,6 +267,31 @@ end
     @test_throws DomainError cquantile(d, 2)
 end
 
+@testitem "SkewT: very many degrees of freedom" tags = [:skewt] setup = [SkewTSetup] begin
+    # Where 1/ν, z²/ν and (αz)²/ν are below the rounding error, the skew-t is the skew-normal to
+    # the last digit, and is computed as such. Computed as a skew-t, ν / z² overflowed for small z:
+    # the argument of the skewing factor and the parameter c of the tail integral were 0. With
+    # ν = 1e308 and α = 5 the density at 0.5 was about half what it is, P(Z ≤ -0.5) 0.055 for
+    # 2.7e-4, and the quantile at 0.1 was 0.284 for 0.081.
+    normal = SkewT(0.0, 1.0, 5.0, Inf)
+    for ν in (1e20, 1e300, 1e308, floatmax(Float64))
+        d = SkewT(0.0, 1.0, 5.0, ν)
+        for z in (-8.0, -0.5, -1e-5, 1e-5, 0.5, 3.0)
+            @test logpdf(d, z) ≈ logpdf(normal, z) rtol = 1e-14
+            @test logcdf(d, z) ≈ logcdf(normal, z) rtol = 1e-14
+        end
+        @test quantile(d, 0.1) ≈ quantile(normal, 0.1) rtol = 1e-12
+    end
+    @test logpdf(SkewT(0.0f0, 1.0f0, 5.0f0, 1.0f38), 0.5f0) ≈ logpdf(SkewT(0.0f0, 1.0f0, 5.0f0, Inf32), 0.5f0) rtol = 1e-6
+    # Short of the limit the Student-t terms are kept, and meet the normal ones.
+    for z in (-2.0, 0.5)
+        @test logpdf(SkewT(0.0, 1.0, 5.0, 1e16), z) ≈ logpdf(normal, z) rtol = 1e-13
+        @test logcdf(SkewT(0.0, 1.0, 5.0, 1e16), z) ≈ logcdf(normal, z) rtol = 1e-13
+    end
+    # The argument of the skewing factor where ν / z² overflows and the limit does not hold.
+    @test ScenarioSynthesis._tilt_argument(1e-160, 5.0, 4.0) ≈ 5e-160 * sqrt(1.25) rtol = 1e-15
+end
+
 @testitem "SkewT: moments" tags = [:skewt] setup = [SkewTSetup] begin
     # Cumulants κ₁..κ₄ quoted in the documentation of the MATLAB routines (four decimals).
     cumulants(d) = (m = mean(d); v = var(d); [m, v, skewness(d) * v^1.5, kurtosis(d) * v^2])

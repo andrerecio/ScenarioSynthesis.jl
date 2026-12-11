@@ -199,6 +199,12 @@ code written for the one before.
   stopped with a `DomainError`, the fourth power of the distance overflowing. The tail of a
   skew-t on a scale of 1e300 was taken beyond the largest number (a `DomainError`), and on one
   of 1e295 the mean was 2.7e-7 off (`docs/method/implementation.md`, §4.3).
+- **`SkewT` with very many degrees of freedom.** For |z| below √(ν / floatmax), ν / z²
+  overflowed in the skewing factor of the density and the distribution function, which took the
+  factor of z = 0:
+  with ν = 1e308 and shape 5 the density at 0.5 was about half what it is, P(Z ≤ -0.5) 0.055 for
+  2.7e-4 and the 10% quantile 0.284 for 0.081. Where ν is beyond the rounding error of 1, z²
+  and (αz)², the skew-t is now computed as the skew-normal it then equals.
 
 ## 0.3.1 — 2026-12-07
 

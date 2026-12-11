@@ -161,9 +161,12 @@ end
 _log1mexp(x) = x > -0.6931471805599453 ? log(-expm1(x)) : log1p(-exp(x))
 
 # Argument of the Student-t c.d.f. in the density: α z √((ν+1)/(ν+z²)), written so that it does
-# not break down when z² overflows (the limit is ±α√(ν+1)).
+# not break down when z² overflows (the limit is ±α√(ν+1)), nor when ν / z² does. Inside √ν it
+# is α z √((1 + 1/ν)/(1 + z²/ν)): written as beyond, ν / z² overflowed for |z| < √(ν / floatmax),
+# the argument was 0, and with ν = 1e308 the density at z = 0.5 was about half what it is (α = 5).
 function _tilt_argument(z, α, ν)
     iszero(z) && return zero(z)
+    abs(z) <= sqrt(ν) && return α * z * sqrt((1 + inv(ν)) / (1 + z^2 / ν))
     return α * sign(z) * sqrt((ν + 1) / (1 + ν / z^2))
 end
 
@@ -174,9 +177,16 @@ end
 function _std_logpdf(z::T, α::T, ν::T) where {T<:Real}
     isnan(z) && return T(NaN)
     isinf(z) && return T(-Inf)
-    isinf(ν) && return T(logtwo) + normlogpdf(z) + normlogcdf(α * z)
+    _normal_limit(z, α, ν) && return T(logtwo) + normlogpdf(z) + normlogcdf(α * z)
     return T(logtwo) + _tdist_logpdf(ν, z) + _tdist_logcdf(ν + 1, _tilt_argument(z, α, ν))
 end
+
+# Whether the skew-t at z is the skew-normal to the last digit: 1/ν, z²/ν and (αz)²/ν are all
+# below the rounding error, and with them the relative differences of the logarithms of the
+# densities and of the distribution functions. For ν near the largest number the Student-t
+# functions of StatsFuns lose digits, 1e-9 of the log density at ν = 1.8e308, and the terms of
+# the lower tail below overflowed (`_loglower_tail`).
+_normal_limit(z::T, α::T, ν::T) where {T<:Real} = isinf(ν) || ν * eps(T) > max(one(T), z^2, (α * z)^2)
 
 # The Student-t log c.d.f.: that of StatsFuns, which has methods for Float32 and Float64 only and
 # is near its underflow below about -600; there, and for other types, `_student_logcdf`.
@@ -262,7 +272,10 @@ end
 function _loglower_tail(z::T, α::T, ν::T, rtol::T) where {T<:Real}
     us = max(α, zero(T))
     b = 1 / (1 + us^2)
-    if isinf(ν)
+    # In the normal limit the terms of the normal (`_normal_limit`). Taken as they are,
+    # c = 1 / (1 + ν/z²) was 0 where ν / z² overflows, and the integral lost its normal factor:
+    # with ν = 1e308, P(Z ≤ -0.5) came out 0.055 for 2.7e-4 (α = 5).
+    if _normal_limit(z, α, ν)
         k = z^2 / 2
         isfinite(k) || return T(-Inf)
         σ = min(inv(sqrt(2k + 2b)), us > 0 ? inv(2us * (k + b)) : T(Inf))
