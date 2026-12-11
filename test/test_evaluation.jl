@@ -131,6 +131,14 @@ end
     @test near ≈ ess(discretize(TDist(4), [TDist(2 + 1e-4)], Quadrature(; rtol = 1e-13)), 1) rtol = 1e-8
     mixed = MixtureModel([Normal(), TDist(2.01)], [1 - 1e-6, 1e-6])
     @test ess(TDist(4), mixed) ≈ ess(TDist(4), Normal()) rtol = 1e-6
+    # From the tail indices pair by pair. A component whose index the type does not give, here
+    # a normal, sent every pair to the integrand far out, which takes a tail within 1e-6 of
+    # divergence for a divergent one: TDist(2.0000001) had an ESS of 0 next to a normal, and of
+    # 1.2e-6 alone.
+    alone = ess(discretize(TDist(4), [TDist(2.0000001)]), 1)
+    @test alone > 1e-6
+    @test ess(discretize(TDist(4), [TDist(2.0000001), Normal()]), 1) ≈ alone rtol = 1e-8
+    @test ess(discretize(TDist(4), [Normal(), TDist(2.0000001)]), 2) ≈ alone rtol = 1e-8
     # Closer still, the tail no longer falls after 120 doublings and holds less than the
     # tolerance: the integral is finite, about 1e9 times a piece, and cannot be computed. The
     # design says so; it was dropped, with `converged = true`.

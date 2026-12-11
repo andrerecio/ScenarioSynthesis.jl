@@ -698,28 +698,35 @@ end
 #
 # Decided from the tail indices where the type gives them for the reference and both components
 # (`_tail_index`): the integrand falls like |y|^-(ν_j + ν_k - ν + 1), and diverges when
-# ν_j + ν_k ≤ ν. Otherwise from the logarithm of the integrand times the distance from the
-# reference's median, at 1e50 and 1e100 interquartile ranges, as for the moments of a tilt
-# (`_moment_end`): it must fall, and by a margin. At an index of exactly ν − ν_j it is level,
-# the logarithmic divergence of t(2) against t(4), and rounding would decide. A tail within
-# about 1e-6 of that edge counts as divergent, although its integral, about the inverse of that
-# distance, is finite. Looked at nearer, 1e12 and 1e24 and then 1e4 and 1e8 interquartile ranges
-# out, where a log density cannot be computed that far. The reference's log density is -Inf
-# far out only by underflow or overflow, on an infinite side: that point is not used.
+# ν_j + ν_k ≤ ν. Pair by pair: decided for the whole design, one component of unknown index
+# sent every pair to the numerical test below, and TDist(2.0000001) against t(4) had an ESS of
+# 0, for 1.2e-6 alone, once a normal was added. Otherwise from the logarithm of the integrand
+# times the distance from the reference's median, at 1e50 and 1e100 interquartile ranges, as
+# for the moments of a tilt (`_moment_end`): it must fall, and by a margin. At an index of
+# exactly ν − ν_j it is level, the logarithmic divergence of t(2) against t(4), and rounding
+# would decide. A tail within about 1e-6 of that edge counts as divergent, although its
+# integral, about the inverse of that distance, is finite. Looked at nearer, 1e12 and 1e24 and
+# then 1e4 and 1e8 interquartile ranges out, where a log density cannot be computed that far.
+# The reference's log density is -Inf far out only by underflow or overflow, on an infinite
+# side: that point is not used.
 function _divergent_tails!(acc::_Accumulator, ctx::_QuadContext)
     K = length(ctx.components)
     reference = ctx.reference
     index = _tail_index(reference)
     indices = [_tail_index(d) for d in ctx.components]
-    known = index !== nothing && isfinite(index) && all(ν -> ν !== nothing && isfinite(ν), indices)
+    (maximum(reference) == Inf || minimum(reference) == -Inf) || return acc
+    known(ν) = ν !== nothing && isfinite(ν)
+    numerical = Tuple{Int,Int}[]
+    for k in 1:K, j in 1:k
+        if known(index) && known(indices[j]) && known(indices[k])
+            indices[j] + indices[k] <= index && (acc.C[j, k] = Inf)
+        else
+            push!(numerical, (j, k))
+        end
+    end
+    isempty(numerical) && return acc
     for dir in (-1, 1)
         (dir > 0 ? maximum(reference) == Inf : minimum(reference) == -Inf) || continue
-        if known
-            for k in 1:K, j in 1:k
-                indices[j] + indices[k] <= index && (acc.C[j, k] = Inf)
-            end
-            continue
-        end
         centre, far = _overflow_distance(ctx)
         spread = far / _OVERFLOW_IQRS
         (isfinite(spread) && spread > 0 && isfinite(centre)) || continue
@@ -727,7 +734,7 @@ function _divergent_tails!(acc::_Accumulator, ctx::_QuadContext)
         lp = [_far_logpdf(reference, y) for y in ys]
         lp[lp .== -Inf] .= NaN
         lq = [_far_logpdf(d, y) for y in ys, d in ctx.components]
-        for k in 1:K, j in 1:k
+        for (j, k) in numerical
             for m in (1, 3, 5)
                 yn, yf = ys[m], ys[m + 1]
                 dn, df = abs(yn - centre), abs(yf - centre)

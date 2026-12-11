@@ -216,6 +216,10 @@ code written for the one before.
   zero entries and the sampler failed with "matrix contains Infs or NaNs". The differences are
   now divided by one step at a time, the curvature clamped to the largest number, and the
   proposal factored in units of each hyperparameter's curvature (`docs/method/bvar.md`, §7.3).
+- **Divergence of ∫ p_j p_k / p from the tail indices pair by pair.** One component whose
+  index the type does not give sent every pair to the numerical test far out, which takes a tail
+  within 1e-6 of divergence for a divergent one: next to a normal, `TDist(2.0000001)` against
+  `TDist(4)` had an ESS of 0, and 1.2e-6 alone.
 
 ## 0.3.1 — 2026-12-07
 
