@@ -265,6 +265,20 @@ end
     @test_throws DomainError quantile(d, 1.1)
     @test_throws DomainError quantile(d, NaN)
     @test_throws DomainError cquantile(d, 2)
+
+    # A probability of a higher precision is converted to the type of the computation after the
+    # tail nearer to it is formed: one that converts to 0 has an infinite quantile. Tested
+    # before, BigFloat("1e-400") went on as 0, with a logarithm of -Inf, and the search ended at
+    # -1.3e154, the edge of the normal's distribution function; the tail above 1 - 1e-20, formed
+    # after the conversion, was 0, and its quantile 1.3e154 too.
+    n = SkewT(0.0, 1.0, 0.0, Inf)
+    tiny = BigFloat("1e-400")
+    @test quantile(n, tiny) == -Inf && quantile(n, 1 - tiny) == Inf
+    @test cquantile(n, tiny) == Inf && cquantile(n, 1 - tiny) == -Inf
+    @test quantile(n, 1 - BigFloat("1e-20")) ≈ cquantile(n, 1e-20) rtol = 1e-14
+    @test cquantile(n, 1 - BigFloat("1e-20")) ≈ quantile(n, 1e-20) rtol = 1e-14
+    @test quantile(SkewT(0.0, 1.0, 2.0, 5.0), tiny) == -Inf
+    @test quantile(SkewT(0.0, 1.0, 2.0, 5.0), 1 - BigFloat("1e-20")) ≈ cquantile(SkewT(0.0, 1.0, 2.0, 5.0), 1e-20) rtol = 1e-12
 end
 
 @testitem "SkewT: very many degrees of freedom" tags = [:skewt] setup = [SkewTSetup] begin

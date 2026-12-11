@@ -465,23 +465,39 @@ function _check_probability(p::Real)
 end
 
 # Quantiles too are computed in the type of the parameters widened to that of the probability.
+# The probability of the nearer tail, p or 1 - p, is formed in the type of p and then converted,
+# and one that converts to 0 has the quantile ±Inf. Tested before the conversion, a BigFloat
+# probability of 1e-400, 0 in Float64, went on with a log probability of -Inf, and the search
+# ended at ∓1.3e154, the edge of the normal's distribution function.
 function quantile(d::SkewT, p::Real)
     _check_probability(p)
     S = _evaltype(d, p)
-    iszero(p) && return S(-Inf)
-    isone(p) && return S(Inf)
-    q, α, ν = S(p), S(d.α), S(d.ν)
-    z = q <= 1 / 2 ? _std_quantile(q, α, ν) : -_std_quantile(1 - q, -α, ν)
+    α, ν = S(d.α), S(d.ν)
+    if p <= 1 / 2
+        q = S(p)
+        iszero(q) && return S(-Inf)
+        z = _std_quantile(q, α, ν)
+    else
+        q = S(1 - p)
+        iszero(q) && return S(Inf)
+        z = -_std_quantile(q, -α, ν)
+    end
     return d.ξ + d.ω * z
 end
 
 function cquantile(d::SkewT, p::Real)
     _check_probability(p)
     S = _evaltype(d, p)
-    iszero(p) && return S(Inf)
-    isone(p) && return S(-Inf)
-    q, α, ν = S(p), S(d.α), S(d.ν)
-    z = q <= 1 / 2 ? -_std_quantile(q, -α, ν) : _std_quantile(1 - q, α, ν)
+    α, ν = S(d.α), S(d.ν)
+    if p <= 1 / 2
+        q = S(p)
+        iszero(q) && return S(Inf)
+        z = -_std_quantile(q, -α, ν)
+    else
+        q = S(1 - p)
+        iszero(q) && return S(-Inf)
+        z = _std_quantile(q, α, ν)
+    end
     return d.ξ + d.ω * z
 end
 

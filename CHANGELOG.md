@@ -205,6 +205,10 @@ code written for the one before.
   with ν = 1e308 and shape 5 the density at 0.5 was about half what it is, P(Z ≤ -0.5) 0.055 for
   2.7e-4 and the 10% quantile 0.284 for 0.081. Where ν is beyond the rounding error of 1, z²
   and (αz)², the skew-t is now computed as the skew-normal it then equals.
+- **Quantiles of `SkewT` at probabilities of a higher precision.** A probability that converts
+  to 0 in the type of the parameters had its quantile at ∓1.3e154, the edge of the search, for
+  ∓Inf; and the tail above 1 - 1e-20 in `BigFloat` was formed after the conversion, so 0. The
+  tail nearer the probability is now formed in its own type and then converted.
 
 ## 0.3.1 — 2026-12-07
 
