@@ -411,6 +411,18 @@ December 2026: four chains each, 20,000 draws after 5,000)* the acceptance rate 
 one, from 1,027–1,319 to 614–905; that of $\lambda$ rose in two. The limit does not bind at the
 interior modes of the other tests or of the run of [P2].
 
+*(Own note.)* The proposal is kept in the units $D^{1/2}$ above: the inverse of the scaled $H$,
+limited as just said, and a step $c\,Lz$ divided element by element by the diagonal of
+$D^{1/2}$, with $L$ its Cholesky factor. In the units of the hyperparameters the variance of
+$\psi$ is of the order of $\psi^2$, which overflows for data in units of $10^{80}$ ($\psi$ near
+$10^{160}$), and the sampler stopped. The finite differences of §7.2 are divided by one step at
+a time, for the same reason. A curvature beyond the largest floating-point number is taken as
+that number. For random walks in units of $10^{-45}$ that comes from the slope of the prior of
+$\psi$ at its bound, and the posterior is narrower than the spacing of the numbers at $\psi$,
+which then stays on its bound in the chain; in units of $10^{-78}$ with flat hyperpriors, from
+the second difference itself, and the proposal is wider in $\psi$ than the posterior. Data in
+such units are far from those the prior of $\psi$ assumes, and fixing $\psi$ remains the remedy.
+
 A proposal beyond a bound is rejected (rule 2), so the chain stays valid with a mode on a bound;
 how well it mixes is another matter. *(Own check, 5 December 2026: 20,000 draws after 5,000,
 two chains for each case; lag-1 autocorrelation and effective sample size of the hyperparameter

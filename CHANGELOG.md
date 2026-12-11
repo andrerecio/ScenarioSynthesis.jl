@@ -209,6 +209,13 @@ code written for the one before.
   to 0 in the type of the parameters had its quantile at ∓1.3e154, the edge of the search, for
   ∓Inf; and the tail above 1 - 1e-20 in `BigFloat` was formed after the conversion, so 0. The
   tail nearer the probability is now formed in its own type and then converted.
+- **`bvar_draws` for data in extreme units.** In units of 1e80 the square of a step of the
+  differences overflowed and the curvature in ψ, about 1e-321, was 0; in units of 1e-45 the
+  slope of the prior of ψ at its bound made the curvature `Inf`; in units of 1e-78, without
+  hyperpriors, the second difference itself did. In each case the proposal had infinite or
+  zero entries and the sampler failed with "matrix contains Infs or NaNs". The differences are
+  now divided by one step at a time, the curvature clamped to the largest number, and the
+  proposal factored in units of each hyperparameter's curvature (`docs/method/bvar.md`, §7.3).
 
 ## 0.3.1 — 2026-12-07
 

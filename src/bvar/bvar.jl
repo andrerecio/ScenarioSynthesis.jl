@@ -459,7 +459,9 @@ end
 # posterior is -Inf. The curvature had then NaN in a row and a column and Inf on the diagonal,
 # and the sampler failed with "matrix contains Infs or NaNs" (two of 2,000 simulated pairs of
 # series with ψ on its lower bound). Away from a bound the steps are at most half the distance
-# to it, and nothing changes.
+# to it, and nothing changes. The differences are divided by one step at a time: the square of a
+# step underflowed for data in units of 1e-78 (ψ near 1e-156), and overflowed in units of 1e80,
+# where a curvature of 1e-321 in ψ came out 0.
 function _central_hessian(f, x::Vector{Float64}, steps::Vector{Float64}, lower, upper)
     n = length(x)
     H = Matrix{Float64}(undef, n, n)
@@ -471,11 +473,11 @@ function _central_hessian(f, x::Vector{Float64}, steps::Vector{Float64}, lower, 
         return f(z)
     end
     for i in 1:n
-        H[i, i] = (shifted(i, steps[i], i, 0.0) - 2fx + shifted(i, -steps[i], i, 0.0)) / steps[i]^2
+        H[i, i] = (shifted(i, steps[i], i, 0.0) - 2fx + shifted(i, -steps[i], i, 0.0)) / steps[i] / steps[i]
         for j in (i + 1):n
             H[i, j] = H[j, i] = (shifted(i, steps[i], j, steps[j]) - shifted(i, steps[i], j, -steps[j]) -
                                  shifted(i, -steps[i], j, steps[j]) + shifted(i, -steps[i], j, -steps[j])) /
-                                (4 * steps[i] * steps[j])
+                                (4 * steps[i]) / steps[j]
         end
     end
     return H
@@ -500,7 +502,8 @@ mode, as returned by [`fit_bvar`](@ref).
 - `names`: the estimated hyperparameters, in the order of `mode`, of `curvature` and of the
   chain of [`bvar_draws`](@ref);
 - `curvature`: Hessian of minus `logposterior` at the mode, by finite differences (on a bound,
-  see below);
+  see below); `Inf` where it exceeds the largest floating-point number, as it can in `psi` for
+  data in units far below 1;
 - `converged`, `iterations`: of the search that found the mode.
 
 A hyperparameter whose posterior rises up to a bound of its range has its mode on the bound:
@@ -616,23 +619,41 @@ end
 # the square roots of its diagonal, so that neither their rounding nor their floor depends on the
 # units of the hyperparameters. Taken as they come, a curvature of 1e25 in ψ, for data in units
 # of 1e-5, left those of λ, δ and μ, 1 to 1e3, below the rounding error of the decomposition.
-function _proposal_covariance(fit::BVARFit)
+#
+# Returned as the covariance in those units, `scaled`, and the units: the covariance itself is
+# scaled ./ (unit .* unit'), and a step of the chain is L z ./ unit, L the Cholesky factor of
+# `scaled`. Formed in the units of the hyperparameters, the covariance overflowed for data in
+# units of 1e80, where ψ is near 1e160 and its variance near 1e320, and so did the squares of
+# the units and of the widest steps; the sampler then failed with "matrix contains Infs or NaNs".
+# A curvature beyond the largest number, Inf in `fit.curvature`, is taken as that number. On
+# random walks in units of 1e-45 it comes from the slope of the prior of ψ at its bound, and the
+# posterior is then narrower than the spacing of the numbers at ψ, which stays on its bound in
+# the chain; in units of 1e-78, without the hyperpriors, from the second difference itself, and
+# the proposal is then wider in ψ than the posterior.
+function _proposal(fit::BVARFit)
     lower, upper = _bounds(fit.model)
     widest = (upper .- lower) ./ 4
-    H = fit.curvature
-    unit = sqrt.(max.(abs.(diag(H)), 1 ./ widest .^ 2))
-    decomposition = eigen(Symmetric(H ./ (unit .* unit')))
+    H = clamp.(fit.curvature, -floatmax(Float64), floatmax(Float64))
+    unit = max.(sqrt.(abs.(diag(H))), inv.(widest))
+    decomposition = eigen(Symmetric((H ./ unit) ./ unit'))
     values = abs.(decomposition.values)
     floor = maximum(values) * 1.0e-10
-    P = (decomposition.vectors * Diagonal(1 ./ max.(values, floor)) * decomposition.vectors') ./ (unit .* unit')
-    for i in axes(P, 1)
-        if P[i, i] > widest[i]^2
-            shrink = widest[i] / sqrt(P[i, i])
-            P[i, :] .*= shrink
-            P[:, i] .*= shrink
+    scaled = decomposition.vectors * Diagonal(1 ./ max.(values, floor)) * decomposition.vectors'
+    for i in axes(scaled, 1)
+        limit = widest[i] * unit[i]                     # the widest step in units of unit[i]
+        if sqrt(scaled[i, i]) > limit
+            shrink = limit / sqrt(scaled[i, i])
+            scaled[i, :] .*= shrink
+            scaled[:, i] .*= shrink
         end
     end
-    return Symmetric(P)
+    return Symmetric(scaled), unit
+end
+
+# The covariance of the proposal in the units of the hyperparameters, where it is a number.
+function _proposal_covariance(fit::BVARFit)
+    scaled, unit = _proposal(fit)
+    return Symmetric((Matrix(scaled) ./ unit) ./ unit')
 end
 
 # One draw of (B, Σ) from bvar (5.2), into `B` and `Σ`.
@@ -672,15 +693,17 @@ function _sample(visit, rng::AbstractRNG, fit::BVARFit, draws::Integer, burnin::
     lower, upper = _bounds(m)
     # The step of a random-walk Metropolis algorithm that is efficient on a normal target:
     # 2.38 / √q standard deviations of the target, for q parameters (bvar §7.3).
-    unit = 2.38 / sqrt(length(fit.mode))
-    step = cholesky(Symmetric((scale * unit)^2 .* Matrix(_proposal_covariance(fit)))).L
+    efficient = 2.38 / sqrt(length(fit.mode))
+    scaled, unit = _proposal(fit)
+    factor = cholesky(Symmetric((scale * efficient)^2 .* Matrix(scaled))).L
+    draw() = (factor * randn(rng, length(fit.mode))) ./ unit
     wishart(posterior) = Distributions.InverseWishart(posterior.dof, Matrix(posterior.scale))
     # The start: a draw of the proposal around the mode, reflected at the bounds it crosses
     # (bvar §7.3). Drawn again until it fell inside, as the reference code does, it needed about
     # 2^k draws for k hyperparameters on a bound, each of which a draw moves inward with
     # probability one half: with sixteen, a thousand draws found no start, at any `scale`. The
     # mode itself, inside by construction, is the start if the posterior is not finite there.
-    γ = _reflect_into!(fit.mode + step * randn(rng, length(fit.mode)), lower, upper)
+    γ = _reflect_into!(fit.mode + draw(), lower, upper)
     value, posterior = _log_posterior(m, γ, lower, upper)
     if !isfinite(value)
         γ = copy(fit.mode)
@@ -691,7 +714,7 @@ function _sample(visit, rng::AbstractRNG, fit::BVARFit, draws::Integer, burnin::
     B, Σ = Matrix{Float64}(undef, k, n), Matrix{Float64}(undef, n, n)
     accepted = 0
     for iteration in 1:(burnin + draws)
-        candidate = γ + step * randn(rng, length(γ))
+        candidate = γ + draw()
         new_value, new_posterior = _log_posterior(m, candidate, lower, upper)
         if log(rand(rng)) < new_value - value
             γ, value, posterior = candidate, new_value, new_posterior
