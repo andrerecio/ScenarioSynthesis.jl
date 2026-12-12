@@ -741,6 +741,25 @@ end
     @test_throws ArgumentError EvaluationDesign(1:2, [0.5, 0.5], zeros(2, 0))
 end
 
+@testitem "Evaluation: ESS when second moments underflow" tags = [:evaluation] begin
+    for a in (Float16(1e-4), 1f-24, 1e-160, 1e-200, 1e-320)
+        T = typeof(a)
+        single = EvaluationDesign([1], T[1], reshape([a], 1, 1))
+        @test ess(single, 1) === one(T)
+        @test ess(single, [1.0]) == 1
+        @test synthesis_weights(single).ess === one(T)
+        d = EvaluationDesign(1:2, T[0.25, 0.75], T[a 0 0; 0 3a 0])
+        @test ess(d) ≈ T[0.25, 0.75, 0]
+        @test ess(d, T[0.5, 0.5, 0]) ≈ one(T)
+        @test ess(d, T[0, 0, 1]) == 0
+    end
+    d = EvaluationDesign(1:2, [0.25, 0.75], [1e-200 0 0; 0 3e-200 0])
+    @test ess(d, [1e-200, 1e-200, 1.0]) ≈ 1
+    gap = EvaluationDesign(1:2, [1.0, 0.0], [1e-200 0; 0 1e-200])
+    @test ess(gap, [1.0, 0.0]) == 1
+    @test ess(gap, [0.5, 0.5]) == 0
+end
+
 @testitem "Evaluation: densities of the paper" tags = [:evaluation, :replication] setup = [EvaluationSetup] begin
     # Baseline against reference, from the published skew-t parameters (methodology §10.3). The
     # published values are Monte Carlo estimates from fitted, unrounded parameters.

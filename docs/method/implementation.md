@@ -312,10 +312,13 @@ not do. Times are on Apple silicon, one thread.
   was `-Inf` just above a lower target 12 standard deviations out. `cquantile` does the same
   from the upper tail, with the differences $u-(1-p)$ formed without rounding $1-p$; computed as
   the quantile at $1-u$, it lost the last digits of $u$ next to a target. `tilting_ess` is
-  (6.7). No iteration, no baseline sample.
+  (6.7). The scale factors need neither iteration nor a baseline sample.
 - The baseline can be any continuous univariate distribution with a c.d.f. and quantiles,
-  including a mixture or another tilt. A target interval to which the baseline gives no
-  probability is an error.
+  including a mixture or another tilt. For a mixture the upper tail is the weighted sum of
+  the components' upper tails. Bisection between their upper quantiles inverts that sum.
+  Subtracting the mixture c.d.f. from one gave a tilt of total mass 0.967 when moving the
+  median of an equal mixture of two unit normals centred at 0 and 1 to 9, and ruled out
+  moving it to 12. A target interval to which the baseline gives no probability is an error.
 - Sampling: the interval is drawn with its target probability, then a point from the baseline
   restricted to it, by rejection when the baseline gives the interval at least 5% and otherwise
   by inverting the c.d.f.
@@ -482,9 +485,9 @@ jumps and quantiles.
 One representation for all evaluators (§8.3): nodes, base probabilities $\beta_i$, mass matrix
 $M$; $\pi_{pf}(\alpha)=\sum_i\beta_iF_i/(\beta_i+F_i)$ with $F=M\alpha$. `EvaluationDesign` also
 holds the captured masses and the $K\times K$ matrix of cross moments $C_{jk}=\int p_jp_k/p$ of
-(8.5). EMR is a sum over the nodes; ESS is $(m'\alpha)^2/\alpha'C\alpha$, with no pass over the
-nodes. From masses computed elsewhere, and by Monte Carlo, $C$ is summed over the nodes, each
-term formed as the smaller mass over $\beta_i$ times the larger, in Float64 at least; a node
+(8.5). EMR is a sum over the nodes. ESS is $(m'\alpha)^2/\alpha'C\alpha$, usually computed
+without revisiting the nodes. For supplied masses and Monte Carlo draws, $C$ is summed over
+the nodes. Each term is the smaller mass over $\beta_i$ times the larger, in Float64 at least. A node
 where $\beta_i=0$ and both masses are positive makes it infinite, however small they are. With
 the product of the masses formed first, the term underflowed and was dropped. Where the
 quotient overflows, the term is formed from the fractions and exponents of the three numbers
@@ -501,6 +504,13 @@ Float16, has $C_{jj}$ at least its square and infinite, and an ESS of 0 whatever
 masses in a low precision are best normalised. The ESS itself is computed in Float64 at least,
 for one component as for a mixture; in the design's type the square of such a mass overflowed
 too, and the ESS of the component alone was `NaN`.
+
+If a positive component in the mixture has a second moment below the smallest normal number
+of the design's type, or the weighted second moment underflows, ESS is computed on the nodes
+after dividing the mixture masses by their sum. This preserves the ESS of a column scaled by
+$10^{-200}$ even though its second moment can round to zero. An infinite moment still gives
+zero ESS. Both concordance measures check the sum of the weights in at least Float64 and
+allow for rounding the optimiser's weights to Float16 or Float32.
 
 **Quadrature in one variable** (`src/evaluation/quadrature.jl`), the default.
 

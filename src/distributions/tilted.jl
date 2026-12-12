@@ -27,11 +27,51 @@ struct PercentileTilt{D<:ContinuousUnivariateDistribution} <: ContinuousUnivaria
     target::Vector{Float64}     # target probability of each interval
 end
 
+# A mixture's ccdf can be computed as 1 - cdf, losing the entire upper tail. Sum the
+# probabilities of the parts instead, including inside shifted and reflected mixtures.
+_cdf(d, x) = cdf(d, x)
+_ccdf(d, x) = ccdf(d, x)
+_cdf(d::Distributions.UnivariateMixture, x) =
+    sum(w * _cdf(m, x) for (m, w) in zip(Distributions.components(d), Distributions.probs(d)) if w > 0)
+_ccdf(d::Distributions.UnivariateMixture, x) =
+    sum(w * _ccdf(m, x) for (m, w) in zip(Distributions.components(d), Distributions.probs(d)) if w > 0)
+_cdf(d::Distributions.AffineDistribution, x) =
+    (d.σ > 0 ? _cdf : _ccdf)(d.ρ, (x - d.μ) / d.σ)
+_ccdf(d::Distributions.AffineDistribution, x) =
+    (d.σ > 0 ? _ccdf : _cdf)(d.ρ, (x - d.μ) / d.σ)
+
+# Invert the same upper tail directly. The component quantiles bracket the mixture
+# quantile, even when 1 - u rounds to one and quantile(d, 1 - u) would be infinite.
+_quantile(d, u) = quantile(d, u)
+_cquantile(d, u) = cquantile(d, u)
+_quantile(d::Distributions.AffineDistribution, u) =
+    d.μ + d.σ * (d.σ > 0 ? _quantile : _cquantile)(d.ρ, u)
+_cquantile(d::Distributions.AffineDistribution, u) =
+    d.μ + d.σ * (d.σ > 0 ? _cquantile : _quantile)(d.ρ, u)
+function _cquantile(d::Distributions.UnivariateMixture, u)
+    iszero(u) && return maximum(d)
+    lo, hi = extrema(_cquantile(m, u) for (m, w) in zip(Distributions.components(d), Distributions.probs(d)) if w > 0)
+    lo == hi && return lo
+    if isinf(hi)
+        hi = floatmax(Float64)
+        _ccdf(d, hi) > u && return Inf
+    end
+    while true
+        mid = lo / 2 + hi / 2
+        lo < mid < hi || return hi
+        if _ccdf(d, mid) > u
+            lo = mid
+        else
+            hi = mid
+        end
+    end
+end
+
 # Probability that `d` gives to (a, b], from whichever tail loses less to cancellation.
 function _mass_between(d, a::Real, b::Real)
-    a == -Inf && return cdf(d, b)
-    b == Inf && return ccdf(d, a)
-    return cdf(d, a) > 0.5 ? ccdf(d, a) - ccdf(d, b) : cdf(d, b) - cdf(d, a)
+    a == -Inf && return _cdf(d, b)
+    b == Inf && return _ccdf(d, a)
+    return _cdf(d, a) > 0.5 ? _ccdf(d, a) - _ccdf(d, b) : _cdf(d, b) - _cdf(d, a)
 end
 
 """
@@ -172,10 +212,10 @@ function cdf(d::PercentileTilt, y::Real)
     isnan(y) && return oftype(float(y), NaN)
     k = _interval(d, y)
     if k == 1
-        below = d.scale[1] * cdf(d.baseline, y)
+        below = d.scale[1] * _cdf(d.baseline, y)
         return below <= 0.5 ? below : 1 - ccdf(d, y)
     elseif k > length(d.probs)
-        tail = d.scale[k] * ccdf(d.baseline, y)
+        tail = d.scale[k] * _ccdf(d.baseline, y)
         tail <= 0.5 && return 1 - tail
     end
     return d.probs[k - 1] + d.scale[k] * _mass_between(d.baseline, d.values[k - 1], y)
@@ -185,10 +225,10 @@ function ccdf(d::PercentileTilt, y::Real)
     isnan(y) && return oftype(float(y), NaN)
     k = _interval(d, y)
     if k > length(d.probs)
-        above = d.scale[k] * ccdf(d.baseline, y)
+        above = d.scale[k] * _ccdf(d.baseline, y)
         return above <= 0.5 ? above : 1 - cdf(d, y)
     elseif k == 1
-        tail = d.scale[1] * cdf(d.baseline, y)
+        tail = d.scale[1] * _cdf(d.baseline, y)
         tail <= 0.5 && return 1 - tail
     end
     return (1 - d.probs[k]) + d.scale[k] * _mass_between(d.baseline, y, d.values[k])
@@ -205,9 +245,9 @@ function logcdf(d::PercentileTilt, y::Real)
     isnan(y) && return oftype(float(y), NaN)
     k = _interval(d, y)
     if k == 1
-        d.scale[1] * cdf(d.baseline, y) <= 0.5 && return log(d.scale[1]) + _logcdf(d.baseline, y)
+        d.scale[1] * _cdf(d.baseline, y) <= 0.5 && return log(d.scale[1]) + _logcdf(d.baseline, y)
     elseif k > length(d.probs)
-        tail = d.scale[k] * ccdf(d.baseline, y)
+        tail = d.scale[k] * _ccdf(d.baseline, y)
         tail <= 0.5 && return log1p(-tail)
     end
     below = cdf(d, y)
@@ -218,9 +258,9 @@ function logccdf(d::PercentileTilt, y::Real)
     isnan(y) && return oftype(float(y), NaN)
     k = _interval(d, y)
     if k > length(d.probs)
-        d.scale[k] * ccdf(d.baseline, y) <= 0.5 && return log(d.scale[k]) + _logccdf(d.baseline, y)
+        d.scale[k] * _ccdf(d.baseline, y) <= 0.5 && return log(d.scale[k]) + _logccdf(d.baseline, y)
     elseif k == 1
-        tail = d.scale[1] * cdf(d.baseline, y)
+        tail = d.scale[1] * _cdf(d.baseline, y)
         tail <= 0.5 && return log1p(-tail)
     end
     above = ccdf(d, y)
@@ -242,10 +282,10 @@ function quantile(d::PercentileTilt, u::Real)
     m = length(d.probs)
     k = searchsortedfirst(d.probs, u)          # interval whose target probability holds u
     k <= m && u == d.probs[k] && return d.values[k]
-    below = k == 1 ? u / d.scale[1] : cdf(d.baseline, d.values[k - 1]) + (u - d.probs[k - 1]) / d.scale[k]
-    below <= 0.5 && return quantile(d.baseline, below)
-    k > m && return cquantile(d.baseline, (1 - u) / d.scale[k])
-    return cquantile(d.baseline, ccdf(d.baseline, d.values[k]) + (d.probs[k] - u) / d.scale[k])
+    below = k == 1 ? u / d.scale[1] : _cdf(d.baseline, d.values[k - 1]) + (u - d.probs[k - 1]) / d.scale[k]
+    below <= 0.5 && return _quantile(d.baseline, below)
+    k > m && return _cquantile(d.baseline, (1 - u) / d.scale[k])
+    return _cquantile(d.baseline, _ccdf(d.baseline, d.values[k]) + (d.probs[k] - u) / d.scale[k])
 end
 
 # The same from the upper tail, with the roles of the two halves exchanged. The interval is the
@@ -258,10 +298,10 @@ function cquantile(d::PercentileTilt, u::Real)
     m = length(d.probs)
     k = something(findfirst(p -> _beyond(u, p) >= 0, d.probs), m + 1)
     k <= m && iszero(_beyond(u, d.probs[k])) && return d.values[k]
-    above = k > m ? u / d.scale[k] : ccdf(d.baseline, d.values[k]) + _beyond(u, d.probs[k]) / d.scale[k]
-    above <= 0.5 && return cquantile(d.baseline, above)
-    k == 1 && return quantile(d.baseline, (1 - u) / d.scale[1])
-    return quantile(d.baseline, cdf(d.baseline, d.values[k - 1]) - _beyond(u, d.probs[k - 1]) / d.scale[k])
+    above = k > m ? u / d.scale[k] : _ccdf(d.baseline, d.values[k]) + _beyond(u, d.probs[k]) / d.scale[k]
+    above <= 0.5 && return _cquantile(d.baseline, above)
+    k == 1 && return _quantile(d.baseline, (1 - u) / d.scale[1])
+    return _quantile(d.baseline, _cdf(d.baseline, d.values[k - 1]) - _beyond(u, d.probs[k - 1]) / d.scale[k])
 end
 
 # u - (1 - p), how far an upper-tail probability u is beyond that of a target at p, without the

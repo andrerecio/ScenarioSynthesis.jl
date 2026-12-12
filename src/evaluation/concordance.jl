@@ -11,8 +11,13 @@ function _check_weights(design::EvaluationDesign, α::AbstractVector{<:Real})
     length(α) == K || throw(DimensionMismatch("$(length(α)) weights for $K components"))
     all(a -> isfinite(a) && a >= 0, α) ||
         throw(ArgumentError("weights must be finite and non-negative"))
-    isapprox(sum(α), 1; atol = 1.0e-8) ||
-        throw(ArgumentError("weights must sum to one; their sum is $(sum(α))"))
+    # The optimiser rounds each weight back to the design's precision. Sum in at least
+    # Float64 and allow for that rounding, even for ten equal Float32 weights.
+    T = eltype(α)
+    total = sum(promote_type(T, Float64), α)
+    tol = T === Float16 || T === Float32 ? eps(T) / 2 : 1.0e-8
+    isapprox(total, 1; atol = tol) ||
+        throw(ArgumentError("weights must sum to one; their sum is $total"))
     return nothing
 end
 
@@ -55,18 +60,31 @@ end
 # α_j (α_k C_jk): with weights of at most 1 it cannot overflow, and an infinite moment stays
 # infinite. Formed as (α_j α_k) C_jk, two weights of 1e-200 multiplied to zero, and zero times
 # an infinite moment gave an ESS of NaN for one of 0. Computed in Float64 at least, as the EMR.
-function _ess(mass::AbstractVector, C::AbstractMatrix, α::AbstractVector)
+function _ess(design::EvaluationDesign, α::AbstractVector)
+    mass, C = design.mass, design.C
     T = float(promote_type(eltype(mass), eltype(C), eltype(α)))
     W = promote_type(T, Float64)
     num = zero(W)
     den = zero(W)
+    small = false
     @inbounds for k in eachindex(α)
         α[k] > 0 || continue
+        small |= mass[k] > 0 && C[k, k] < floatmin(eltype(C))
         num += W(mass[k]) * W(α[k])
         for j in eachindex(α)
             α[j] > 0 || continue
             den += W(α[j]) * (W(α[k]) * W(C[j, k]))
         end
+    end
+    isinf(den) && return zero(T)
+    if small || den < floatmin(W)
+        any(j -> α[j] > 0 && mass[j] > 0, eachindex(α)) || return zero(T)
+        if num < floatmin(W)
+            # A tiny weight times a tiny column can underflow even before squaring.
+            wide = sum(j -> BigFloat(α[j]) * BigFloat(mass[j]), eachindex(α))
+            return T(_scaled_ess(design, α, wide))
+        end
+        return T(_scaled_ess(design, α, num))
     end
     return T(_ess_ratio(num, den))
 end
@@ -74,21 +92,39 @@ end
 # The ESS of component j alone, in Float64 at least and returned in the design's type. In that
 # type the square of a mass above √floatmax overflowed, 256 in Float16, and with C infinite the
 # ESS was NaN, where the same weights given as a vector gave 0.
-function _ess(mass::AbstractVector, C::AbstractMatrix, j::Integer)
+function _ess(design::EvaluationDesign, j::Integer)
+    mass, C = design.mass, design.C
     T = float(promote_type(eltype(mass), eltype(C)))
     W = promote_type(T, Float64)
+    if mass[j] > 0 && C[j, j] < floatmin(T)
+        return T(_scaled_ess(design, j, W(mass[j])))
+    end
     return T(_ess_ratio(W(mass[j]), W(C[j, j])))
 end
 
-# mass² / C, and 0 for a mass of 0 (or one whose square underflows, as C then does): 0 / 0 is
-# NaN, while no draw of the reference can stand for a density that has no mass on them. Where
-# the square overflows, (mass / C) mass: C is at least mass² / refmass, so the result does not,
-# and an infinite C gives 0. The square itself overflowed above √floatmax, 1.3e154 in Float64,
-# and against an infinite C the ESS was NaN for 0.
+# A positive column can have a second moment too small to store, even zero. In that case
+# normalise the mixture on the nodes before squaring it. Keep infinite moments from the
+# design authoritative, since quadrature can detect divergence beyond the nodes.
+function _scaled_ess(design, α, mass::W) where {W}
+    den = zero(W)
+    for i in eachindex(design.β)
+        f = if α isa Integer
+            W(design.M[i, α]) / mass
+        else
+            sum(j -> _product_ratio(W(α[j]), W(design.M[i, j]), mass), eachindex(α))
+        end
+        iszero(f) && continue
+        iszero(design.β[i]) && return zero(W)
+        den += _product_ratio(f, f, W(design.β[i]))
+    end
+    return inv(den)
+end
+
+# Where the square overflows or underflows, form (mass / C) mass instead.
 function _ess_ratio(m, c)
+    iszero(m) && return zero(m)
     m2 = m^2
-    iszero(m2) && return zero(m2 / one(c))
-    return isfinite(m2) ? m2 / c : (m / c) * m
+    return floatmin(typeof(m)) <= m2 < Inf ? m2 / c : (m / c) * m
 end
 
 """
@@ -164,7 +200,9 @@ The cross moments of a design are stored in its type, so that one beyond the lar
 that type is infinite, and the effective sample size then comes out 0: for masses that add to
 one, any below about `1 / floatmax(T)`; and any at all for a mass above `√floatmax(T)`, whose
 cross moment is at least its square. This matters only in a low precision: in Float16, an ESS
-below 1.5e-5, or masses above 256, which are best normalised.
+below 1.5e-5, or masses above 256, which are best normalised. When a positive component's
+second moment is too small to store accurately, the ESS is computed on the nodes after
+normalising the mixture.
 
 The arguments are as for [`emr`](@ref). Unlike the EMR, the ESS is not symmetric: `p` is the
 density the draws come from.
@@ -178,15 +216,15 @@ ess(TDist(4), TDist(2))            # 0.0: the second density has much heavier ta
 """
 function ess(design::EvaluationDesign, α::AbstractVector{<:Real})
     _check_weights(design, α)
-    return _ess(design.mass, design.C, α)
+    return _ess(design, α)
 end
 
 function ess(design::EvaluationDesign, j::Integer)
     _check_component(design, j)
-    return _ess(design.mass, design.C, j)
+    return _ess(design, j)
 end
 
-ess(design::EvaluationDesign) = [_ess(design.mass, design.C, j) for j in 1:_ncomponents(design)]
+ess(design::EvaluationDesign) = [_ess(design, j) for j in 1:_ncomponents(design)]
 
 const _Density = Union{ContinuousUnivariateDistribution,ContinuousMultivariateDistribution}
 
