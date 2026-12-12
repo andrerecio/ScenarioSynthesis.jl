@@ -32,10 +32,10 @@ The tables of both are reproduced from their raw inputs, which are shipped with 
 The package is not registered. From the Julia package prompt (`]`):
 
 ```
-pkg> add https://github.com/andrerecio/ScenarioSynthesis.jl#v0.3.1
+pkg> add https://github.com/andrerecio/ScenarioSynthesis.jl#v0.4.0
 ```
 
-Without `#v0.3.1` you get the current state of `main`. Julia 1.10 or later. Plots need a
+Without `#v0.4.0` you get the current state of `main`. Julia 1.10 or later. Plots need a
 [Makie](https://docs.makie.org) backend such as CairoMakie, installed separately.
 
 ## Quick start
