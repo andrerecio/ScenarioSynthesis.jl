@@ -12,6 +12,32 @@
     within(a, b, tol) = size(a) == size(b) && all(abs.(a .- b) .<= tol)
 end
 
+@testitem "Tilting: percentiles in the upper tail of a mixture" tags = [:tilting] setup = [TiltingSetup] begin
+    m = MixtureModel([Normal(), Normal(1, 1)])
+    tail(x) = (ccdf(Normal(), x) + ccdf(Normal(1, 1), x)) / 2
+    # Subtracting the mixture CDF from one gave a density of mass 0.967 at 9
+    # and ruled out a tilt at 12 altogether.
+    for x in (9.0, 12.0)
+        d = tilt(m, 0.5 => x)
+        @test d.mass[2] ≈ tail(x) rtol = 1e-13
+        @test quadgk(y -> pdf(d, y), -Inf, 0.0, x, Inf; rtol = 1e-11)[1] ≈ 1 rtol = 1e-10
+        expected = 0.5 * tail(x + 0.01) / tail(x)
+        @test ccdf(d, x + 0.01) ≈ expected rtol = 1e-12
+        @test cdf(d, x + 0.01) ≈ 1 - expected rtol = 1e-12
+        @test logccdf(d, x + 0.01) ≈ log(expected) atol = 1e-12
+        @test logcdf(d, x + 0.01) ≈ log1p(-expected) atol = 1e-12
+        @test tail(quantile(d, 0.75)) ≈ tail(x) / 2 rtol = 1e-12
+        @test tail(cquantile(d, 0.25)) ≈ tail(x) / 2 rtol = 1e-12
+        @test quantile(d, 1.0) == cquantile(d, 0.0) == Inf
+    end
+    # A finite interval between two targets, and the same tail after a shift or reflection.
+    shifted = tilt(m + 1, [0.25, 0.75] => [13.0, 13.1])
+    @test shifted.mass[2] ≈ tail(12.0) - tail(12.1) rtol = 1e-12
+    @test cdf(shifted, quantile(shifted, 0.5)) ≈ 0.5 atol = 1e-12
+    reflected = tilt(-1 * m, 0.5 => -12.0)
+    @test cdf(reflected, quantile(reflected, 0.25)) ≈ 0.25 atol = 1e-12
+end
+
 @testitem "Tilting: the tilted distribution" tags = [:tilting] setup = [TiltingSetup] begin
     d = tilt(BASELINE, 0.5 => -0.35)
     @test d isa PercentileTilt{SkewT{Float64}}

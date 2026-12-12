@@ -269,8 +269,14 @@ end
     @test ess(empty, 2) ≈ 1
     @test ess(empty, [0.5, 0.5]) ≈ ess(empty, 2)                                   # it adds nothing
     @test ess(empty, [1.0, 0.0]) == 0
+    # A tiny positive mass still gives a sample ESS of at least one draw in 1000.
+    # Its square underflows. Check against the sample formula in higher precision.
     far = discretize(Normal(), [Normal(40, 1)], MonteCarlo(1000; rng = StableRNG(1), normalize = false))
-    @test ess(far) == [0.0]
+    w = big.(far.M[:, 1])
+    expected = Float64(sum(w)^2 / (1000 * sum(abs2, w)))
+    @test expected >= 1 / 1000
+    @test ess(far, 1) ≈ expected rtol = 1e-12
+    @test ess(far, [1.0]) ≈ expected rtol = 1e-12
 end
 
 @testitem "Monte Carlo: synthesis of the case study" tags = [:montecarlo, :synthesis, :replication] setup = [MonteCarloSetup] begin

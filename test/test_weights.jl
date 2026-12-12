@@ -253,6 +253,18 @@ end
     @test all(isfinite, g2) && all(isfinite, H2)
 end
 
+@testitem "Weights: rounded optimiser weights pass concordance checks" tags = [:weights] begin
+    for T in (Float16, Float32)
+        d = EvaluationDesign([1], T[1], ones(T, 1, 10))
+        s = synthesis_weights(d)
+        @test s.weights ≈ fill(T(0.1), 10)
+        @test emr(d, s.weights) === s.emr
+        @test ess(d, s.weights) === s.ess
+        @test_throws ArgumentError emr(d, fill(T(0.101), 10))
+        @test_throws ArgumentError ess(d, fill(T(0.099), 10))
+    end
+end
+
 @testitem "Weights: a reference that underflows in a tail" tags = [:weights] setup = [WeightsSetup] begin
     using Logging
     S = ScenarioSynthesis

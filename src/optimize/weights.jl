@@ -746,7 +746,7 @@ function synthesis_weights(design::EvaluationDesign{T}; epsilon::Real = default_
     unique ||
         @warn "The components are linearly dependent on this design (duplicated scenarios?): the weights are not unique."
     α = Vector{T}(s.α)
-    return SynthesisWeights(α, _emr(design.β, design.M, α), _ess(design.mass, design.C, α),
+    return SynthesisWeights(α, _emr(design.β, design.M, α), _ess(design, α),
                             T(epsilon), modal_baseline, Int(baseline), s.tied, s.atzero, T(s.ν),
                             T(s.residual), s.iterations, converged, unique)
 end
