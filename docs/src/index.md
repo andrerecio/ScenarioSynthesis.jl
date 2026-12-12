@@ -89,7 +89,9 @@ weak Dirichlet prior,
 \alpha^*=\arg\max_{\alpha}\ \Big[\log\pi_{pf}(\alpha)+\epsilon\sum_{j=0}^{J}\log\alpha_j\Big],
 ```
 
-optionally requiring that no scenario outweighs the baseline.
+optionally requiring that no scenario outweighs the baseline. A set of scenarios with no
+baseline among them is synthesised in the same way, without that requirement
+([Scenarios without a baseline](@ref)).
 
 Scenarios are usually published only as point forecasts. Their densities are then obtained by
 **entropic tilting**: the density closest to the baseline, in Kullback–Leibler divergence, that

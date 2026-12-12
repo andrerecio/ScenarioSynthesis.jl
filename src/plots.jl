@@ -62,7 +62,8 @@ function plot_cdfs! end
 
 The result of [`synthesize`](@ref) against its reference, in two panels: densities on the left,
 cumulative distribution functions on the right. Each shows the reference, the baseline, and the
-synthesis under the posterior-mode and the maximum-likelihood weights. Returns a `Figure`.
+synthesis under the posterior-mode and the maximum-likelihood weights. Returns a `Figure`. A
+synthesis without a baseline is drawn without one.
 
 For a synthesis of two variables the figure has the joint densities on the left, each drawn by
 the outlines of its regions of highest density as in [`plot_contours`](@ref) (with the keyword
@@ -97,6 +98,9 @@ With a [`SynthesisResult`](@ref) the panels are the components of the synthesis 
 baseline, the backstop included, and each is headed by its posterior-mode weight. With a baseline
 and a collection of [`Scenario`](@ref)s (or distributions) the densities are built as
 [`synthesize`](@ref) would build them.
+
+For a synthesis without a baseline every component has a panel, and its density is drawn over
+the reference's: how far each scenario is from what the set is asked to span.
 
 For two variables each panel has the outlines of the regions of highest density of the scenario
 over those of the baseline, as in [`plot_contours`](@ref), whose keywords `probs` and `limits`

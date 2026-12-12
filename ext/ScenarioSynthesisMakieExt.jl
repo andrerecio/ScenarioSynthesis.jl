@@ -28,6 +28,11 @@ const AQUA = "#00b894"
 # For any number of curves, in this order.
 const PALETTE = [BLUE, ORANGE, AQUA, "#f2a600", "#ee7fac", "#008a17", "#6a4ce2", "#ec4647"]
 const LINEWIDTH = 2
+# The reference, wherever it is drawn; and the density behind each scenario in its panel: the
+# baseline, or the reference for a synthesis that has no baseline.
+const REFERENCE_STYLE = (; color = INK, linestyle = :dash, label = "Reference")
+const BASELINE_BEHIND = (; color = BLUE, linestyle = :solid)
+const REFERENCE_BEHIND = (; color = INK, linestyle = :dash)
 
 function _draw!(ax, f, items; limits = nothing, npoints::Integer = 400, kwargs...)
     isempty(items) && throw(ArgumentError("nothing to plot: give at least one distribution"))
@@ -98,28 +103,32 @@ end
 function _synthesis_joint(result::SynthesisResult; limits = nothing, npoints::Integer = 400,
                           probs = (0.5, 0.9), figure = (;))
     d = length(result.variables)
-    baseline = result.densities[result.mode.baseline]
     mode = mixture(result; weights = :mode)
     mle = mixture(result; weights = :mle)
-    drawn = [result.reference, baseline, mode, mle]
+    # The reference, the baseline if the synthesis has one, and the two syntheses, each with its
+    # style. The ranges and the joint panel take all but the last.
+    based = result.has_baseline
+    drawn = based ? [result.reference, result.densities[result.mode.baseline], mode, mle] :
+                    [result.reference, mode, mle]
+    syntheses = ((; color = ORANGE, label = "Synthesis, posterior mode"),
+                 (; color = AQUA, linestyle = :dash, label = "Synthesis, maximum likelihood"))
+    styles = based ? (REFERENCE_STYLE, (; color = BLUE, label = result.names[result.mode.baseline]), syntheses...) :
+                     (REFERENCE_STYLE, syntheses...)
+    outlined = length(drawn) - 1
     marginals = [[_marginal(x, k) for x in drawn] for k in 1:d]
     any(m -> any(isnothing, m), marginals) &&
         throw(ArgumentError("the marginals of these distributions are not known to the package: draw them with `plot_contours` and `limits`"))
     (limits === nothing || (length(limits) == d && all(l -> length(l) == 2, limits))) ||
         throw(ArgumentError("`limits` must have a range (low, high) for each of the $d variables; got $limits"))
-    span = [_plot_limits(marginals[k][1:3], limits === nothing ? nothing : limits[k]) for k in 1:d]
+    span = [_plot_limits(marginals[k][1:outlined], limits === nothing ? nothing : limits[k]) for k in 1:d]
     grid = max(10, npoints ÷ 2)
     # The default range holds the regions of highest density whole: widened where it cuts one,
     # with the points that keep its cells.
     if d == 2 && limits === nothing
-        widened, grid = _widen_to_regions(drawn[1:3], (span[1], span[2]), probs, grid)
+        widened, grid = _widen_to_regions(drawn[1:outlined], (span[1], span[2]), probs, grid)
         span = collect(widened)
     end
     labels = _variable_label.(result.variables)
-    styles = ((; color = INK, linestyle = :dash, label = "Reference"),
-              (; color = BLUE, label = result.names[result.mode.baseline]),
-              (; color = ORANGE, label = "Synthesis, posterior mode"),
-              (; color = AQUA, linestyle = :dash, label = "Synthesis, maximum likelihood"))
 
     joint = d == 2
     fig = Figure(; size = joint ? (1000, 560) : (380 * d, 400), figure...)
@@ -135,7 +144,7 @@ function _synthesis_joint(result::SynthesisResult; limits = nothing, npoints::In
     end
     if joint
         ax = Axis(fig[1:2, 1]; title = "Joint density", xlabel = labels[1], ylabel = labels[2])
-        for (x, style) in zip(drawn[1:3], styles[1:3])
+        for (x, style) in zip(drawn[1:outlined], styles[1:outlined])
             _outline!(ax, x, (span[1], span[2]), probs, grid; color = style.color,
                       linestyle = get(style, :linestyle, :solid))
         end
@@ -155,18 +164,20 @@ function plot_synthesis(result::SynthesisResult; limits = nothing, npoints::Inte
         return _synthesis_joint(result; limits, npoints, probs, figure)
     # One variable, possibly in a multivariate type: drawn by its marginal.
     reference = _univariate(result.reference)
-    baseline = _univariate(result.densities[result.mode.baseline])
     mode = _univariate(mixture(result; weights = :mode))
     mle = _univariate(mixture(result; weights = :mle))
-    lo, hi = _plot_limits([reference, baseline, mode], limits)
+    # The baseline, if the synthesis has one.
+    based = result.has_baseline
+    baseline = based ? _univariate(result.densities[result.mode.baseline]) : nothing
+    lo, hi = _plot_limits(based ? [reference, baseline, mode] : [reference, mode], limits)
 
     fig = Figure(; size = (900, 420), figure...)
     panels = (Axis(fig[1, 1]; title = "Density", xlabel = "Outcome"),
               Axis(fig[1, 2]; title = "Cumulative probability", xlabel = "Outcome"))
     for (ax, f) in zip(panels, (pdf, cdf))
         curve!(d; kwargs...) = lines!(ax, _curve(f, d, lo, hi, npoints)...; linewidth = LINEWIDTH, kwargs...)
-        curve!(reference; color = INK, linestyle = :dash, label = "Reference")
-        curve!(baseline; color = BLUE, label = result.names[result.mode.baseline])
+        curve!(reference; REFERENCE_STYLE...)
+        based && curve!(baseline; color = BLUE, label = result.names[result.mode.baseline])
         curve!(mode; color = ORANGE, label = "Synthesis, posterior mode")
         # On top and dashed: where the two syntheses coincide, both colours show.
         curve!(mle; color = AQUA, linestyle = :dash, label = "Synthesis, maximum likelihood")
@@ -177,8 +188,11 @@ function plot_synthesis(result::SynthesisResult; limits = nothing, npoints::Inte
     return fig
 end
 
+# One panel for each scenario, over one density that is the same in all of them: the baseline,
+# or the reference of a synthesis without a baseline, drawn in the style `behind`.
 function _scenario_panels(baseline_name, baseline, names, densities, headings; limits = nothing,
-                          npoints::Integer = 400, ncols::Integer = 2, axis = (;), figure = (;))
+                          npoints::Integer = 400, ncols::Integer = 2, axis = (;), figure = (;),
+                          behind = BASELINE_BEHIND)
     isempty(densities) && throw(ArgumentError("no scenario to plot"))
     ncols >= 1 || throw(ArgumentError("`ncols` must be at least 1; got $ncols"))
     lo, hi = _plot_limits([baseline; densities], limits)
@@ -191,8 +205,8 @@ function _scenario_panels(baseline_name, baseline, names, densities, headings; l
         row, column = fldmod1(j, columns)
         ax = Axis(fig[row, column]; title = names[j], subtitle = headings[j], titlealign = :left,
                   xlabel = j + columns > length(densities) ? "Outcome" : "", axis...)
-        band!(ax, bx, zero(by), replace(by, NaN => 0.0); color = (BLUE, 0.1))
-        lines!(ax, bx, by; color = BLUE, linewidth = LINEWIDTH, label = baseline_name)
+        band!(ax, bx, zero(by), replace(by, NaN => 0.0); color = (behind.color, 0.1))
+        lines!(ax, bx, by; behind..., linewidth = LINEWIDTH, label = baseline_name)
         lines!(ax, _curve(pdf, d, lo, hi, npoints)...; color = ORANGE, linewidth = LINEWIDTH,
                label = "Scenario")
         xlims!(ax, lo, hi)
@@ -208,7 +222,7 @@ end
 function _scenario_panels(baseline_name, baseline::ContinuousMultivariateDistribution, names,
                           densities, headings; limits = nothing, npoints::Integer = 200,
                           probs = (0.5, 0.9), ncols::Integer = 2, axis = (;), figure = (;),
-                          variables = ["1", "2"])
+                          variables = ["1", "2"], behind = BASELINE_BEHIND)
     isempty(densities) && throw(ArgumentError("no scenario to plot"))
     ncols >= 1 || throw(ArgumentError("`ncols` must be at least 1; got $ncols"))
     length(baseline) == 2 ||
@@ -224,7 +238,7 @@ function _scenario_panels(baseline_name, baseline::ContinuousMultivariateDistrib
         ax = Axis(fig[row, column]; title = names[j], subtitle = headings[j], titlealign = :left,
                   xlabel = j + columns > length(densities) ? labels[1] : "",
                   ylabel = column == 1 ? labels[2] : "", axis...)
-        _outline!(ax, baseline, span, probs, n; color = BLUE)
+        _outline!(ax, baseline, span, probs, n; behind...)
         _outline!(ax, d, span, probs, n; color = ORANGE)
         xlims!(ax, span[1]...)
         ylims!(ax, span[2]...)
@@ -232,21 +246,28 @@ function _scenario_panels(baseline_name, baseline::ContinuousMultivariateDistrib
     end
     linkaxes!(panels...)
     Legend(fig[rows + 1, 1:columns],
-           [LineElement(; color = BLUE, linewidth = LINEWIDTH), LineElement(; color = ORANGE, linewidth = LINEWIDTH)],
+           [LineElement(; behind..., linewidth = LINEWIDTH), LineElement(; color = ORANGE, linewidth = LINEWIDTH)],
            [baseline_name, "Scenario"]; orientation = :horizontal, framevisible = false)
     return fig
 end
 
 function plot_scenarios(result::SynthesisResult; kwargs...)
-    base = result.mode.baseline
-    others = setdiff(eachindex(result.densities), base)
-    headings = [@sprintf("weight %.2f", result.mode.weights[j]) for j in others]
     one = length(result.variables) == 1
     # One variable, possibly in a multivariate type: drawn by its marginal.
     densities = one ? map(_univariate, result.densities) : result.densities
     extra = one ? (;) : (; variables = result.variables)
+    weight(j) = @sprintf("weight %.2f", result.mode.weights[j])
+    # Without a baseline every component is a scenario, and what the panels share is the
+    # reference.
+    if !result.has_baseline
+        reference = one ? _univariate(result.reference) : result.reference
+        return _scenario_panels("Reference", reference, result.names, densities,
+                                weight.(eachindex(densities)); extra..., behind = REFERENCE_BEHIND, kwargs...)
+    end
+    base = result.mode.baseline
+    others = setdiff(eachindex(result.densities), base)
     return _scenario_panels(result.names[base], densities[base], result.names[others],
-                            densities[others], headings; extra..., kwargs...)
+                            densities[others], weight.(others); extra..., kwargs...)
 end
 
 function plot_scenarios(baseline::ContinuousMultivariateDistribution, scenarios;

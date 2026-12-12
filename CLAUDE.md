@@ -307,6 +307,11 @@ limits; read them before simplifying anything named here.
 - A joint density cannot be tilted: a scenario of several variables is a shift or a full
   distribution, and the backstop of a joint baseline is built variable by variable with the
   baseline's copula (the package's own construction).
+- A synthesis without a baseline, `synthesize(reference, scenarios)`, has `has_baseline ==
+  false`, an empty `tilting_ess` and no backstop. `result.mode.baseline` is 1 there and stands
+  for nothing: whatever presents a result asks `has_baseline` before it reads that index. Its
+  scenarios are never passed to `scenario_density` with the reference in the baseline's place:
+  one known by its median would come out as a tilt of the reference.
 - `plot_contours` refuses a range or a grid that would draw a wrong region instead of drawing
   it. `_widen_to_regions` and `_contour_limits` return a range and a number of points: draw
   with both.

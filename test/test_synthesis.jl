@@ -426,3 +426,145 @@ end
     pair = [single; Scenario("More room to grow"; median = 1.9)]
     @test (@test_logs synthesize(reference, baseline, pair)).has_backstop
 end
+
+@testitem "Synthesis: scenarios without a baseline" tags = [:synthesis, :joint] setup = [SynthesisSetup] begin
+    using StableRNGs
+
+    # Three scenarios and no central projection among them; the numbers are invented. The one
+    # given first is the one the reference favours least: called the baseline, it would be held
+    # at the weight of the heaviest.
+    reference = fit_skewt([0.10, 0.25, 0.50, 0.75, 0.90] => [2.0, 2.6, 3.2, 3.9, 4.8]).distribution
+    A, B, C = SkewT(2.6, 0.6, 0.0, 50.0), SkewT(3.3, 0.6, 0.0, 50.0), SkewT(4.2, 0.8, 0.0, 50.0)
+    scenarios = [Scenario("C", C), Scenario("A", A), Scenario("B", B)]
+    result = synthesize(reference, scenarios)
+    K = 3
+
+    # The result: the scenarios and nothing else, no component set apart.
+    @test result isa SynthesisResult
+    @test !result.has_baseline && !result.has_backstop
+    @test result.names == ["C", "A", "B"]
+    @test result.reference === reference && all(result.densities .=== [C, A, B])
+    @test isempty(result.tilting_ess)
+    @test !result.mode.modal_baseline && !result.mle.modal_baseline && !any(result.mode.tied)
+    @test result.mode.epsilon == default_epsilon(K) && result.mle.epsilon == 0
+    @test result.mode.weights == synthesis_weights(result.design; modal_baseline = false).weights
+    @test result.mle.weights == synthesis_weights(result.design; epsilon = 0, modal_baseline = false).weights
+    @test result.mode.converged && result.mle.converged && result.mode.unique
+
+    # No scenario is favoured: the first is outweighed by the two others.
+    @test result.mode.weights[1] < result.mode.weights[3] < result.mode.weights[2]
+    @test within(result.mode.weights, [0.2833, 0.4026, 0.3140], 1e-4)
+    # The weights are the maximum over the whole simplex: no point of a grid of it does better.
+    objective(α) = log(emr(result.design, α)) + result.mode.epsilon * sum(log, α)
+    grid = [[i, j, 100 - i - j] ./ 100 for i in 1:98 for j in 1:(99 - i)]
+    @test all(α -> objective(α) <= objective(result.mode.weights), grid)
+    @test within(argmax(objective, grid), result.mode.weights, 0.01)
+
+    # With the first scenario called the baseline: the same weights once the constraint is off,
+    # and other weights with it on, the first held at the weight of the heaviest, at a lower EMR.
+    free = synthesize(reference, C, scenarios[2:3]; backstop = false, modal_baseline = false)
+    @test free.mode.weights == result.mode.weights && free.mle.weights == result.mle.weights
+    held = synthesize(reference, C, scenarios[2:3]; backstop = false)
+    @test held.mode.weights[1] == maximum(held.mode.weights) && held.mode.tied == [false, true, false]
+    @test held.mode.emr < result.mode.emr - 1e-3
+
+    # In any order.
+    for order in ([2, 3, 1], [3, 1, 2], [3, 2, 1], [1, 3, 2])
+        again = synthesize(reference, scenarios[order])
+        @test again.names == result.names[order]
+        @test within(again.mode.weights, result.mode.weights[order], 1e-10)
+        @test within(again.mle.weights, result.mle.weights[order], 1e-10)
+    end
+
+    # A reference that is a mixture of the scenarios gives its weights back, whichever is the
+    # largest (methodology §2).
+    spanned = synthesize(MixtureModel([A, B, C], [0.2, 0.5, 0.3]), [A, B, C])
+    @test spanned.names == ["Scenario 1", "Scenario 2", "Scenario 3"]
+    @test within(spanned.mle.weights, [0.2, 0.5, 0.3], 1e-8)
+    @test spanned.mle.emr ≈ 0.5 atol = 1e-12
+    @test spanned.mle.ess ≈ 1 atol = 1e-10
+
+    # The synthesis as a distribution, its distance from the reference, and copies among the
+    # scenarios.
+    f = mixture(result)
+    @test f isa MixtureModel
+    @test emr(reference, f) ≈ result.mode.emr atol = 1e-8
+    @test residual_divergence(result) == 0.5 - result.mode.emr
+    @test isempty(redundant(result))
+    copies = [Scenario("A", A), Scenario("A again", A), Scenario("B", B)]
+    doubled = @test_logs (:warn, r"not unique") match_mode = :any synthesize(reference, copies)
+    @test only(redundant(doubled)).first == "A" && only(redundant(doubled)).second == "A again"
+    @test doubled.mode.weights[1] ≈ doubled.mode.weights[2] atol = 1e-9
+    @test occursin("Not distinguishable", sprint(show, MIME"text/plain"(), doubled))
+
+    # The table: the columns of a synthesis with a baseline, the distance from it empty.
+    t = summary_table(result)
+    @test keys(t) == (:name, :P15, :P50, :P85, :tilting_ess, :ess, :emr, :mle, :mode)
+    @test all(c -> length(c) == K + 2, t)
+    @test t.name == ["C", "A", "B", "Synthesis (maximum likelihood)", "Synthesis (posterior mode)"]
+    @test t.tilting_ess isa Vector{Union{Missing,Float64}} && all(ismissing, t.tilting_ess)
+    @test t.P50[1:K] ≈ [4.2, 2.6, 3.3] atol = 1e-10
+    @test t.ess[1:K] == ess(result.design) && t.emr[1:K] == emr(result.design)
+    @test collect(skipmissing(t.mode)) == result.mode.weights
+    @test cdf.(f, [t.P15[K+2], t.P50[K+2], t.P85[K+2]]) ≈ [0.15, 0.5, 0.85] atol = 1e-8
+
+    # Display: numbered from 1, and no column of distances from a baseline.
+    @test occursin("SynthesisResult(3 components without a baseline", sprint(show, result))
+    text = sprint(show, MIME"text/plain"(), result)
+    for piece in ("Scenario synthesis without a baseline: 3 components", "P15", "IS%", "EMR", "Mode", "\n 1  C",
+                  "\n 3  B", "Synthesis (posterior mode)", "Scenario-set incompleteness")
+        @test occursin(piece, text)
+    end
+    for piece in ("ET%", "\n 0  ", "Held at", "NOT", "-0.00")
+        @test !occursin(piece, text)
+    end
+
+    # Options, and any collection of scenarios.
+    strong = synthesize(reference, scenarios; epsilon = 10)
+    @test strong.mode.epsilon == 10 && within(strong.mode.weights, fill(1 / 3, 3), 0.01)
+    @test strong.mle.weights == result.mle.weights                      # maximum likelihood ignores it
+    other = synthesize(reference, scenarios; probs = (0.05, 0.5), variables = :inflation)
+    @test keys(summary_table(other))[1:3] == (:name, :P5, :P50) && other.variables == ["inflation"]
+    @test other.mode.weights == result.mode.weights
+    @test synthesize(reference, (A, B, C)).names == ["Scenario 1", "Scenario 2", "Scenario 3"]
+    @test synthesize(reference, (d for d in (A, Scenario("B", B)))).names == ["Scenario 1", "B"]
+    @test synthesize(reference, [A]).mode.weights == [1.0]
+    sampled = synthesize(reference, scenarios; method = MonteCarlo(50_000; rng = StableRNG(1)))
+    @test within(sampled.mode.weights, result.mode.weights, 0.02)
+    @test sampled.mode.emr ≈ result.mode.emr atol = 5e-3
+
+    # What needs a baseline is refused, with the reason. A scenario known by its median, passed
+    # on with the reference in the baseline's place, would have come out as a tilt of the
+    # reference.
+    @test_throws "only on a baseline" synthesize(reference, [Scenario("A", A), Scenario("Down"; median = 1.0)])
+    @test_throws "only on a baseline" synthesize(reference, TB.dec2007.scenarios)
+    @test_throws "takes a collection of scenarios" synthesize(reference, A)        # a baseline, its scenarios left out
+    @test_throws "takes a collection of scenarios" synthesize(reference, scenarios[1])
+    @test_throws "at least one scenario" synthesize(reference, Scenario[])
+    @test_throws "same variables as the reference" synthesize(reference, [MvNormal(zeros(2), [1.0 0.0; 0.0 1.0])])
+    @test_throws "expected a continuous distribution" synthesize(reference, [1.0, 2.0])
+    @test_throws ArgumentError synthesize(reference, scenarios; probs = (0.5, 1.0))
+    @test_throws ArgumentError synthesize(reference, scenarios; epsilon = -1)
+    # No backstop to build, no constraint to lift, no baseline to name.
+    @test_throws MethodError synthesize(reference, scenarios; backstop = false)
+    @test_throws MethodError synthesize(reference, scenarios; modal_baseline = false)
+    @test_throws MethodError synthesize(reference, scenarios; baseline_name = "Central")
+
+    # Two variables: joint distributions, on the grid.
+    joint = GaussianCopulaDistribution([SkewT(1.8, 1.4, -0.6, 6.0), Normal(2.1, 0.9)], 0.3)
+    centre = GaussianCopulaDistribution([Normal(2.0, 1.0), Normal(2.0, 0.7)], 0.3)
+    moved = [Scenario("Recession", location_shift(centre, [-0.5, 1.6])), Scenario("Boom", location_shift(centre, [3.2, 2.4])),
+             Scenario("Stagflation", location_shift(centre, [1.0, 3.0]))]
+    two = synthesize(joint, moved; variables = ["Growth", "Inflation"])
+    @test two.variables == ["Growth", "Inflation"] && !two.has_baseline && two.design.converged
+    @test keys(summary_table(two))[2:7] == (:P15_Growth, :P50_Growth, :P85_Growth, :P15_Inflation, :P50_Inflation, :P85_Inflation)
+    @test summary_table(two).P50_Growth[1:3] ≈ [-0.5, 3.2, 1.0] atol = 1e-10
+    with = synthesize(joint, moved[1].spec, moved[2:3]; backstop = false, modal_baseline = false)
+    @test two.mode.weights == with.mode.weights
+    @test_throws "same variables as the reference" synthesize(joint, [Normal()])
+    @test_throws "same variables as the reference" synthesize(joint, [MvNormal(zeros(3), [1.0 0.0 0.0; 0.0 1.0 0.0; 0.0 0.0 1.0])])
+    # One variable in a multivariate type, on draws.
+    single = synthesize(MvNormal([0.0], ones(1, 1)), [MvNormal([0.5], ones(1, 1)), MvNormal([-0.5], ones(1, 1))];
+                        method = MonteCarlo(2000; rng = StableRNG(1)))
+    @test single.variables == [""] && within(single.mode.weights, [0.5, 0.5], 0.05)
+end

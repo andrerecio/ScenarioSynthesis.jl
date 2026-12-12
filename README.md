@@ -106,6 +106,11 @@ Options of `synthesize`: `backstop = false`, `modal_baseline = false` (let scena
 baseline), `epsilon` (strength of the prior), `probs` (percentiles to report), `method =
 MonteCarlo(n)` (on draws from the reference, as the papers do, instead of quadrature).
 
+A set of scenarios with no baseline among them, such as the three of the Bank of England's
+Monetary Policy Report of April 2026, is synthesised by `synthesize(reference, scenarios)`: the
+scenarios are distributions, none is set apart, and there is neither the requirement on the
+baseline nor a backstop.
+
 ## The second paper
 
 *Risks and Uncertainty in Monetary Policy* uses the same mixture, the same measure of closeness
