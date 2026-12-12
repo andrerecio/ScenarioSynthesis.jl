@@ -216,3 +216,39 @@ synthesis_weights(design; epsilon = 0).weights           # maximum likelihood: t
 ```@example guide
 synthesis_weights(design; modal_baseline = false).weights    # the baseline may be outweighed
 ```
+
+## Scenarios without a baseline
+
+A set of scenarios need not have a central projection among its members. The Monetary Policy
+Report of the Bank of England of April 2026 had three scenarios and none, and Bank staff applied
+the method to them by removing the requirement that the central projection weighs at least as
+much as every scenario
+([Brignone, Goel, Lloyd, Mantoan, Raviraj and Renzetti, 2026](https://www.bankofengland.co.uk/bank-insights/2026/making-scenarios-add-up-spanning-risks-with-scenario-synthesis)).
+[`synthesize`](@ref) without a baseline does that: each scenario is a density of its own, and
+none is set apart. The numbers below are invented.
+
+```@example guide
+outlook = fit_skewt([0.10, 0.25, 0.50, 0.75, 0.90] => [2.0, 2.6, 3.2, 3.9, 4.8]).distribution
+a, b, c = SkewT(4.2, 0.8, 0.0, 50.0), SkewT(2.6, 0.6, 0.0, 50.0), SkewT(3.3, 0.6, 0.0, 50.0)
+alone = synthesize(outlook, [Scenario("A", a), Scenario("B", b), Scenario("C", c)])
+```
+
+The table has no distance from a baseline, and the set has no backstop: both are built from
+one. The weights do not depend on the order of the scenarios. With the first of them in the
+place of a baseline they would: the requirement holds "A", which the reference favours least,
+at the weight of the heaviest.
+
+```@example guide
+held = synthesize(outlook, a, [Scenario("B", b), Scenario("C", c)]; backstop = false)
+round.(alone.mode.weights; digits = 2), round.(held.mode.weights; digits = 2)
+```
+
+A scenario known only by a point forecast has no density here: there is no baseline to tilt or
+to move. It can be given one, a distribution of one's own choice moved to the forecast.
+
+```@example guide
+Scenario("B", location_shift(SkewT(0.0, 0.6, 0.0, 50.0), 2.6))
+```
+
+[`plot_synthesis`](@ref) draws such a result without a baseline, and [`plot_scenarios`](@ref)
+draws each scenario over the reference.

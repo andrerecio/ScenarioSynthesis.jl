@@ -438,6 +438,27 @@ end
     @test_throws ArgumentError plot_scenarios(baseline, Scenario[])
     @test_throws ArgumentError plot_scenarios(result; ncols = 0)
 
+    # A synthesis without a baseline: the two panels without a curve for one, and a panel for
+    # every scenario, over the reference.
+    using Printf: @sprintf
+    labels(ax) = [p.label[] for p in ax.scene.plots if p isa Lines]
+    alone = synthesize(reference, [Scenario("Low", SkewT(0.5, 1.2, 0.0, 50.0)), Scenario("High", SkewT(2.5, 1.2, 0.0, 50.0))])
+    fig = plot_synthesis(alone)
+    panels = axes_of(fig)
+    @test length(panels) == 2
+    @test all(ax -> labels(ax) == ["Reference", "Synthesis, posterior mode", "Synthesis, maximum likelihood"], panels)
+    @test legends(fig) == 1
+    @test renders(fig)
+    @test renders(plot_synthesis(alone; limits = (-6, 8)))
+    fig = plot_scenarios(alone)
+    panels = axes_of(fig)
+    @test [ax.title[] for ax in panels] == ["Low", "High"]
+    @test all(ax -> labels(ax) == ["Reference", "Scenario"], panels)
+    @test [ax.subtitle[] for ax in panels] == [@sprintf("weight %.2f", w) for w in alone.mode.weights]
+    @test renders(fig)
+    # With a baseline the curve behind each scenario is the baseline's, as before.
+    @test labels(axes_of(plot_scenarios(result))[1]) == ["Baseline", "Scenario"]
+
     # One variable in a multivariate type, drawn by its marginal. `plot_synthesis` failed with a
     # MethodError, and `plot_scenarios` refused one variable as not one or two.
     using StableRNGs
@@ -563,6 +584,24 @@ end
     @test axes_of(fig)[1].ylabel[] == "Variable 2"
     @test renders(fig)
     @test_throws ArgumentError plot_scenarios(baseline, Scenario[])
+
+    # Without a baseline: the reference and the two syntheses for each variable, the reference
+    # and the synthesis in the joint panel; every scenario over the reference.
+    free = synthesize(reference, [location_shift(baseline, [-0.5, 1.6]), location_shift(baseline, [3.2, 2.4])];
+                      variables = ["Growth", "Inflation"])
+    fig = plot_synthesis(free)
+    panels = axes_of(fig)
+    @test [ax.title[] for ax in panels] == ["Growth", "Inflation", "Joint density"]
+    @test count_of(Lines, panels[1]) == 3 && count_of(Lines, panels[2]) == 3
+    @test count_of(Contour, panels[3]) == 2
+    @test legends(fig) == 1
+    @test renders(fig)
+    fig = plot_scenarios(free)
+    panels = axes_of(fig)
+    @test [ax.title[] for ax in panels] == ["Scenario 1", "Scenario 2"]
+    @test all(ax -> count_of(Contour, ax) == 2, panels)
+    @test startswith(panels[2].subtitle[], "weight ")
+    @test renders(fig)
 
     # Three variables: the densities of each, and no joint panel.
     R = [1.0 0.3 -0.2; 0.3 1.0 0.4; -0.2 0.4 1.0]

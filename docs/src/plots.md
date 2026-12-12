@@ -45,6 +45,11 @@ It also works before any synthesis, from a baseline and a collection of scenario
 plot_scenarios(baseline, tb.scenarios[1:3]; ncols = 3, limits = (-4, 6))
 ```
 
+For a synthesis without a baseline
+([Scenarios without a baseline](@ref)) both functions leave the baseline out:
+`plot_synthesis` draws the reference and the synthesis, and `plot_scenarios` draws every
+scenario over the reference.
+
 ## Any distributions
 
 [`plot_densities`](@ref) and [`plot_cdfs`](@ref) draw any continuous univariate distributions. A

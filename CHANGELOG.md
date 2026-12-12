@@ -247,6 +247,22 @@ code written for the one before.
 - The examples in the docstrings of `SkewT` and `location_shift` take several quantiles with a
   dot, `quantile.(d, [0.10, 0.50, 0.90])`. They passed the vector to `quantile`, a form that
   Distributions deprecates.
+- **`synthesize(reference, scenarios)`: a synthesis without a baseline.** For a set of scenarios
+  none of which is a central projection, such as the three of the Bank of England's Monetary
+  Policy Report of April 2026, to which Bank staff applied the method by removing the constraint
+  that the central projection weighs at least as much as every scenario
+  ([Brignone et al., 2026](https://www.bankofengland.co.uk/bank-insights/2026/making-scenarios-add-up-spanning-risks-with-scenario-synthesis)).
+  The scenarios are distributions, or `Scenario`s that hold one. None is set apart: the weights
+  are free of that constraint and the same in whatever order the scenarios are given. They are
+  the weights that `modal_baseline = false` and `backstop = false` gave with the first scenario
+  in the place of the baseline; what is new is that no scenario is presented as one. What the
+  method builds from a baseline is not there: no backstop, and a scenario known by a point
+  forecast, percentiles or scores is refused, since it becomes a density only on a baseline.
+  The result has `has_baseline == false`, a new field of `SynthesisResult`. Its `tilting_ess`
+  is empty, the column of that name in `summary_table` holds `missing`, and the display numbers
+  the components from 1 and has no ET% column. `plot_synthesis` draws such a result without a
+  baseline, and `plot_scenarios` draws every scenario over the reference (methodology §4.1, an
+  own note; "Scenarios without a baseline" in the guide).
 
 ## 0.3.1 — 2026-12-07
 

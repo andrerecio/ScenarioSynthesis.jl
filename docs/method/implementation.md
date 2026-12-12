@@ -132,6 +132,8 @@ result = synthesize(reference, baseline, scenarios;
                     backstop = true, method = Quadrature(), epsilon = default_epsilon(K),
                     modal_baseline = true, probs = (0.15, 0.5, 0.85), baseline_name = "Baseline",
                     variables = ["growth", "inflation"])
+result = synthesize(reference, scenarios;           # no baseline: the scenarios are densities and none
+                    method, epsilon, probs, variables)  # is set apart; no constraint (4.3), no backstop
 summary_table(result)                               # NamedTuple of columns, layout of [P, Table 4]
 mixture(result; weights = :mode)                    # the synthesis as a MixtureModel
 residual_divergence(result; weights = :mode)        # 0.5 - EMR of the synthesis, (12.3)
@@ -166,6 +168,13 @@ synthesis, and the tilting ESS of each component. `mixture(result)` returns the 
 mixture, so its quantiles come from the mixture c.d.f., not from resampling. `summary_table`
 returns a `NamedTuple` of columns, usable as a table by DataFrames or PrettyTables without a
 dependency on Tables.jl.
+
+A synthesis without a baseline (methodology §4.1, an own note) is the same type with
+`has_baseline == false`. Its components are the scenarios, its tilting ESS is empty (the column
+of the table holds `missing`), and it has no backstop. The weights are those of
+`modal_baseline = false`; the `baseline` index that `SynthesisWeights` carries is 1 and stands
+for nothing, so whatever presents a result — the display, `plot_synthesis`, `plot_scenarios` —
+asks `has_baseline` before it reads that index.
 
 `discretize` is separate from the optimiser so that paths in $\epsilon$, maximum likelihood
 against posterior mode, and the constraint on or off cost nothing once the masses exist.
@@ -888,6 +897,7 @@ TestItems with tags; `StableRNG` wherever random numbers are drawn.
 | Moments of tilts | a normal tilted on percentiles is a mixture of truncated normals; mean tilts of normal and gamma baselines; which moments exist for Student-$t$ baselines; accuracy near the edge of existence |
 | EMR / ESS | identical densities give 0.5 and 100%; $N(0,1)$ against $N(a,1)$: ESS $e^{-a^2}$, bounds (3.4); $U(0,1)$ against $U(0,2)$: $1/3$ by quadrature, $0.5$ with self-normalised weights (the pitfall) |
 | Optimiser | a reference built as a known mixture returns the mixing probabilities; brute-force grid for $K\le3$; first-order conditions and multiplier signs; the floor (4.8); exact ties; duplicate and nearly duplicate columns |
+| No baseline | exactly the weights of a baseline with (4.3) off; the same in any order; no better point on a grid of the simplex; a reference that is a mixture of the scenarios returns its weights; what needs a baseline is refused |
 | Evaluators | Monte Carlo within a few standard errors of quadrature; (8.1)–(8.2) reproduced exactly on the draws; what a sample cannot see (mass outside the support, a divergent $\int p_j^2/p$) |
 | Shift | a skew-$t$ moved is a skew-$t$ with the same scale, shape and tails; skewed baselines (the median moves, not the location); shift against tilt to the same median; the residual divergence |
 | Copula | normal marginals give the multivariate normal, tails included; zero correlation gives the product; bounded supports; draws have the marginals and the score correlation |
@@ -956,6 +966,7 @@ test run, which runs them on small samples.
 | Input data | Julia constants | TOML files: file I/O at load time for a few dozen numbers |
 | Sample-only inputs (no density) | not supported: fit a density first | a kernel density extension: possible later, not core |
 | Shift or tilt | a keyword of the scenario, `method = :shift`, default `:tilt` | a keyword of `synthesize`: the two could not be mixed in one set |
+| Scenarios without a baseline | a method of `synthesize` without that argument, and a flag in the result | `modal_baseline = false` alone: the same weights, but the first scenario is still shown as the baseline, numbered 0, with the others measured from it. `baseline = nothing` in its place: three keywords (`backstop`, `modal_baseline`, `baseline_name`) would then mean nothing |
 | Joint distributions | marginals and a Gaussian copula, as in [P2] | the multivariate skew-$t$ of Azzalini and Capitanio: its marginals cannot be set. A $t$ copula: in [M2] as an option never used |
 | Name of the joint distribution | `GaussianCopulaDistribution` | `GaussianCopula`: the name of the copula itself in Copulas.jl, which this is not |
 | Deterministic evaluator for two variables | product grid on the pieces of the two quadratures of one variable | Monte Carlo only, as in [P2]: seconds and sampling noise. Adaptive cubature: a new dependency |
@@ -984,6 +995,7 @@ test run, which runs them on small samples.
 | M16 | Its sampler, draws of the coefficients, predictive simulation | done |
 | M17 | The objects of [P2] for December 2018 from the authors' data | run locally (the data are not in the repository): matches the authors' code, not the results they saved (bvar §12.1, §12.3) |
 | M18 | Conditional forecasts; the conversion of the references of December 2007 | conditional forecasts done; the conversion run locally: the authors' shape, a lower location (bvar §12.2, §12.3) |
+| M19 | Synthesis of scenarios without a baseline | done |
 
 ## 11. Open questions
 
