@@ -235,6 +235,18 @@ code written for the one before.
   dependent scores whose targets the baseline meets (a tilt was returned for `(0, 0)`); and
   `Scenario` with percentiles that are not strictly increasing in (0, 1) or with breakpoints that
   are not finite, refused before only when the density was built.
+- **Distributions 0.25.128 is the lowest version the package accepts.** The bound was 0.25.80.
+  Until 0.25.128 Distributions found the quantile of a mixture by a bisection that stopped at a
+  width of 3.7e-11, whatever the size of the outcomes. Numbers from 2.6e5 on lie further apart
+  than that: with outcomes near a million the quantile was never returned, and with it
+  `summary_table`, the display of a synthesis, the range of a plot and `redundant`, whose
+  reference is a mixture. With outcomes in units of 1e-12 the bisection stopped before its first
+  step: the percentiles of the synthesis came out −0.33, 0.68 and 2.31 of those units for −0.29,
+  1.22 and 2.56. The weights, the EMR and the ESS were right in both cases. An installation that
+  nothing holds back already has a later version.
+- The examples in the docstrings of `SkewT` and `location_shift` take several quantiles with a
+  dot, `quantile.(d, [0.10, 0.50, 0.90])`. They passed the vector to `quantile`, a form that
+  Distributions deprecates.
 
 ## 0.3.1 — 2026-12-07
 

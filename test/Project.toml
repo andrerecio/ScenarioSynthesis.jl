@@ -15,7 +15,7 @@ TestItems = "1c621080-faea-4a02-84b6-bbd5e436b8fe"
 [compat]
 Aqua = "0.8"
 CairoMakie = "0.15"
-Distributions = "0.25.80"
+Distributions = "0.25.128"
 QuadGK = "2.9.4"
 StableRNGs = "1"
 TestItemRunner = "1.3"

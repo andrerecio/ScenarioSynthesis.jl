@@ -61,7 +61,7 @@ synthesis with shifted scenarios and no backstop, the reference, or a scenario.
 ```julia
 d = SkewT(2.7, 2.2, -0.5, 3.4)   # NY Fed reference, December 2007, as published
 cdf(d, 0.0)                      # probability of negative growth
-quantile(d, [0.10, 0.50, 0.90])
+quantile.(d, [0.10, 0.50, 0.90])
 ```
 """
 struct SkewT{T<:Real} <: ContinuousUnivariateDistribution
