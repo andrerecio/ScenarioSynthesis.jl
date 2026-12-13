@@ -9,7 +9,9 @@ The package implements two papers by the same authors. Sections 2 to 11 are the 
 first, *Scenario Synthesis and Macroeconomic Risk* (2025). Sections 12 to 14 are what the second,
 *Risks and Uncertainty in Monetary Policy* (2026), does differently — scenarios as the baseline
 moved to a point forecast, and two variables at once — with its inputs, its tables and its own
-list of discrepancies.
+list of discrepancies. A third, *Predictive Concordance for Parameter Optimisation and Mixture
+Synthesis* (2026), treats the measure of concordance and the weights in general; it is cited in
+sections 3 and 4 next to the first.
 
 Statements that are **not** in the paper — derivations or checks made while writing this document —
 are marked *(own derivation)*, *(own note)* or *(own check)*.
@@ -44,13 +46,24 @@ are marked *(own derivation)*, *(own note)* or *(own check)*.
 | **[H]** | Herbst, Konzem, Scofield (2026), *Alternative Scenarios at the Federal Reserve from 1968 to 2020: Data, Interpretation, and Evaluation*, FEDS 2026-033, doi:10.17016/FEDS.2026.033 — background on the scenarios themselves, **not** a source for the method | [FEDS](https://doi.org/10.17016/FEDS.2026.033) |
 | **[P2]** | Adrian, Giannone, Luciani, West (2026), *Risks and Uncertainty in Monetary Policy*. arXiv:2606.16708; also Finance and Economics Discussion Series 2026-061, Federal Reserve Board, doi:10.17016/FEDS.2026.061 | [arXiv](https://arxiv.org/abs/2606.16708), with the LaTeX source; [FEDS](https://doi.org/10.17016/FEDS.2026.061) |
 | **[M2]** | The authors' MATLAB replication package for [P2] (`AGLW_Univariate2007.m`, `AGLW_Univariate_v1.m`, `AGLW_Multiivariate_v1.m`, `AGLW_LargeBVAR.m`, `functions/`, `LargeBVAR/results/*.mat`), distributed under CC BY-ND 4.0 | [GitHub](https://github.com/matteoluciani81/RiskAndUncertaintyInMonetaryPolicy---Replication-Files) |
+| **[P3]** | Adrian, Giannone, Luciani, West (2026), *Predictive Concordance for Parameter Optimisation and Mixture Synthesis*. arXiv:2606.14382 | [arXiv](https://arxiv.org/abs/2606.14382), with the LaTeX source |
 
 The arXiv and FEDS versions of each paper are the same paper. None of these sources is part of this
 repository. The documents cite the papers by section, equation and table, and the authors' code by
 file and function, as published at the addresses above; the package contains none of that code and
 adapts none from [M2]. [P2] and [M2] are sources from
 [§12](#12-the-second-paper-scenarios-by-location-shift-and-several-variables) on; sections 2 to 11
-follow [P] alone, and a default or a table there is never taken from [P2].
+follow [P], with [P3] beside it in sections 3 and 4, and a default or a table there is never taken
+from [P2].
+
+[P3] treats the expected misclassification rate as a measure of concordance between a reference
+and the members of any parametrised family, the mixture (2.1) being its main case. Its theory of
+the measure and of the weights is that of [P]: its §2 and App. A correspond to
+[§3](#3-predictive-concordance-the-expected-misclassification-rate), its §3, §4.1–4.3 and
+Apps. B–C to [§4](#4-synthesis-weights), and its §4.4 to
+[§8](#8-monte-carlo-implementation). It adds the second-order expansion of
+[§3.3](#33-relation-to-kullbackleibler-divergence). Its example, on the Tealbook of December 2020,
+is not a case study of the package: no input, default or table is taken from it.
 
 Equation numbers of [P] are cited as "[P, eqn. (k)]": (1) scenario mixture, (2) entropic tilting,
 (3) EMR, (4) EMR of the mixture, (5) objective function.
@@ -177,19 +190,28 @@ accuracy of the best test.
 
 ### 3.3 Relation to Kullback–Leibler divergence
 
-With $k(y)=\log\{p(y)/f(y)\}$, $\pi_{pf}=E_p\big[1/(1+e^{k(y)})\big]$ and $E_p[k(y)]=\mathrm{KL}(p\Vert f)$,
-the divergence of $f$ from $p$. When the KL divergences are finite ([P, §4.2, App. A]):
+With $k(y)=\log\{p(y)/f(y)\}$ and $\eta(k)=1/(1+e^{k})$, $\pi_{pf}=E_p\big[\eta(k(y))\big]$ and
+$E_p[k(y)]=\mathrm{KL}(p\Vert f)$, the divergence of $f$ from $p$. When the KL divergences are finite
+([P, §4.2, App. A]; [P3, §2.2, App. A]):
 
 - delta approximation: $\pi_{pf}\approx 1/\{1+\exp(\kappa_{pf})\}$, where
   $\kappa_{pf}=\min\{\mathrm{KL}(p\Vert f),\mathrm{KL}(f\Vert p)\}$ is the symmetrisation that EMR induces;
+- second-order expansion ([P3, §2.2]): with $\ddot\eta(k)=\eta(k)\{1-\eta(k)\}\{1-2\eta(k)\}$,
+  $\pi_{pf}\approx\eta\{\mathrm{KL}(p\Vert f)\}+\tfrac12\,\ddot\eta\{\mathrm{KL}(p\Vert f)\}\,\mathrm{Var}_p[k(y)]$.
+  The correction is not negative, since $\ddot\eta\ge 0$ for $k\ge 0$, and [P3] reads it as an
+  approximate lower bound $\pi_{pf}\ge\eta\{\mathrm{KL}(p\Vert f)\}$. In the example of
+  [§3.4](#34-effective-sample-size) at $a=1$, where $k(y)\sim N(\tfrac12,1)$ under $p$,
+  $\pi_{pf}=0.398$; the expansion gives 0.406, the delta approximation 0.378 *(own check)*;
 - in many practical cases this is also a lower bound, $\pi_{pf}\ge 1/\{1+\exp(\kappa_{pf})\}$. It is
   proved when the distribution of $k(y)$ under $p$ is continuous, symmetric and unimodal with positive
   mean (via normal scale mixtures), and conjectured when that distribution is unimodal with
   $\Pr[k>0]>0.5$ and left tail no heavier than the right. It does not extend to cases where the mean
   of $k$ does not exist or its distribution is irregular. Where the bound holds,
   $\kappa_{pf}\le\log\{(1-\pi_{pf})/\pi_{pf}\}$;
-- first-order expansion at $k=0$: $1/(1+e^{k})\approx(2-k)/4$, an exact lower bound for $k\ge 0$ and an
-  exact upper bound for $k\le 0$, with absolute error below 0.68% for $|k|\le 0.5$; hence
+- first-order expansion at $k=0$: $\eta(k)\approx(2-k)/4$, an exact lower bound for $k\ge 0$ and an
+  exact upper bound for $k\le 0$; it is also the second-order one, since $\ddot\eta(0)=0$ ([P3, §2.2]).
+  For $|k|\le 0.5$ the absolute error is at most 0.0025 and the relative error below 0.68%
+  *(own check; [P, App. A.2] and [P3, §2.2] give 0.68% as the absolute error)*; hence
   $\pi_{pf}\approx(2-\kappa_{pf})/4$ under close concordance.
 
 So maximising EMR is approximately minimising a symmetrised KL divergence, but EMR averages the
@@ -211,14 +233,15 @@ reported as a percentage. For the synthesis, $100-\mathrm{ESS}\%$ is "an absolut
 set incompleteness relative to the reference" ([P, §6.4]). EMR is the optimisation objective; ESS is
 easier to read.
 
-**Worked example** ([P, App. A.3]): $p=N(0,1)$, $f=N(a,1)$, $a\ge 0$. Then
+**Worked example** ([P, App. A.3]; [P3, §2.2]): $p=N(0,1)$, $f=N(a,1)$, $a\ge 0$. Then
 $\mathrm{KL}(p\Vert f)=\mathrm{KL}(f\Vert p)=\kappa_{pf}=a^2/2$ and, from (3.5),
-$\mathrm{ESS}=e^{-a^2}$ *(own derivation)*, i.e. 36.8% at $a=1$. [P] reports, from a simulation with
+$\mathrm{ESS}=e^{-a^2}=e^{-2\kappa_{pf}}$ *(own derivation; [P3] equates $e^{-a^2}$ to
+$\exp\{-\mathrm{KL}(p\Vert f)^2\}$, a slip)*, i.e. 36.8% at $a=1$. [P] reports, from a simulation with
 $n=10^6$, that for $a\le 1$ ESS is at least about 40% and $\pi_{pf}\ge 0.40$, roughly linear in ESS up
-to 0.5; and, as a rule of thumb, $\pi_{pf}\ge 0.4$ unless $f$ and $p$ are substantially discordant. At
-$a=1$, by quadrature *(own check)*: $\pi_{pf}=0.398$, between the KL lower bound
-$1/(1+e^{1/2})=0.378$ and $0.5$; and $0.5-\pi_{pf}=0.102\in[0.073,\,0.192]$ as (3.4) requires with
-$\mathrm{TV}=2\Phi(a/2)-1$. This example is a unit test with closed-form answers.
+to 0.5; and, as a rule of thumb, $\pi_{pf}\ge 0.4$ unless $f$ and $p$ are substantially discordant.
+[P3] repeats both statements. At $a=1$, by quadrature *(own check)*: $\pi_{pf}=0.398$, between the
+KL lower bound $1/(1+e^{1/2})=0.378$ and $0.5$; and $0.5-\pi_{pf}=0.102\in[0.073,\,0.192]$ as (3.4)
+requires with $\mathrm{TV}=2\Phi(a/2)-1$. This example is a unit test with closed-form answers.
 
 ### 3.5 Per-scenario concordance
 
@@ -1918,6 +1941,8 @@ adapted here.
 - Adrian, T., Giannone, D., Luciani, M. and West, M. (2025). Scenario Synthesis and Macroeconomic Risk.
   arXiv:2505.05193; Finance and Economics Discussion Series 2025-036, Board of Governors of the Federal
   Reserve System, doi:10.17016/FEDS.2025.036. — **[P]**
+- Adrian, T., Giannone, D., Luciani, M. and West, M. (2026). Predictive Concordance for Parameter
+  Optimisation and Mixture Synthesis. arXiv:2606.14382. — **[P3]**
 - Adrian, T., Giannone, D., Luciani, M. and West, M. (2026). Risks and Uncertainty in Monetary Policy.
   arXiv:2606.16708; Finance and Economics Discussion Series 2026-061, Board of Governors of the Federal
   Reserve System. — **[P2]**
