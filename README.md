@@ -16,14 +16,18 @@ scenarios, the package finds the weights on the baseline and the scenarios that 
 mixture as close as possible to the reference, and measures how much of the risk in the
 reference no scenario covers.
 
-It implements the two papers the authors have written on the method:
+It implements two of the authors' papers on the method:
 
 - *Scenario Synthesis and Macroeconomic Risk* (2025): scenarios as the baseline tilted to a
   point forecast, one variable;
 - *Risks and Uncertainty in Monetary Policy* (2026): scenarios as the baseline moved to a point
   forecast, and growth and inflation jointly.
 
-The tables of both are reproduced from their raw inputs, which are shipped with the package.
+The tables of both are reproduced from their raw inputs, which are shipped with the package. A
+third paper, *Predictive Concordance for Parameter Optimisation and Mixture Synthesis* (2026),
+treats the measure of closeness and the weights in general, for any family of distributions with
+parameters. The package's measure and weights are the same; that paper's example is not
+reproduced.
 
 **Documentation:** <https://andrerecio.github.io/ScenarioSynthesis.jl/stable/>
 
@@ -268,6 +272,9 @@ Adrian, T., Giannone, D., Luciani, M. and West, M. (2025). *Scenario Synthesis a
 2025-036, Board of Governors of the Federal Reserve System, <https://doi.org/10.17016/FEDS.2025.036>.
 The authors' MATLAB replication files are on
 [Matteo Luciani's site](https://sites.google.com/site/lucianimatteo/matlab-codes).
+
+Adrian, T., Giannone, D., Luciani, M. and West, M. (2026). *Predictive Concordance for Parameter
+Optimisation and Mixture Synthesis.* [arXiv:2606.14382](https://arxiv.org/abs/2606.14382).
 
 Adrian, T., Giannone, D., Luciani, M. and West, M. (2026). *Risks and Uncertainty in Monetary Policy.*
 [arXiv:2606.16708](https://arxiv.org/abs/2606.16708). Also Finance and Economics Discussion Series

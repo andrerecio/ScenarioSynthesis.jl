@@ -23,6 +23,11 @@ The two papers share the mixture, the EMR and the weights. Keep them apart every
 default, an input or a table of one is never taken from the other, and each has its own data
 module (`Tealbook`, `RisksAndUncertainty`).
 
+A third paper, **[P3]** *Predictive Concordance for Parameter Optimisation and Mixture Synthesis*
+(arXiv:2606.14382), treats the EMR and the weights in general. It is cited beside [P] in
+methodology §3 and §4 (§1 says where); its example, on the Tealbook of December 2020, is not a
+case study of the package.
+
 **Status.** The last release is 0.4.0; `main` is `0.5.0-DEV`. Everything planned is implemented
 except tilting a joint density on percentiles of its variables (M9), which is on hold by the
 author's decision: do not start it unasked. The package reproduces Tables 3–6 and Figures 1–5 of
@@ -109,10 +114,12 @@ top-level side effects beyond the `main()` guard), and `test/Project.toml` carri
 
 ## Local material, never committed
 
-`docs/reference/` is gitignored and read-only: the two papers (LaTeX), the authors' MATLAB
-replication files for each ([M], [M2]), the three Federal Reserve documents the inputs come from
+`docs/reference/` is gitignored and read-only: the three papers (LaTeX), the authors' MATLAB
+replication files for [P] and [P2] ([M], [M2]) and the script of the example of [P3], the three
+Federal Reserve documents the inputs come from
 (`pdftotext -layout -f N -l N file.pdf -`; PDF page = printed page + 3 for the two Tealbooks),
-and background on the scenarios (FEDS 2026-033, no method in it).
+and background on the scenarios (FEDS 2026-033, no method in it). The script of [P3] has no
+public address, so the method documents, the site, the README and the code do not cite it.
 
 - Committed files (method documents, site, README, docstrings, comments) cite this material by
   its tag and its public address, listed in methodology §1, never by a path under

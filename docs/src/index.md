@@ -15,6 +15,11 @@ It also implements the authors' second paper on the method, *Risks and Uncertain
 Policy* (2026, [arXiv:2606.16708](https://arxiv.org/abs/2606.16708)): scenarios as the baseline
 moved to a point forecast, and the joint analysis of growth and inflation.
 
+A third paper, *Predictive Concordance for Parameter Optimisation and Mixture Synthesis* (2026,
+[arXiv:2606.14382](https://arxiv.org/abs/2606.14382)), treats the measure of closeness and the
+weights in general, for any family of distributions with parameters. The package's measure and
+weights are the same; that paper's example is not reproduced.
+
 ## Installation
 
 The package is not registered. From the Julia package prompt:
@@ -128,6 +133,9 @@ Risk.* [arXiv:2505.05193](https://arxiv.org/abs/2505.05193). Also Finance and Ec
 Discussion Series 2025-036, Board of Governors of the Federal Reserve System,
 <https://doi.org/10.17016/FEDS.2025.036>. The authors' MATLAB replication files are on
 [Matteo Luciani's site](https://sites.google.com/site/lucianimatteo/matlab-codes).
+
+Adrian, T., Giannone, D., Luciani, M. and West, M. (2026). *Predictive Concordance for Parameter
+Optimisation and Mixture Synthesis.* [arXiv:2606.14382](https://arxiv.org/abs/2606.14382).
 
 Adrian, T., Giannone, D., Luciani, M. and West, M. (2026). *Risks and Uncertainty in Monetary
 Policy.* [arXiv:2606.16708](https://arxiv.org/abs/2606.16708). Also Finance and Economics
