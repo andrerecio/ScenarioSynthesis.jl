@@ -88,6 +88,7 @@ end
 function redundant(baseline::_Density, scenarios; atol::Real = 1.0e-6,
                    baseline_name::AbstractString = "Baseline",
                    method::EvaluationMethod = Quadrature())
+    _check_collection(scenarios, "redundant(baseline, scenarios)")
     names = String[baseline_name]
     densities = _Density[baseline]
     for (j, s) in enumerate(scenarios)

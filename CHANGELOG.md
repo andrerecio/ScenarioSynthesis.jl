@@ -47,6 +47,12 @@ code written for the one before.
   ESS was wrong: 0 for masses below about 1e-162 in Float64, `Inf` below 1e-22 in Float32, and in
   Float16 0.75 for 1 already with a mass of 3e-4. It is now computed from the masses divided by
   their sum.
+- **Errors that name what is wrong.** One `Scenario`, or one distribution, given to `synthesize`,
+  `backstop`, `redundant` or `plot_scenarios` in the place of a collection failed inside with a
+  `MethodError`. When no backstop can be built, because the baseline gives no probability to where
+  the scenarios are, the message says that it is the backstop, and how to leave it out.
+- **`synthesize` warns when two components have the same name**, which nothing told apart in its
+  results.
 
 ## 0.4.0 — 2026-12-12
 

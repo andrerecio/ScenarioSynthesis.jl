@@ -10,7 +10,7 @@ using Makie: Makie, Axis, Figure, Legend, LineElement, axislegend, band!, colsiz
 using Printf: @sprintf
 using ScenarioSynthesis: ScenarioSynthesis, ContinuousMultivariateDistribution,
                          ContinuousUnivariateDistribution, Scenario, SynthesisResult, cdf, mixture,
-                         pdf, _as_density, _contour_data, _curve, _labelled,
+                         pdf, _as_density, _check_collection, _contour_data, _curve, _labelled,
                          _labelled_joint, _marginal, _plot_limits, _univariate, _variable_label,
                          _contour_limits, _widen_to_regions
 
@@ -272,6 +272,7 @@ end
 
 function plot_scenarios(baseline::ContinuousMultivariateDistribution, scenarios;
                         baseline_name::AbstractString = "Baseline", kwargs...)
+    _check_collection(scenarios, "plot_scenarios(baseline, scenarios)")
     names = [s isa Scenario ? s.name : "Scenario $j" for (j, s) in enumerate(scenarios)]
     densities = ContinuousMultivariateDistribution[_as_density(baseline, s) for s in scenarios]
     length(baseline) == 1 &&
@@ -284,6 +285,7 @@ end
 
 function plot_scenarios(baseline::ContinuousUnivariateDistribution, scenarios;
                         baseline_name::AbstractString = "Baseline", kwargs...)
+    _check_collection(scenarios, "plot_scenarios(baseline, scenarios)")
     names = [s isa Scenario ? s.name : "Scenario $j" for (j, s) in enumerate(scenarios)]
     densities = ContinuousUnivariateDistribution[_as_density(baseline, s) for s in scenarios]
     return _scenario_panels(baseline_name, baseline, names, densities, fill("", length(names));
