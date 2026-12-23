@@ -1608,9 +1608,9 @@ designs of one variable.
   tail of index $\nu_k$. With $S=\operatorname{diag}(\sqrt{\nu_1},\sqrt{\nu_2})$ for each density, the
   integral over tails that are powers in both variables is finite when
 
-$$
-2\,S_j\rho_j^{-1}S_j-S_p\rho_p^{-1}S_p \quad\text{is positive definite}, \tag{12.4a}
-$$
+  $$
+  2\,S_j\rho_j^{-1}S_j-S_p\rho_p^{-1}S_p \quad\text{is positive definite}, \tag{12.4a}
+  $$
 
   which for a common correlation $\rho$ and $2\nu_{jk}>\nu_{pk}$ in both variables is
   $|\rho|\,\big|2\sqrt{\nu_{j1}\nu_{j2}}-\sqrt{\nu_{p1}\nu_{p2}}\big|
