@@ -28,7 +28,7 @@ A third paper, **[P3]** *Predictive Concordance for Parameter Optimisation and M
 methodology §3 and §4 (§1 says where); its example, on the Tealbook of December 2020, is not a
 case study of the package.
 
-**Status.** The last release is 0.4.0; `main` is `0.5.0-DEV`. Everything planned is implemented
+**Status.** The last release is 0.4.1; `main` is `0.5.0-DEV`. Everything planned is implemented
 except tilting a joint density on percentiles of its variables (M9), which is on hold by the
 author's decision: do not start it unasked. The package reproduces Tables 3–6 and Figures 1–5 of
 [P] and the three result tables of [P2]. The milestone table in `docs/method/implementation.md`
