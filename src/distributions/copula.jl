@@ -138,7 +138,9 @@ _marginal(d, k::Int) = nothing
 # Logarithms of the two tail probabilities, accurate where the probabilities underflow:
 # methodology §12.4. For a mixture Distributions computes them as the logarithm of a rounded
 # probability, `log(1 - cdf)` on the right, which is −Inf about eight standard deviations out for
-# a normal part. An affine transformation passes them on to its base, so it needs a method too.
+# a normal part. An affine transformation passes them on to its base, so it needs a method too, and
+# so does a truncated distribution. Those of a Student-t are lost by StatsFuns far out
+# (`_without_skew`): on a marginal TDist(1) the grid stopped with a normal score that was not finite.
 _logcdf(m, x::Real) = logcdf(m, x)
 _logccdf(m, x::Real) = logccdf(m, x)
 _logcdf(m::Distributions.UnivariateMixture, x::Real) = _logmixture(_logcdf, m, x)
@@ -150,6 +152,24 @@ end
 function _logccdf(m::Distributions.AffineDistribution, x::Real)
     z = (x - m.μ) / m.σ
     return m.σ > 0 ? _logccdf(m.ρ, z) : _logcdf(m.ρ, z)
+end
+_logcdf(m::Distributions.TDist, x::Real) = logcdf(_without_skew(m), x)
+_logccdf(m::Distributions.TDist, x::Real) = logccdf(_without_skew(m), x)
+function _logcdf(m::Distributions.Truncated, x::Real)
+    lo, hi = _truncation(m)
+    return x <= lo ? -Inf : x >= hi ? 0.0 : min(_logmass_between(m.untruncated, lo, x) - m.logtp, 0.0)
+end
+function _logccdf(m::Distributions.Truncated, x::Real)
+    lo, hi = _truncation(m)
+    return x <= lo ? 0.0 : x >= hi ? -Inf : min(_logmass_between(m.untruncated, x, hi) - m.logtp, 0.0)
+end
+
+# `_mass_between` in logarithms.
+function _logmass_between(d, a::Real, b::Real)
+    a == -Inf && return _logcdf(d, b)
+    b == Inf && return _logccdf(d, a)
+    more, less = _logcdf(d, a) > -logtwo ? (_logccdf(d, a), _logccdf(d, b)) : (_logcdf(d, b), _logcdf(d, a))
+    return more == -Inf ? more : more + _log1mexp(less - more)
 end
 
 # log Σ wᵢ exp(f(partᵢ, x)), without leaving logarithms.

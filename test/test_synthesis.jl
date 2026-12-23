@@ -368,6 +368,26 @@ end
     @test lone.names == ["Baseline", "Backstop"]
     @test lone.mode.weights == synthesize(reference, BASELINE07, [Normal(1.3, 3.0)]; backstop = false).mode.weights
 
+    # One scenario, or one distribution, in the place of a collection failed inside, with a
+    # MethodError for `iterate` or `length`.
+    @test_throws "takes a collection of scenarios; got a single Scenario" synthesize(reference, BASELINE07, scenarios[1])
+    @test_throws "takes a collection of scenarios; got a single distribution" synthesize(reference, BASELINE07, Normal())
+    @test_throws "takes a collection of scenarios" backstop(BASELINE07, scenarios[1])
+    @test_throws "takes a collection of scenarios" redundant(BASELINE07, scenarios[1])
+    # A baseline that gives no probability to where a scenario is has no backstop. The refusal was
+    # the tilt's, of percentiles the user never gave, and did not name the backstop.
+    remote = [Scenario("Far", Normal(60, 1)), Scenario("Near", Normal(1, 1))]
+    @test_throws "the backstop" synthesize(reference, Normal(), remote)
+    @test_throws "`backstop = false`" synthesize(reference, Normal(), remote)
+    @test synthesize(reference, Normal(), remote; backstop = false).names == ["Baseline", "Far", "Near"]
+    @test_throws "strictly increasing" backstop(BASELINE07, scenarios; probs = (0.5, 0.15))
+    # Two components of the same name are kept, with a warning: they were told apart by nothing.
+    twice = [Scenario("Up"; median = 1.9), Scenario("Up"; median = 2.4)]
+    pair = @test_logs (:warn, r"more than one component has the name \"Up\""i) synthesize(reference, BASELINE07, twice; backstop = false)
+    @test pair.names == ["Baseline", "Up", "Up"]
+    @test_logs (:warn, r"the name \"Baseline\"") synthesize(reference, BASELINE07, [Scenario("Baseline"; median = 1.9)]; backstop = false)
+    @test_logs (:warn, r"the name \"A\"") synthesize(reference, [Scenario("A", Normal(1, 2)), Scenario("A", Normal(3, 2))])
+
     # Two percentile columns of one name are refused before anything is computed: the table and
     # the display of the result threw afterwards ("duplicate field name in NamedTuple").
     @test_throws "P50" synthesize(reference, BASELINE07, scenarios; probs = (0.15, 0.5, 0.5))

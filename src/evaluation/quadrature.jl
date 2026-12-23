@@ -80,7 +80,8 @@ within `1e-6`, or when the
 outermost pieces hold more than that share of a mass, a misclassification rate or a finite
 ``∫ p_j² / p``: such an integral can reach much further out in two variables than in either
 alone (a component at correlation 0.99 against independent variables), and the grid does not
-follow it there. An effective sample size is exactly 0 when it is for one of the two marginals.
+follow it there. An effective sample size is exactly 0 when it is for one of the two marginals,
+and when ``∫ p_j² / p`` is infinite for the two variables together (see [`ess`](@ref)).
 The marginals' normal scores must be finite where their densities are not zero, because the
 copula needs them far into the tails: their `logcdf` and `logccdf` must not round to `-Inf`.
 This holds for `SkewT`, normal, tilted and mixed marginals, and for shifted ones away from a

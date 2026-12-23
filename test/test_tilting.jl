@@ -38,6 +38,34 @@ end
     @test cdf(reflected, quantile(reflected, 0.25)) ≈ 0.25 atol = 1e-12
 end
 
+@testitem "Tilting: percentiles in the tails of a truncated and of a Student-t baseline" tags = [:tilting] setup = [TiltingSetup] begin
+    # The upper tail of a truncated distribution came as a difference of two c.d.f.s near 1: a
+    # normal truncated at 0 and tilted to a median of 8 had a mass of 0.967, and 9 was refused.
+    for (lower, upper, m) in ((0.0, nothing, 8.0), (0.0, nothing, 12.0), (0.0, 10.0, 9.0), (8.0, nothing, 9.0), (8.0, 9.0, 8.5))
+        d = tilt(truncated(Normal(); lower, upper), 0.5 => m)
+        beyond = upper === nothing ? 0.0 : ccdf(Normal(), upper)
+        exact = 0.5 * (ccdf(Normal(), m + 0.05) - beyond) / (ccdf(Normal(), m) - beyond)
+        @test ccdf(d, m + 0.05) ≈ exact rtol = 1e-12
+        @test cdf(d, m + 0.05) ≈ 1 - exact rtol = 1e-12
+        @test logccdf(d, m + 0.05) ≈ log(exact) atol = 1e-12
+        @test quadgk(y -> pdf(d, y), lower, (lower + m) / 2, m, m + 1, something(upper, Inf); rtol = 1e-11)[1] ≈ 1 rtol = 1e-9
+        for u in (0.01, 0.3, 0.6, 0.99)
+            @test cdf(d, quantile(d, u)) ≈ u rtol = 1e-11
+            @test ccdf(d, cquantile(d, u)) ≈ u rtol = 1e-11
+        end
+        @test quantile(d, 0.0) == lower && quantile(d, 1.0) == something(upper, Inf)
+    end
+    low = tilt(truncated(Normal(); upper = 0.0), 0.5 => -12.0)
+    @test cdf(low, -12.05) ≈ 0.5 * cdf(Normal(), -12.05) / cdf(Normal(), -12.0) rtol = 1e-12
+
+    # The tails of a Student-t from StatsFuns are lost far out, 0 for TDist(1) at 1e8. Exact: the
+    # upper tail of a Cauchy is atan(1/y)/π.
+    far = tilt(TDist(1.0), 0.5 => 1e8)
+    @test ccdf(far, 3e8) ≈ 0.5 * atan(1 / 3e8) / atan(1 / 1e8) rtol = 1e-12
+    @test far.scale ≈ tilt(SkewT(0.0, 1.0, 0.0, 1.0), 0.5 => 1e8).scale rtol = 1e-14
+    @test tilt(2.0 * TDist(3.0) + 1.0, 0.5 => 2e7).scale ≈ tilt(SkewT(1.0, 2.0, 0.0, 3.0), 0.5 => 2e7).scale rtol = 1e-12
+end
+
 @testitem "Tilting: the tilted distribution" tags = [:tilting] setup = [TiltingSetup] begin
     d = tilt(BASELINE, 0.5 => -0.35)
     @test d isa PercentileTilt{SkewT{Float64}}

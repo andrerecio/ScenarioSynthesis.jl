@@ -4,6 +4,56 @@ Changes that matter to someone using the package. Versions follow
 [semantic versioning](https://semver.org); before 1.0 a change of the second number may break
 code written for the one before.
 
+## Unreleased
+
+- **A tilt on a mean and a variance is found on baselines with heavy tails.** On tails heavier than
+  a normal's, `tilt(baseline, (identity, abs2) => (m, v + m^2))` and the `Scenario` with these
+  scores refused most targets as impossible: on a symmetric baseline, all those with
+  `v + (m - mean)^2` above its variance. On the December 2007 baseline of the papers, a skew-t
+  with 50 degrees of freedom, a mean of 0.5 with a variance of 1 has a tilt and was refused, and so
+  were 62 of 104 targets tried. The search started where the tilting integral ceases to be
+  finite, and stopped when its first step crossed that edge. It now starts again from inside.
+  What it refuses has no tilt: on Student-t tails the baseline's own mean with a larger variance, on
+  exponential tails a variance above that of the tilt on the mean alone. Tilts that were found
+  before are unchanged (`docs/method/implementation.md`, §4.3).
+- **A normal baseline can be tilted to twice its variance.** At twice the variance, or just below,
+  some targets stopped with "the effective sample size of a tilt relative to its baseline could not
+  be computed". That effective sample size is 0, or too small for a number, and is now returned.
+- **A narrow tilt far from 0 no longer takes minutes.** `Normal(32.3, 0.137)` tilted to a
+  five-hundredth of its variance did not finish: its pieces were integrated to a tolerance below
+  the rounding of the density, and each ran to the limit of evaluations. It takes a third of a
+  second.
+- **`ess` is 0 for two variables whose integral diverges for the two together.** The grid
+  looked for a divergence in each variable alone. A component with Student-t marginals of 50
+  degrees of freedom against a reference with 90 and 5, at correlation 0.5, had an ESS of 0.958,
+  with `converged = true`; a normal one against a reference with marginals `TDist(3)` and `Normal()`
+  at 0.72 had 0.882. Both are 0. The divergence is now decided from the correlations and the tails
+  of the marginals, whatever they are. A design in which only such an integral failed to converge
+  is no longer flagged, and its cells are no longer cut for it. The EMR and the weights did not
+  depend on it, and the joint table of the second paper is unchanged
+  (`docs/method/methodology.md`, §12.6).
+- **Percentile tilts far in a tail of a mixture, a truncated or a Student-t baseline are
+  exact.** The upper tail of a mixture and of a truncated distribution came from a difference of
+  numbers near 1: moving the median of an equal mixture of `Normal()` and `Normal(1, 1)` to 9, or
+  that of a normal truncated at 0 to 8, gave a density of total mass 0.967, and a little further out
+  the tilt was refused. The tails of `TDist` are lost further out still, 0 for `TDist(1)` at 1e8. As
+  a marginal of a `GaussianCopulaDistribution`, `TDist(1)` was refused by the quadrature in two
+  variables, with a normal score that was not finite.
+- **`emr` and `ess` accept weights in a low precision that add to one up to its rounding.** They
+  refused the weights that `synthesis_weights` returns for a design in Float16 or Float32, and
+  weights in those types normalised with `w ./ sum(w)`, one vector in four for ten weights. The
+  tolerance is half a unit in the last place of 1 for each weight.
+- **`ess` of a component whose masses are very small.** Where the square of a mass underflows the
+  ESS was wrong: 0 for masses below about 1e-162 in Float64, `Inf` below 1e-22 in Float32, and in
+  Float16 0.75 for 1 already with a mass of 3e-4. It is now computed from the masses divided by
+  their sum.
+- **Errors that name what is wrong.** One `Scenario`, or one distribution, given to `synthesize`,
+  `backstop`, `redundant` or `plot_scenarios` in the place of a collection failed inside with a
+  `MethodError`. When no backstop can be built, because the baseline gives no probability to where
+  the scenarios are, the message says that it is the backstop, and how to leave it out.
+- **`synthesize` warns when two components have the same name**, which nothing told apart in its
+  results.
+
 ## 0.4.0 — 2026-12-12
 
 A synthesis of scenarios without a baseline, `synthesize(reference, scenarios)`, and

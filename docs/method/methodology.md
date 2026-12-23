@@ -664,8 +664,10 @@ multivariate scores (indicators in one or more of the univariate dimensions). Ex
 
 *Caveat (own note).* For an **unbounded** score such as the mean, the tilt (6.2) exists only if
 $\int e^{\tau's(y)}p_0(y)\,dy<\infty$. A Student-$t$ or skew-$t$ baseline has no moment generating
-function, so a mean constraint has **no** entropic-tilting solution, although a solve on a finite
-sample returns one (driven by the largest draws). Bounded scores — indicators — are always admissible.
+function, so a mean constraint alone has **no** entropic-tilting solution, although a solve on a finite
+sample returns one (driven by the largest draws). A mean *and a variance* have one there: the scores
+$(y,y^2)$ with a negative coefficient on $y^2$ can be integrated against any density. Bounded
+scores — indicators — are always admissible.
 
 *When a tilt exists (own note; as built).* Let $D=\{\tau: K(\tau)<\infty\}$ be the set on which the
 integral in (6.4a) is finite; it is convex and contains 0. A tilt exists when the minimum of $K$
@@ -685,6 +687,20 @@ probability 1/2, targets below about $2.5\times10^{-13}$; for $y^2$ on a standar
 $10^{-6}$; for the mean of a gamma with shape 2 and scale 1, below $2\times10^{-6}$, though the tilt
 there is a gamma with scale $10^{-6}$. How the search for $\tau$ limits its steps, and when it
 refuses, is in [`implementation.md`](implementation.md#43-entropic-tilting-c3), §4.3.
+
+*A search that starts on the border (own note; as built).* The search for $\tau$ starts at 0, which
+can itself be on the border of $D$. For $(y,y^2)$ and tails heavier than a normal's, $D$ is
+$\{\tau_2<0\}$ with at most a part of the line $\tau_2=0$: all of it that is there is the point 0 for
+a Student-$t$, $|\tau_1|<1/b$ for a Laplace baseline of scale $b$. A first Newton step towards
+$\tau_2>0$ then has no length that stays in $D$. On a symmetric baseline with mean $\mu_0$ and
+variance $\sigma_0^2$ that is the step for every mean $m$ and variance $v$ with
+$v+(m-\mu_0)^2>\sigma_0^2$, although most of them have a tilt, with $\tau_2<0$. The search then starts
+again from a point inside $D$. What has no tilt:
+
+- on Student-$t$ tails, the baseline's own mean with a larger variance: $K$ falls all the way to 0,
+  where $D$ ends. With another mean, any variance has a tilt;
+- on exponential tails, a variance above that of the tilt on the mean alone. For a gamma of
+  shape $k$ that tilt is a gamma of the same shape, with variance $m^2/k$.
 
 Inside $D$ the search may still have to stay away from its border: for a gamma baseline with scale
 $\theta$, $D=(-\infty,1/\theta)$ and the tilt on the mean is the gamma distribution with the same
@@ -1528,7 +1544,11 @@ presents it as a workaround, the reference ideally being a joint assessment in t
   - a tilt on scores, beyond its outer knots: $\log p(y)+\log\int p/p(y)$, whatever the size of
     the probability;
   - a mixture: $\log\sum_i w_i\exp(\log F_i)$;
-  - an affine transformation: the log tail of its base, at $(y-\mu)/\sigma$.
+  - an affine transformation: the log tail of its base, at $(y-\mu)/\sigma$;
+  - a truncated distribution: the difference of two log tails of the untruncated one, on the side
+    of the point where they are small;
+  - a Student-$t$: that of the skew-$t$ without skew, since the library's is lost far out ($-\infty$
+    at $10^9$ for one degree of freedom, where it is $-21.9$).
 
   A score that is still infinite where the density is not stops the grid with an error, with
   two exceptions *(own construction)*. At an end of the support or beyond it the tail
@@ -1581,7 +1601,28 @@ designs of one variable.
 - **Divergence.** $1+\chi^2(p_j\,\|\,p)=\int p_j^2/p$ cannot decrease when a variable is added
   (data-processing inequality for the $\chi^2$ divergence). If the integral for one marginal is
   infinite, the joint one is, and $C_{jj}$ is set to infinity: an effective sample size of
-  exactly 0, as in one variable.
+  exactly 0, as in one variable. The joint integral can be infinite also when both marginal ones
+  are finite *(own derivation)*. Towards the ends of the supports $\log p=-\tfrac12z'\rho^{-1}z$ in
+  the normal scores of (12.4), but for terms that cancel in $p_j^2/p$ or are of a lower order, and
+  $z_k^2$ grows like $-2\log$ of the tail probability of variable $k$: like $2\nu_k\log|y_k|$ for a
+  tail of index $\nu_k$. With $S=\operatorname{diag}(\sqrt{\nu_1},\sqrt{\nu_2})$ for each density, the
+  integral over tails that are powers in both variables is finite when
+
+  $$
+  2\,S_j\rho_j^{-1}S_j-S_p\rho_p^{-1}S_p \quad\text{is positive definite}, \tag{12.4a}
+  $$
+
+  which for a common correlation $\rho$ and $2\nu_{jk}>\nu_{pk}$ in both variables is
+  $|\rho|\,\big|2\sqrt{\nu_{j1}\nu_{j2}}-\sqrt{\nu_{p1}\nu_{p2}}\big|
+  <\sqrt{(2\nu_{j1}-\nu_{p1})(2\nu_{j2}-\nu_{p2})}$. A component with marginals $t_{50}$ and
+  $t_{50}$ against a reference with $t_{90}$ and $t_5$ has an effective sample size of 0 from
+  $\rho=0.392$ on, and of 0.96 just below. Where two densities have the same marginals, (12.4a) is
+  the condition for two normal distributions, $2\rho_j^{-1}-\rho_p^{-1}$ positive definite, whatever
+  those marginals are. For other tails the entries of $S$ are replaced by the limits of the
+  ratios of the log tail probabilities, side by side and corner by corner of the plane; the
+  same rule holds next to a finite end that the supports share, with $\log$ of the distance to it.
+  For the table of [§13.4](#134-published-results) the left side of the inequality is at most a
+  hundredth of the right one. The masses and the misclassification rates are not concerned.
 - **Cells.** The pieces are chosen for the marginals, and the joint densities can change much
   faster than those. Two normal distributions with correlation $\rho$ and a shift $\delta$
   between them differ along a band about $1/|\Sigma^{-1}\delta|$ wide: 0.040 for

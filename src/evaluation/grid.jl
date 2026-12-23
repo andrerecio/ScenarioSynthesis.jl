@@ -181,6 +181,104 @@ function _axis_pieces(reference, components, method::Quadrature)
     return [(P.a, P.b) for (P, u) in zip(panels, used) if u], divergent, acc.converged
 end
 
+# The components whose ∫ p_j² / p is infinite for what the two variables do together far out,
+# though it can be finite for each of them (methodology §12.6). The grid cannot tell: the integrand
+# falls over the axes, which reach as far as the marginals need, and rises without bound further
+# out. A component with marginals t(50) and t(50) against a reference with t(90) and t(5), all at
+# correlation 0.5, had an ESS of 0.958 for 0, with `converged = true`; so had a normal component
+# at correlation 0.72 against a reference with marginals t(3) and normal, 0.882 for 0.
+#
+# Towards the ends of the supports the log of a copula density with its marginals is −Q/2, with
+# Q = z'R⁻¹z in the normal scores z of the outcome, but for terms that cancel in p_j² / p or are of
+# a lower order. The square of a score grows like −2 log of the tail probability: like the tail
+# index times the log of the outcome for a power tail, like the square of the outcome for a normal
+# one, like the shape times the log of the distance to 0 for a gamma. With a common scale on each
+# side of each variable, the scores of every density are fixed multiples of two numbers u, v ≥ 0,
+# and the integral is infinite when 2Q_j ≤ Q_p in some direction (u, v) of one of the four corners.
+# The larger density decides in a mixture: one part of the component is enough, and the
+# inequality must hold for every part of the reference in the same direction.
+_divergent_together(parts::Vector{_GridPart}, ranges::Vector{UnitRange{Int}}) =
+    [any(p -> _diverges_in_a_corner(parts, p, ranges[1]), range) for range in ranges[2:end]]
+
+function _diverges_in_a_corner(parts::Vector{_GridPart}, p::Int, reference::UnitRange{Int})
+    # The coefficients of Q = A u² + B v² + 2D u v.
+    form(c, a, b, sign) = ((parts[c].a11 + 1) * a, (parts[c].a22 + 1) * b, sign * parts[c].a12 * sqrt(a * b))
+    rates1, rates2 = [[_tail_rates(parts, p, reference, k, side) for side in (-1, 1)] for k in 1:2]
+    for (s1, (a, as)) in enumerate(rates1), (s2, (b, bs)) in enumerate(rates2)
+        sign = s1 == s2 ? 1 : -1
+        _outgrown(form(p, a, b, sign), [form(c, as[i], bs[i], sign) for (i, c) in enumerate(reference)]) &&
+            return true
+    end
+    return false
+end
+
+# Whether 2Q ≤ Q_b, to rounding, for every b in the same direction (u, v) with u, v ≥ 0. A
+# coefficient that is not a number (`_tail_rates`) leaves a direction that needs it untried in `q`,
+# and does not bind in a `b`. The directions where one inequality holds are bounded by an axis or
+# by a root of 2Q = Q_b, so that if some direction meets them all one of those does.
+function _outgrown(q::NTuple{3,Float64}, bs::Vector{NTuple{3,Float64}})
+    function holds(u, v)
+        value(f) = (u > 0 ? f[1] * u^2 : 0.0) + (v > 0 ? f[2] * v^2 : 0.0) + (u > 0 && v > 0 ? 2 * f[3] * u * v : 0.0)
+        a = value(q)
+        isnan(a) && return false
+        return all(bs) do b
+            c = value(b)
+            isnan(c) || 2a - c <= 1.0e-12 * (2a + c)
+        end
+    end
+    (holds(1.0, 0.0) || holds(0.0, 1.0)) && return true
+    for b in bs
+        A, B, D = 2 .* q .- b
+        disc = D^2 - A * B
+        (isnan(disc) || D == 0 && A == 0) && continue
+        disc >= -1.0e-12 * D^2 || continue
+        root = sqrt(max(disc, 0.0))
+        for u in (A == 0 ? (-B / (2D),) : ((-D + root) / A, (-D - root) / A))
+            0 < u < Inf && holds(u, 1.0) && return true
+        end
+    end
+    return false
+end
+
+# How fast the square of the normal score of variable k grows towards the end of the support of
+# part p on one side, for that part and for each part of the reference, on a common scale: the
+# tail indices where the types give them, and otherwise the log tail probabilities relative to
+# that of the lightest tail. 0 for a part of the reference that goes on beyond that end, whose
+# score stays finite there; NaN for one that ends before it, and has no mass there. NaN for part p
+# where the tails cannot be compared.
+#
+# A ratio of log tail probabilities nears its limit only like one over the logarithm of the
+# distance: two log-normal tails are 1% from theirs at 1e100. Two distances, at logarithms one
+# twice the other, give the limit without that term.
+function _tail_rates(parts::Vector{_GridPart}, p::Int, reference::UnitRange{Int}, k::Int, side::Int)
+    m = parts[p].copula.marginals[k]
+    marginals = ContinuousUnivariateDistribution[parts[c].copula.marginals[k] for c in reference]
+    finish(d) = side * Float64(side > 0 ? maximum(d) : minimum(d))
+    e = finish(m)
+    rates = [finish(d) > e ? 0.0 : NaN for d in marginals]
+    shared = findall(d -> finish(d) == e, marginals)
+    tails = [m; marginals[shared]]
+    indices = [_tail_index(d) for d in tails]
+    if e == Inf && all(ν -> ν !== nothing && isfinite(ν), indices)
+        rates[shared] = indices[2:end]
+        return indices[1], rates
+    end
+    spread = Float64(quantile(m, 0.75)) - Float64(quantile(m, 0.25))
+    (isfinite(spread) && spread > 0) || return NaN, rates
+    # Out from the median, or in from a finite end: not so close that outcomes there are the end.
+    at(distance) = e == Inf ? parts[p].medians[k] + side * distance * spread : side * e - side * spread / distance
+    logtails(distance) = [Float64((side > 0 ? _logccdf : _logcdf)(d, at(distance))) for d in tails]
+    for far in (e == Inf ? (1.0e100, 1.0e24, 1.0e8) : (1.0e200, 1.0e24, 1.0e10))
+        a, b = logtails(sqrt(far)), logtails(far)
+        all(l -> -Inf < l < 0, a) && all(l -> -Inf < l < 0, b) || continue
+        lightest = argmin(b)
+        limits = max.(2 .* b ./ b[lightest] .- a ./ a[lightest], 0.0)
+        rates[shared] = limits[2:end]
+        return limits[1], rates
+    end
+    return NaN, rates
+end
+
 # One piece of an axis: its Gauss–Legendre nodes, the logarithms of their weights, and the terms
 # of every part there.
 struct _AxisPiece
@@ -426,6 +524,8 @@ function discretize(reference::ContinuousMultivariateDistribution,
         _grid_parts!(parts, c == 0 ? reference : components[c], 0.0)
         push!(ranges, start:length(parts))
     end
+    # The integral for a marginal is a lower bound on the joint one: infinite if that is.
+    divergent .|= _divergent_together(parts, ranges)
     gx, gw = gauss(order)
     ctx = _GridContext(parts, ranges, gx, gw,
                        (Dict{NTuple{2,Float64},_AxisPiece}(), Dict{NTuple{2,Float64},_AxisPiece}()), method.rtol,
@@ -437,6 +537,10 @@ function discretize(reference::ContinuousMultivariateDistribution,
              for i in 1:m1, j in 1:m2]
     scale = zeros(3K + 2)
     foreach(cell -> scale .+= cell.q, cells)
+    # What an infinite integral comes to on the grid means nothing, and no cell is cut for it.
+    for j in 1:K
+        divergent[j] && (scale[2K + 1 + j] = Inf)
+    end
     # Masses and misclassification rates decide which nodes are kept; ∫ p_j² / p is summed over
     # all of them (`C`).
     keep = [1 + 2K < m < 3K + 2 ? Inf : _GRID_DROP_SHARE * method.rtol * scale[m] for m in eachindex(scale)]
@@ -464,7 +568,6 @@ function discretize(reference::ContinuousMultivariateDistribution,
     for k in 1:K, j in 1:(k - 1)
         C[k, j] = C[j, k]
     end
-    # The integral for a marginal is a lower bound on the joint one: infinite if that is.
     for j in 1:K
         divergent[j] && (C[j, j] = Inf)
     end

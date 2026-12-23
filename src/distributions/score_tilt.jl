@@ -9,6 +9,8 @@ const _TILT_EDGE = 1.0e-6         # a score varying less than this, relative to 
                                   # (the message `_EDGE_MESSAGE` says "a millionth")
 const _TILT_REACH = 100.0         # largest change of τ's between two knots in one Newton step
 const _TILT_ACCEPT = 0.1          # share of the fall of K that its quadratic model predicts, needed for a step
+const _TILT_INSIDE = 0.1          # share of itself that the coefficient of a one-way score keeps in one step
+const _TILT_NEAREST = 1.0e-14     # that coefficient times the score's standard deviation: closer to zero is at it
 
 """
     ScoreTilt
@@ -459,8 +461,18 @@ _change(a::Float64, b::Float64) = (d = abs(a - b); isnan(d) ? 0.0 : d)
 _no_tilt(reason::String) = throw(ArgumentError("no entropic tilt of the baseline has these targets: " * reason))
 
 const _EDGE_MESSAGE = "they are at the edge of what the scores can take, beyond it, or too close to it to compute: under a tilt to them a score would vary by less than a millionth of its standard deviation under the baseline"
+const _HEAVY_MESSAGE = "The tails of the baseline are too heavy for these targets of an unbounded score: on a Student-t-type baseline a mean has no tilt unless a variance is given too, and a variance can be too large"
 
 # Tilting vector by Newton's method on the convex function K, started at zero.
+#
+# Zero can lie on the edge of the vectors at which the integral is finite: for (y, y²) on tails
+# heavier than a normal's every τ₂ < 0 has a finite integral and no τ₂ > 0 has. A first step
+# towards τ₂ > 0, as for a mean and a variance whose second moment about the baseline's mean is
+# above the baseline's variance, then has no length at which the integral is finite, though the
+# solution is inside, at some τ₂ < 0. The search stopped there and said that there is no tilt: on
+# the December 2007 baseline of the papers, a skew-t with 50 degrees of freedom, it refused a mean
+# of 0.5 with a variance of 1. When no length of a step will do, the search starts again from
+# inside (`_inside_start`), and keeps its steps there (`_inside_step`).
 #
 # A step goes no further than to change τ's(y) by a reach between two knots, or between the
 # outermost knots and a span of them beyond, and is halved until K falls by at least
@@ -504,6 +516,9 @@ function _solve_tilt(baseline, scores::Vector{Any}, m::Vector{Float64}, cuts::Ve
     wasedge = falses(q)
     before = fill(Inf, q)
     reach = _TILT_REACH
+    origin = state
+    inside = false          # whether the search has started again from inside (`_inside_start`)
+    way = zeros(q)          # ±1 then for a score that can be tilted one way only
     for iteration in 1:_TILT_MAXITER
         K, g, H = state.K, state.gradient, state.hessian
         K < -_TILT_FARTHEST && _no_tilt("they are out of reach of the baseline")
@@ -523,7 +538,9 @@ function _solve_tilt(baseline, scores::Vector{Any}, m::Vector{Float64}, cuts::Ve
         solved && return _polish(baseline, scores, m, cuts, τ, K, g, H, deviation, residual)
         wasedge, before = edge, deviation
         dependent && _no_tilt(_EDGE_MESSAGE)
-        step = -((factor \ (g ./ deviation)) ./ deviation)
+        step = inside ? _inside_step(τ, way, g, H, deviation) : -((factor \ (g ./ deviation)) ./ deviation)
+        any(k -> way[k] != 0 && abs(τ[k]) * spread[k] < _TILT_NEAREST && step[k] * τ[k] < 0, 1:q) &&
+            _no_tilt("the search for them ends on the edge of the tilting vectors at which the integral of exp(τ's) against the baseline is finite. " * _HEAVY_MESSAGE)
         span = _span(atknots, step)
         capped = span > reach
         capped && (step .*= reach / span)
@@ -557,15 +574,113 @@ function _solve_tilt(baseline, scores::Vector{Any}, m::Vector{Float64}, cuts::Ve
             t /= 2
         end
         if next === nothing
+            if !inside
+                start = _inside_start(baseline, scores, m, cuts, origin, spread)
+                if start !== nothing
+                    inside = true
+                    τ, state, way = start
+                    fill!(wasedge, false)
+                    fill!(before, Inf)
+                    reach = _TILT_REACH
+                    continue
+                end
+            end
             inaccurate &&
                 _no_tilt("quadrature could not compute the integrals of exp(τ's) against the baseline for the tilting vectors tried on the way to them, which may exist: for mass moved next to an end of the support where the baseline density is infinite, for instance, quadrature may not get close enough to that end. Jumps of the scores far out may need `breakpoints`")
             infinite &&
-                _no_tilt("the integral of exp(τ's) against the baseline is infinite for every tilting vector tried on the way to them. The tails of the baseline are too heavy for an unbounded score (a mean, for a Student-t-type baseline)")
+                _no_tilt("the integral of exp(τ's) against the baseline is infinite for every tilting vector tried on the way to them. " * _HEAVY_MESSAGE)
             _no_tilt("the search for the tilting vector stalled")
         end
         state = next
     end
     return _no_tilt("the search for the tilting vector did not converge in $_TILT_MAXITER iterations; the targets are probably out of reach")
+end
+
+# A tilting vector to start from when zero is on the edge of those at which the integral is
+# finite, its integrals, and the way each score can be tilted: 1 or -1 where only positive or only
+# negative coefficients have a finite integral, 0 for the others. `nothing` when no score alone can
+# be tilted one way only: there is then no inside to look for by moving along one.
+#
+# A score that goes one way alone can go both ways once another holds the tails down: y on a
+# log-normal baseline, upwards only with y² at a negative coefficient. It is not kept on its side,
+# or the solutions on the other are lost.
+#
+# The scores that go one way get h of their standard deviations that way, those of what the other
+# scores leave unexplained: of y² far from 0 nearly all is 2μy, and in units of the whole every
+# start was too close to the edge (330 standard deviations from 0 a tilt that exists was refused).
+# The others get what the quadratic model at zero gives for them then, or zero where the integral
+# is infinite with that. Of these vectors, over a range of h, the one with the lowest K. A start too
+# close to the edge, or one that leaves the other scores at zero, is far from the solution: with
+# a quarter of a standard deviation alone the search still refused 21 of 62 targets that have a
+# tilt.
+function _inside_start(baseline, scores::Vector{Any}, m::Vector{Float64}, cuts::Vector{Float64},
+                       origin, spread::Vector{Float64})
+    q = length(m)
+    integrable(units) = _integrable(baseline, scores, units ./ spread, cuts)
+    alone = map(1:q) do k
+        up, down = (integrable([i == k ? h : 0.0 for i in 1:q]) for h in (1.0e-6, -1.0e-6))
+        up == down ? 0.0 : up ? 1.0 : -1.0
+    end
+    all(iszero, alone) && return nothing
+    way = [alone[k] == 0 || integrable([i == k ? -1.0e-6 * alone[i] : alone[i] for i in 1:q]) ? 0.0 : alone[k]
+           for k in 1:q]
+    towards = copy(all(iszero, way) ? alone : way)
+    oneway, others = findall(!iszero, towards), findall(iszero, towards)
+    R = origin.hessian ./ (spread * spread')
+    pull = origin.gradient ./ spread
+    model = isempty(others) ? nothing : cholesky(Symmetric(R[others, others]); check = false)
+    explained = model !== nothing && issuccess(model)
+    if explained
+        for k in oneway
+            left = 1 - dot(R[others, k], model \ R[others, k])
+            left > 0 && (towards[k] /= sqrt(left))
+        end
+    end
+    best = nothing
+    for h in 2.0 .^ (-3:4), modelled in (explained ? (true, false) : (false,))
+        τ = h .* towards
+        modelled && (τ[others] = -(model \ (pull[others] .+ R[others, oneway] * τ[oneway])))
+        τ ./= spread
+        _integrable(baseline, scores, τ, cuts) || continue
+        state = _tilt_integrals(baseline, scores, m, τ, cuts)
+        state.status === :ok && (best === nothing || state.K < best[2].K) && (best = (τ, state, way))
+    end
+    return best
+end
+
+# The Newton step of a search that started inside: to the minimum of the quadratic model of K among
+# the vectors at which every one-way score keeps its sign and a share `_TILT_INSIDE` of its
+# coefficient. From τ + step = τ the step goes towards the minimum over the scores not yet held
+# until the first of them meets its bound, holds it there, and goes on with the others.
+#
+# A step that crosses the edge cannot just be shortened: next to the edge every step is then
+# short, in the other scores too, and the search stops where it is. For Gamma(3) and a mean of
+# 1.7 with a variance of 0.9, close to the 0.96 at which the edge is reached, it refused a tilt
+# that exists.
+function _inside_step(τ::Vector{Float64}, way::Vector{Float64}, g::Vector{Float64}, H::Matrix{Float64},
+                      deviation::Vector{Float64})
+    q = length(τ)
+    # In units of each score's standard deviation, as the full step.
+    R = H ./ (deviation * deviation')
+    pull = g ./ deviation
+    bound = -(1 - _TILT_INSIDE) .* τ .* deviation
+    step, held = zeros(q), falses(q)
+    while !all(held)
+        free = .!held
+        goal = copy(step)
+        goal[free] = -(cholesky(Symmetric(R[free, free])) \ (pull[free] .+ R[free, held] * step[held]))
+        share, met = 1.0, 0
+        for k in 1:q
+            (free[k] && way[k] != 0 && way[k] * goal[k] < way[k] * bound[k]) || continue
+            s = (bound[k] - step[k]) / (goal[k] - step[k])
+            s < share && ((share, met) = (s, k))
+        end
+        step .+= share .* (goal .- step)
+        met == 0 && break
+        step[met] = bound[met]
+        held[met] = true
+    end
+    return step ./ deviation
 end
 
 # One more Newton step from a tilting vector within the tolerance, kept when it brings the residual
@@ -601,6 +716,11 @@ end
 # error estimate in `_tilt_piece`. A piece out to an infinite end is integrated in u
 # (`_stretched_side`), with `width` the scale of the stretch (`_side_width`): in the outcome a tail
 # that falls like a small power missed its tolerance.
+#
+# The terms of τ's cancel in a narrow tilt far from 0, and the density carries their rounding:
+# τ₁y and τ₂y² are near 1e7 for Normal(32.3, 0.137) tilted to a five-hundredth of its variance, and
+# the density is good to 1e-9. A tolerance of 1e-10 could not be met, and the tilt took minutes, 10⁷
+# evaluations for each piece. It is no tighter than that rounding.
 function _tilt_piece(baseline, scores::Vector{Any}, τ::Vector{Float64}, lognorm::Float64, a::Float64, b::Float64,
                      width::Float64 = 1.0)
     a < b || return 0.0, 0.0
@@ -608,10 +728,16 @@ function _tilt_piece(baseline, scores::Vector{Any}, τ::Vector{Float64}, lognorm
         lp = logpdf(baseline, y)
         return lp == -Inf ? lp : _score_exponent(scores, τ, y) - lognorm + lp
     end
-    isfinite(a) && isfinite(b) && return quadgk(y -> exp(logdensity(y)), a, b; rtol = 1.0e-10)
-    (isfinite(a) || isfinite(b)) || return quadgk(y -> exp(logdensity(y)), a, b; rtol = 1.0e-10)
+    rtol = 1.0e-10
+    for y in (a, b)
+        isfinite(y) || continue
+        terms = abs(lognorm) + sum(k -> τ[k] == 0 ? 0.0 : abs(τ[k] * _score(scores[k], y)), eachindex(τ))
+        isfinite(terms) && (rtol = max(rtol, 4 * eps() * terms))
+    end
+    isfinite(a) && isfinite(b) && return quadgk(y -> exp(logdensity(y)), a, b; rtol)
+    (isfinite(a) || isfinite(b)) || return quadgk(y -> exp(logdensity(y)), a, b; rtol)
     knot, direction = isfinite(a) ? (a, 1) : (b, -1)
-    value, err, finite = _stretched_side((y, lj) -> [exp(logdensity(y) + lj)], knot, direction, width, 1.0e-10)
+    value, err, finite = _stretched_side((y, lj) -> [exp(logdensity(y) + lj)], knot, direction, width, rtol)
     finite || error("the tilted density does not fall in its tail beyond $knot: it cannot be integrated")
     return value[1], err
 end
@@ -668,8 +794,15 @@ end
 # The integrand is taken relative to the largest value it has been seen to take, at first at the
 # cuts: for a tilt far from its baseline ∫ p_j² / p_0 is too large for a number, and it peaks
 # beyond the cuts (at twice the distance, for a normal tilted on its mean) or, for a narrow tilt,
-# between two of them. A pass that saw a value too large relative to that is done again.
+# between two of them. A pass that saw a value too large relative to that is done again. Not one
+# that saw more than `_ESS_UNDERFLOW`, which decides the effective sample size: for a normal tilted
+# to nearly twice its variance or exactly that, the peak lies 1e4 standard deviations out or more
+# and was met by the refined nodes of the first pass only. Relative to it the second saw nothing,
+# its integral was 0, and the tilt was refused with an error.
 const _HEADROOM = 600.0
+# An integrand of ∫ p_j² / p_0 that reaches exp of this makes an effective sample size below the
+# smallest number, exp(-745), however narrow its peak.
+const _ESS_UNDERFLOW = 800.0
 
 # A stretched end: the cut it starts from, the end of the support it goes to (±Inf for an
 # infinite side), the last u, and the cuts left out between the first and the second, in order
@@ -699,6 +832,7 @@ function _log_stretched_integral(logf, cuts::Vector{Float64})
     isfinite(shift) || (shift = 0.0)
     for attempt in 1:4
         logvalue, relerr, peak = _stretched_pass(logf, inner, width, sides, shift)
+        peak > _ESS_UNDERFLOW && return peak, 0.0
         peak <= shift + _HEADROOM && return logvalue, relerr
         shift = peak
     end

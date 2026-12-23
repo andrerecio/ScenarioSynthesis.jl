@@ -133,6 +133,7 @@ function synthesize(reference::_Density, baseline::_Density, scenarios;
                     epsilon::Union{Nothing,Real} = nothing, modal_baseline::Bool = true,
                     probs = (0.15, 0.5, 0.85), baseline_name::AbstractString = "Baseline",
                     variables = nothing)
+    _check_collection(scenarios, "synthesize(reference, baseline, scenarios)")
     levels = _report_levels(probs)
     Kind = baseline isa ContinuousUnivariateDistribution ? ContinuousUnivariateDistribution :
            ContinuousMultivariateDistribution
@@ -153,6 +154,7 @@ function synthesize(reference::_Density, baseline::_Density, scenarios;
         push!(names, "Backstop")
         push!(densities, backstop === true ? _build_backstop(baseline, densities[2:end], (0.15, 0.5, 0.85)) : backstop)
     end
+    _warn_repeated_names(names)
 
     design = discretize(reference, densities, method)
     K = length(densities)
@@ -233,6 +235,7 @@ function synthesize(reference::_Density, scenarios; method::EvaluationMethod = Q
     end
     isempty(densities) &&
         throw(ArgumentError("a synthesis without a baseline needs at least one scenario"))
+    _warn_repeated_names(names)
 
     design = discretize(reference, densities, method)
     ε = epsilon === nothing ? default_epsilon(length(densities)) : epsilon

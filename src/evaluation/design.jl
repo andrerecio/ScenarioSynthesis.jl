@@ -98,7 +98,7 @@ end
 # reference has none gave an ESS of 1 for one of 0, and Float16 masses of 1/8192, the
 # reference's own, an ESS of Inf. Where the quotient overflows the term is formed from
 # fractions and exponents (`_product_ratio`): a mass of 1e-10 where the reference has 1e-320
-# gave an infinite moment, and an ESS of 0, for a term of 1e-300.
+# gave an infinite moment, and an ESS of 0, for a term of 1e300.
 function _cross_moments(β::Vector{T}, M::Matrix{T}) where {T}
     n, K = size(M)
     W = promote_type(T, Float64)

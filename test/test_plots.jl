@@ -436,6 +436,7 @@ end
     @test [ax.title[] for ax in panels] == ["Greater housing correction", "Credit crunch", "Scenario 3"]
     @test renders(fig)
     @test_throws ArgumentError plot_scenarios(baseline, Scenario[])
+    @test_throws "takes a collection of scenarios" plot_scenarios(baseline, tb.scenarios[1])
     @test_throws ArgumentError plot_scenarios(result; ncols = 0)
 
     # A synthesis without a baseline: the two panels without a curve for one, and a panel for

@@ -47,6 +47,8 @@ An alternative scenario: a name and what is known about the outcome under it.
   is the tilt of the baseline to them.
 - `Scenario(name; mean = m)`: a point forecast taken as the mean. The tilt exists only for a
   baseline with light tails — a normal one, not a Student-t or skew-t one (see [`tilt`](@ref)).
+  With a variance `v` as well, `score = (identity, abs2), target = (m, v + m^2)`, it exists on
+  those too.
 - `Scenario(name; score = s, target = m)`: the expected value `m` of a function `s` of the
   outcome, or several of each; the density is the tilt of the baseline on these scores. Points
   where a score jumps go in `breakpoints`.
@@ -216,6 +218,20 @@ _as_density(baseline::ContinuousMultivariateDistribution, d::ContinuousMultivari
 _as_density(baseline, x) =
     throw(ArgumentError("expected a Scenario or a continuous distribution of the same variables as the baseline; got $(typeof(x))"))
 
+# One scenario where a collection is expected failed inside, with a MethodError for `iterate` or
+# `length`.
+_check_collection(scenarios, call::AbstractString) =
+    scenarios isa Union{_Density,Scenario} &&
+    throw(ArgumentError("`$call` takes a collection of scenarios; got a single $(scenarios isa Scenario ? "Scenario" : "distribution"): write `[scenario]`"))
+
+# The names are how the results are read: two components of the same name are kept, with a warning.
+function _warn_repeated_names(names::Vector{String})
+    repeated = unique(name for name in names if count(==(name), names) > 1)
+    isempty(repeated) ||
+        @warn "More than one component has the name $(join(repr.(repeated), ", ")): the results tell them apart only by their order."
+    return nothing
+end
+
 # `d`, if it has as many variables as the baseline; `name` is that of the scenario, if it has one.
 function _same_variables(baseline::ContinuousMultivariateDistribution, d::ContinuousMultivariateDistribution,
                          name::AbstractString)
@@ -256,6 +272,7 @@ backstop(baseline::Union{ContinuousUnivariateDistribution,GaussianCopulaDistribu
          probs = (0.15, 0.5, 0.85)) = _build_backstop(baseline, scenarios, probs)
 
 function _build_backstop(baseline::GaussianCopulaDistribution, scenarios, probs)
+    _check_collection(scenarios, "backstop(baseline, scenarios)")
     densities = [_as_density(baseline, s) for s in scenarios]
     isempty(densities) && throw(ArgumentError("a backstop needs at least one scenario"))
     all(d -> d isa GaussianCopulaDistribution && length(d) == length(baseline), densities) ||
@@ -269,6 +286,7 @@ _build_backstop(baseline::ContinuousMultivariateDistribution, scenarios, probs) 
     throw(ArgumentError("the backstop of several variables is built on a GaussianCopulaDistribution baseline; pass `backstop = false` or a distribution to use as backstop"))
 
 function _build_backstop(baseline::ContinuousUnivariateDistribution, scenarios, probs)
+    _check_collection(scenarios, "backstop(baseline, scenarios)")
     densities = [_as_density(baseline, s) for s in scenarios]
     isempty(densities) && throw(ArgumentError("a backstop needs at least one scenario"))
     levels = _float_vector(probs)
@@ -276,5 +294,13 @@ function _build_backstop(baseline::ContinuousUnivariateDistribution, scenarios, 
         q = Float64[quantile(d, p) for d in densities]
         p < 0.5 ? minimum(q) : p > 0.5 ? maximum(q) : _middle(q)
     end
-    return tilt(baseline, levels => values)
+    _check_percentiles(levels, values)
+    # A baseline too narrow for the scenarios has no backstop. The tilt's own refusal, of
+    # percentiles that the user never gave, did not say that they were the backstop's.
+    try
+        return tilt(baseline, levels => values)
+    catch problem
+        problem isa ArgumentError || rethrow()
+        throw(ArgumentError("the backstop, the baseline tilted to the outermost percentiles of the scenarios, cannot be built: $(problem.msg). Leave it out (`backstop = false` in `synthesize`), or give `synthesize` a distribution to use in its place"))
+    end
 end

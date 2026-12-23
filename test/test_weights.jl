@@ -254,6 +254,8 @@ end
 end
 
 @testitem "Weights: rounded optimiser weights pass concordance checks" tags = [:weights] begin
+    using StableRNGs
+
     for T in (Float16, Float32)
         d = EvaluationDesign([1], T[1], ones(T, 1, 10))
         s = synthesis_weights(d)
@@ -262,6 +264,15 @@ end
         @test ess(d, s.weights) === s.ess
         @test_throws ArgumentError emr(d, fill(T(0.101), 10))
         @test_throws ArgumentError ess(d, fill(T(0.099), 10))
+    end
+    # Weights normalised in a low precision add to one up to half a unit in its last place for
+    # each of them. Half a unit in all was allowed: one vector in four of ten weights was refused.
+    rng = StableRNG(5)
+    for T in (Float16, Float32), K in (10, 40)
+        d = EvaluationDesign([1], T[1], ones(T, 1, K))
+        normalised = [(w = rand(rng, T, K); w ./ sum(w)) for _ in 1:500]
+        @test all(w -> emr(d, w) ≈ 0.5, normalised)
+        @test any(w -> abs(sum(Float64, w) - 1) > eps(T) / 2, normalised)
     end
 end
 
