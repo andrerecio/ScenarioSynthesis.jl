@@ -339,6 +339,16 @@ end
     @test _logcdf(-1.0 * mix, -40.0) ≈ _logccdf(mix, 40.0) rtol = 1e-12
     @test _logcdf(mix, 0.3) ≈ log(cdf(mix, 0.3)) rtol = 1e-12
     @test all(isfinite, [_normal_score(m, y) for m in (mix, tilt(Normal(), 0.5 => 0.1)), y in (-40.0, 40.0)])
+    # Nor does it look through a truncated distribution, and StatsFuns loses the tails of a
+    # Student-t: a marginal TDist(1) was refused, with a normal score that was not finite.
+    half = truncated(mix; lower = 0.0)
+    @test _logccdf(half, 40.0) ≈ _logccdf(mix, 40.0) - half.logtp rtol = 1e-12
+    @test _logccdf(truncated(Normal(), 0.0, 9.0), 8.5) ≈ log((ccdf(Normal(), 8.5) - ccdf(Normal(), 9.0)) / (0.5 - ccdf(Normal(), 9.0))) rtol = 1e-12
+    @test (_logcdf(half, 0.0), _logccdf(half, 0.0), _logccdf(truncated(Normal(); upper = 1.0), 1.0)) == (-Inf, 0.0, -Inf)
+    @test _logccdf(TDist(1.0), 1e9) ≈ log(atan(1e-9) / π) rtol = 1e-14
+    cauchy = [GaussianCopulaDistribution([m, Normal()], 0.3) for m in (TDist(1.0), SkewT(0.0, 1.0, 0.0, 1.0))]
+    narrow = GaussianCopulaDistribution([Normal(), Normal()], 0.3)
+    @test emr(cauchy[1], narrow) ≈ emr(cauchy[2], narrow) rtol = 1e-12
 
     # At correlation 0 the effective sample size of two variables is the product of those of
     # each, and the second is 1 here. With a mixture, a tilt on percentiles or a tilt on a score

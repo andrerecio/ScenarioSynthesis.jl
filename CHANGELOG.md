@@ -23,6 +23,13 @@ code written for the one before.
   five-hundredth of its variance did not finish: its pieces were integrated to a tolerance below
   the rounding of the density, and each ran to the limit of evaluations. It takes a third of a
   second.
+- **Percentile tilts far in a tail of a mixture, a truncated or a Student-t baseline are
+  exact.** The upper tail of a mixture and of a truncated distribution came from a difference of
+  numbers near 1: moving the median of an equal mixture of `Normal()` and `Normal(1, 1)` to 9, or
+  that of a normal truncated at 0 to 8, gave a density of total mass 0.967, and a little further out
+  the tilt was refused. The tails of `TDist` are lost further out still, 0 for `TDist(1)` at 1e8. As
+  a marginal of a `GaussianCopulaDistribution`, `TDist(1)` was refused by the quadrature in two
+  variables, with a normal score that was not finite.
 
 ## 0.4.0 — 2026-12-12
 

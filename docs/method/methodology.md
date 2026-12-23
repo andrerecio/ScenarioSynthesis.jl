@@ -1544,7 +1544,11 @@ presents it as a workaround, the reference ideally being a joint assessment in t
   - a tilt on scores, beyond its outer knots: $\log p(y)+\log\int p/p(y)$, whatever the size of
     the probability;
   - a mixture: $\log\sum_i w_i\exp(\log F_i)$;
-  - an affine transformation: the log tail of its base, at $(y-\mu)/\sigma$.
+  - an affine transformation: the log tail of its base, at $(y-\mu)/\sigma$;
+  - a truncated distribution: the difference of two log tails of the untruncated one, on the side
+    of the point where they are small;
+  - a Student-$t$: that of the skew-$t$ without skew, since the library's is lost far out ($-\infty$
+    at $10^9$ for one degree of freedom, where it is $-21.9$).
 
   A score that is still infinite where the density is not stops the grid with an error, with
   two exceptions *(own construction)*. At an end of the support or beyond it the tail

@@ -40,6 +40,28 @@ _cdf(d::Distributions.AffineDistribution, x) =
 _ccdf(d::Distributions.AffineDistribution, x) =
     (d.σ > 0 ? _ccdf : _cdf)(d.ρ, (x - d.μ) / d.σ)
 
+# A Student-t has its tails from StatsFuns, which loses them far out: the upper one of TDist(1) is
+# 0 at 1e8 and its logarithm -Inf at 1e9, for 3.2e-9 and -21.9. The skew-t without skew is the same
+# distribution, with tails that hold.
+_without_skew(d::Distributions.TDist) = SkewT(0.0, 1.0, 0.0, Float64(d.ν))
+_cdf(d::Distributions.TDist, x) = cdf(_without_skew(d), x)
+_ccdf(d::Distributions.TDist, x) = ccdf(_without_skew(d), x)
+
+# The upper tail of a truncated distribution is in Distributions the difference of two c.d.f.s
+# near 1, good to 1e-16 and no better: a normal truncated at 0 and tilted to a median of 8 had a
+# mass of 0.967, and one of 9 was refused. Here it is the mass between the point and the bound,
+# from the tail that loses less.
+_truncation(d::Distributions.Truncated) =
+    (d.lower === nothing ? -Inf : Float64(d.lower), d.upper === nothing ? Inf : Float64(d.upper))
+function _cdf(d::Distributions.Truncated, x)
+    lo, hi = _truncation(d)
+    return x <= lo ? 0.0 : x >= hi ? 1.0 : min(_mass_between(d.untruncated, lo, x) / d.tp, 1.0)
+end
+function _ccdf(d::Distributions.Truncated, x)
+    lo, hi = _truncation(d)
+    return x <= lo ? 1.0 : x >= hi ? 0.0 : min(_mass_between(d.untruncated, x, hi) / d.tp, 1.0)
+end
+
 # Invert the same upper tail directly. The component quantiles bracket the mixture
 # quantile, even when 1 - u rounds to one and quantile(d, 1 - u) would be infinite.
 _quantile(d, u) = quantile(d, u)
@@ -65,6 +87,26 @@ function _cquantile(d::Distributions.UnivariateMixture, u)
             hi = mid
         end
     end
+end
+# Of a truncated distribution, the point at which the untruncated one has the probability of the
+# nearer tail: the part cut off on that side and u or 1 - u of what is left. The ends exactly.
+function _quantile(d::Distributions.Truncated, u)
+    iszero(u) && return Float64(minimum(d))
+    isone(u) && return Float64(maximum(d))
+    lo, hi = _truncation(d)
+    below = _cdf(d.untruncated, lo) + u * d.tp
+    x = below <= 0.5 ? _quantile(d.untruncated, below) :
+        _cquantile(d.untruncated, _ccdf(d.untruncated, hi) + (1 - u) * d.tp)
+    return clamp(x, lo, hi)
+end
+function _cquantile(d::Distributions.Truncated, u)
+    iszero(u) && return Float64(maximum(d))
+    isone(u) && return Float64(minimum(d))
+    lo, hi = _truncation(d)
+    above = _ccdf(d.untruncated, hi) + u * d.tp
+    x = above <= 0.5 ? _cquantile(d.untruncated, above) :
+        _quantile(d.untruncated, _cdf(d.untruncated, lo) + (1 - u) * d.tp)
+    return clamp(x, lo, hi)
 end
 
 # Probability that `d` gives to (a, b], from whichever tail loses less to cancellation.

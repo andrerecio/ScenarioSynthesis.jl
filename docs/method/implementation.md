@@ -318,7 +318,12 @@ not do. Times are on Apple silicon, one thread.
   the components' upper tails. Bisection between their upper quantiles inverts that sum.
   Subtracting the mixture c.d.f. from one gave a tilt of total mass 0.967 when moving the
   median of an equal mixture of two unit normals centred at 0 and 1 to 9, and ruled out
-  moving it to 12. A target interval to which the baseline gives no probability is an error.
+  moving it to 12. The tails of a truncated distribution are the masses of the untruncated one
+  between the point and the bounds, from the side that loses less, and those of a Student-$t$
+  are the skew-$t$'s: Distributions has the first as a difference of two c.d.f.s near 1 (a mass of
+  0.967 again, for a normal truncated at 0 and moved to 8), and StatsFuns loses the second far
+  out (0 for the upper tail of TDist(1) at $10^8$). A target interval to which the baseline gives
+  no probability is an error.
 - Sampling: the interval is drawn with its target probability, then a point from the baseline
   restricted to it, by rejection when the baseline gives the interval at least 5% and otherwise
   by inverting the c.d.f.
