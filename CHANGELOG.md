@@ -4,6 +4,26 @@ Changes that matter to someone using the package. Versions follow
 [semantic versioning](https://semver.org); before 1.0 a change of the second number may break
 code written for the one before.
 
+## Unreleased
+
+- **A tilt on a mean and a variance is found on baselines with heavy tails.** On tails heavier than
+  a normal's, `tilt(baseline, (identity, abs2) => (m, v + m^2))` and the `Scenario` with these
+  scores refused most targets as impossible: on a symmetric baseline, all those with
+  `v + (m - mean)^2` above its variance. On the December 2007 baseline of the papers, a skew-t
+  with 50 degrees of freedom, a mean of 0.5 with a variance of 1 has a tilt and was refused, and so
+  were 62 of 104 targets tried. The search started where the tilting integral ceases to be
+  finite, and stopped when its first step crossed that edge. It now starts again from inside.
+  What it refuses has no tilt: on Student-t tails the baseline's own mean with a larger variance, on
+  exponential tails a variance above that of the tilt on the mean alone. Tilts that were found
+  before are unchanged (`docs/method/implementation.md`, §4.3).
+- **A normal baseline can be tilted to twice its variance.** At twice the variance, or just below,
+  some targets stopped with "the effective sample size of a tilt relative to its baseline could not
+  be computed". That effective sample size is 0, or too small for a number, and is now returned.
+- **A narrow tilt far from 0 no longer takes minutes.** `Normal(32.3, 0.137)` tilted to a
+  five-hundredth of its variance did not finish: its pieces were integrated to a tolerance below
+  the rounding of the density, and each ran to the limit of evaluations. It takes a third of a
+  second.
+
 ## 0.4.0 — 2026-12-12
 
 A synthesis of scenarios without a baseline, `synthesize(reference, scenarios)`, and

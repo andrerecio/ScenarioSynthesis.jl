@@ -664,8 +664,10 @@ multivariate scores (indicators in one or more of the univariate dimensions). Ex
 
 *Caveat (own note).* For an **unbounded** score such as the mean, the tilt (6.2) exists only if
 $\int e^{\tau's(y)}p_0(y)\,dy<\infty$. A Student-$t$ or skew-$t$ baseline has no moment generating
-function, so a mean constraint has **no** entropic-tilting solution, although a solve on a finite
-sample returns one (driven by the largest draws). Bounded scores — indicators — are always admissible.
+function, so a mean constraint alone has **no** entropic-tilting solution, although a solve on a finite
+sample returns one (driven by the largest draws). A mean *and a variance* have one there: the scores
+$(y,y^2)$ with a negative coefficient on $y^2$ can be integrated against any density. Bounded
+scores — indicators — are always admissible.
 
 *When a tilt exists (own note; as built).* Let $D=\{\tau: K(\tau)<\infty\}$ be the set on which the
 integral in (6.4a) is finite; it is convex and contains 0. A tilt exists when the minimum of $K$
@@ -685,6 +687,20 @@ probability 1/2, targets below about $2.5\times10^{-13}$; for $y^2$ on a standar
 $10^{-6}$; for the mean of a gamma with shape 2 and scale 1, below $2\times10^{-6}$, though the tilt
 there is a gamma with scale $10^{-6}$. How the search for $\tau$ limits its steps, and when it
 refuses, is in [`implementation.md`](implementation.md#43-entropic-tilting-c3), §4.3.
+
+*A search that starts on the border (own note; as built).* The search for $\tau$ starts at 0, which
+can itself be on the border of $D$. For $(y,y^2)$ and tails heavier than a normal's, $D$ is
+$\{\tau_2<0\}$ with at most a part of the line $\tau_2=0$: all of it that is there is the point 0 for
+a Student-$t$, $|\tau_1|<1/b$ for a Laplace baseline of scale $b$. A first Newton step towards
+$\tau_2>0$ then has no length that stays in $D$. On a symmetric baseline with mean $\mu_0$ and
+variance $\sigma_0^2$ that is the step for every mean $m$ and variance $v$ with
+$v+(m-\mu_0)^2>\sigma_0^2$, although most of them have a tilt, with $\tau_2<0$. The search then starts
+again from a point inside $D$. What has no tilt:
+
+- on Student-$t$ tails, the baseline's own mean with a larger variance: $K$ falls all the way to 0,
+  where $D$ ends. With another mean, any variance has a tilt;
+- on exponential tails, a variance above that of the tilt on the mean alone. For a gamma of
+  shape $k$ that tilt is a gamma of the same shape, with variance $m^2/k$.
 
 Inside $D$ the search may still have to stay away from its border: for a gamma baseline with scale
 $\theta$, $D=(-\infty,1/\theta)$ and the tilt on the mean is the gamma distribution with the same

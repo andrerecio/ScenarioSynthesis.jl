@@ -806,6 +806,94 @@ end
     end
 end
 
+@testitem "Tilting on scores: a mean and a variance on heavy tails" tags = [:tilting, :scores] setup = [ScoresSetup] begin
+    message(f) = try f(); "" catch e; e isa ArgumentError ? e.msg : rethrow() end
+    both(m, v) = (identity, abs2) => (m, v + m^2)
+    # Mass, mean and variance of a tilt, by a quadrature of its density.
+    function moments(d, m, s)
+        cuts = filter(y -> minimum(d) < y < maximum(d), m .+ s .* [-6.0, -2.0, 0.0, 2.0, 6.0])
+        z, a, b = quadgk(y -> pdf(d, y) .* [1, y - m, (y - m)^2], minimum(d), cuts..., maximum(d); rtol = 1e-12)[1]
+        return [z, a, b]
+    end
+
+    # Together with y² a mean has a tilt on tails that allow a mean alone none: exp(τ₁y + τ₂y²) can
+    # be integrated against any density for τ₂ < 0, and for no τ₂ > 0 against tails heavier than a
+    # normal's. The search starts at 0, there on the edge of the vectors it can use. When its first
+    # step went towards τ₂ > 0 (on a symmetric baseline, when v + (m - μ)² is above the variance) no
+    # length of it would do, and it said that there was no tilt: for 62 of 104 means and variances
+    # on BASELINE, 60 on a skew-t with 10 degrees of freedom.
+    for baseline in (BASELINE, SkewT(0.0, 1.0, 1.0, 10.0), 2.0 * TDist(6.0) + 5.0, Logistic(0.0, 1.0))
+        μ, σ = mean(baseline), std(baseline)
+        for δ in (-1.5, -0.75, 0.25, 1.0, 2.0), r in (0.1, 0.7, 0.95)
+            m, v = μ + δ * σ, r * σ^2
+            d = tilt(baseline, both(m, v))
+            @test d.tilting[2] < 0
+            @test within(moments(d, m, sqrt(v)), [1, 0, v], 1e-9 * max(1, v))
+        end
+    end
+    # In two steps the search never met the edge: a tilt of a tilt on the same scores is a tilt
+    # of the first baseline, and with the same targets the same one.
+    target = both(-0.35, 1.0)
+    direct, steps = tilt(BASELINE, target), tilt(tilt(BASELINE, abs2 => 0.5), target)
+    @test within([pdf(direct, y) for y in -5:0.25:5], [pdf(steps, y) for y in -5:0.25:5], 1e-12)
+    # A variance above the baseline's can be had as well, with another mean. With the same mean
+    # it cannot: K falls all the way to τ = 0.
+    wider = tilt(BASELINE, both(mean(BASELINE) + 1, 1.5 * var(BASELINE)))
+    @test within(moments(wider, mean(BASELINE) + 1, 1.4), [1, 0, 1.5 * var(BASELINE)], 1e-9)
+    @test occursin("too heavy", message(() -> tilt(BASELINE, both(mean(BASELINE), 1.2 * var(BASELINE)))))
+    @test occursin("unless a variance is given too", message(() -> tilt(BASELINE, identity => 0.5)))
+
+    # A gamma tilted on its mean is a gamma of the same shape, with variance m²/3 here. Any
+    # variance below that has a tilt, and none above it. Just below, a step cut short at the edge
+    # left the search there: 0.9 for 0.963 was refused still when it started from inside.
+    m = 1.7
+    for v in (0.5, 0.9, 0.96)
+        @test within(moments(tilt(Gamma(3.0, 1.0), both(m, v)), m, sqrt(v)), [1, 0, v], 1e-9)
+    end
+    for v in (0.97, 1.5)
+        @test occursin("too heavy", message(() -> tilt(Gamma(3.0, 1.0), both(m, v))))
+    end
+    # On a log-normal y alone goes one way, down, but with y² it goes both ways. Kept below 0,
+    # its coefficient missed the tilts to a small variance.
+    up = tilt(LogNormal(0.0, 0.5), both(0.83, 0.02))
+    @test up.tilting[1] > 0 > up.tilting[2]
+    @test within(moments(up, 0.83, 0.14), [1, 0, 0.02], 1e-9)
+    # Two scores that both go one way only.
+    parts = tilt(BASELINE, (y -> max(y, 0.0), y -> max(-y, 0.0)) => (1.0, 0.1); breakpoints = [0.0])
+    @test all(<(0), parts.tilting)
+    @test quadgk(y -> y * pdf(parts, y), 0, 1, 3, Inf; rtol = 1e-12)[1] ≈ 1.0 atol = 1e-9
+    @test quadgk(y -> -y * pdf(parts, y), -Inf, -3, -1, 0; rtol = 1e-12)[1] ≈ 0.1 atol = 1e-9
+
+    # Far from 0 nearly all of y² is a multiple of y. In units of the whole of it every point the
+    # search tried to start from was too close to the edge, and this target was still refused.
+    remote = SkewT(13.167, 0.02996, -0.346, 4.5097)
+    m, v = mean(remote) + 3.759 * std(remote), 0.0147 * var(remote)
+    @test within(moments(tilt(remote, both(m, v)), m, sqrt(v)) ./ [1, sqrt(v), v], [1, 0, 1], 1e-7)
+    # The terms of τ's are then near 1e7 and cancel to 1e-9. The pieces of the tilt were held to
+    # 1e-10, which took minutes; the answer is a normal distribution again.
+    m, v = 32.3 - 0.3 * 0.137, 0.002 * 0.137^2
+    d = tilt(Normal(32.3, 0.137), both(m, v))
+    @test within([quantile(d, u) for u in (0.025, 0.5, 0.975)], [quantile(Normal(m, sqrt(v)), u) for u in (0.025, 0.5, 0.975)], 1e-9)
+    @test tilting_ess(d) ≈ exp(-0.09 / 1.998) * sqrt(0.002 * 1.998) rtol = 1e-6
+
+    # The effective sample size as the variance nears twice that of a normal baseline, where it is
+    # exp(-δ²/(2 - r)) √(r (2 - r)): ∫ p_j² / p_0 peaks 1e4 standard deviations out or more, where
+    # only the refined nodes of a first pass met it. The integral came out 0, and the tilt was
+    # refused with an error.
+    for (δ, r) in ((1.0, 2.0), (-1.25, 2.0), (1.0, 2 - 1e-4), (0.3, 2 - 1e-6), (0.3, 2 - 1e-12))
+        @test tilting_ess(tilt(Normal(), both(δ, r))) == 0
+    end
+    @test tilting_ess(tilt(Normal(), both(0.1, 1.99))) ≈ exp(-0.01 / 0.01) * sqrt(1.99 * 0.01) rtol = 1e-7
+    @test tilting_ess(tilt(Normal(), both(0.0, 2 - 1e-6))) ≈ sqrt((2 - 1e-6) * 1e-6) rtol = 1e-6
+
+    # As a scenario on the baseline of the paper.
+    s = Scenario("Recession"; score = (identity, abs2), target = (-0.35, 1.0 + 0.35^2))
+    result = synthesize(SkewT(1.2, 1.5, -0.8, 5.0), BASELINE, [s, Scenario("Boom"; median = 2.5)])
+    @test mean(result.densities[2]) ≈ -0.35 atol = 1e-9
+    @test var(result.densities[2]) ≈ 1 atol = 1e-9
+    @test 0 < result.tilting_ess[2] < 1
+end
+
 @testitem "Scenarios given by scores" tags = [:tilting, :scores] setup = [ScoresSetup] begin
     baseline = Normal(1.3, 1.1)
 

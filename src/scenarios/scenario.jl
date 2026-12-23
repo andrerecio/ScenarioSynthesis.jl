@@ -47,6 +47,8 @@ An alternative scenario: a name and what is known about the outcome under it.
   is the tilt of the baseline to them.
 - `Scenario(name; mean = m)`: a point forecast taken as the mean. The tilt exists only for a
   baseline with light tails — a normal one, not a Student-t or skew-t one (see [`tilt`](@ref)).
+  With a variance `v` as well, `score = (identity, abs2), target = (m, v + m^2)`, it exists on
+  those too.
 - `Scenario(name; score = s, target = m)`: the expected value `m` of a function `s` of the
   outcome, or several of each; the density is the tilt of the baseline on these scores. Points
   where a score jumps go in `breakpoints`.

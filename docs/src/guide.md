@@ -96,9 +96,18 @@ catch err
 end
 ```
 
-A tilt on the mean needs a baseline with light tails: with Student-``t`` tails the tilted
-density cannot be normalised. Percentiles always work, and so do other bounded scores, such as
-probabilities, except in the extreme cases listed in the docstring of [`tilt`](@ref).
+A tilt on the mean alone needs a baseline with light tails: with Student-``t`` tails the tilted
+density cannot be normalised. A mean given together with a variance does have a tilt there. The
+second score is the square of the outcome, whose expected value is the variance plus the square of
+the mean:
+
+```@example guide
+spread = tilt(baseline, (identity, abs2) => (0.5, 1.0 + 0.5^2))     # mean 0.5, variance 1
+mean(spread), var(spread), tilting_ess(spread)
+```
+
+Percentiles always work, and so do other bounded scores, such as probabilities, except in the
+extreme cases listed in the docstring of [`tilt`](@ref).
 
 ## The backstop
 

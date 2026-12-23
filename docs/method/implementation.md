@@ -336,6 +336,26 @@ not do. Times are on Apple silicon, one thread.
   Hessian. The Hessian is factorised in units of the scores' standard deviations, so linear
   dependence is a test on correlations. The search starts at $\tau=0$, and so needs scores with
   a finite variance under the baseline.
+- **Starting again from inside.** Zero can lie on the border of the vectors with a finite
+  integral (§6.3): for a mean and a variance on tails heavier than a normal's, every
+  $\tau_2<0$ has one and no $\tau_2>0$ has. When no length of a step stays inside, the search
+  starts again (`_inside_start`): the scores that can be tilted one way only get a coefficient
+  that way, the others what the quadratic model at zero gives for them then, and of eight sizes
+  the one with the lowest $K$ is taken. The sizes are in units of what the other scores leave
+  unexplained, so that they do not depend on the origin: far from 0 nearly all of $y^2$ is a
+  multiple of $y$. From there a step is the minimum of the quadratic model
+  subject to each one-way coefficient keeping its sign and a tenth of its size
+  (`_inside_step`, an active-set step). Shortening the whole step instead stops the search next
+  to the border, where the other scores then hardly move. A coefficient that falls below
+  $10^{-14}$ in units of its score's standard deviation ends the search: there is no tilt, or it
+  is on the border. A score that goes one way alone but both ways once another holds the tails
+  down ($y$ on a log-normal baseline, with $y^2$) is not bounded. Before, a mean and a variance
+  were refused as impossible whenever the first step left the set: 62 of 104 targets on the
+  December 2007 baseline. Checked on twelve baselines against an integration of its own: every tilt
+  found has its two moments to $10^{-12}$, and on the exponential-tailed ones every refusal is of
+  a variance above the largest that exists. On 500 random skew-$t$ baselines, up to 1,000
+  standard deviations from 0, with means within four of theirs and variances from a thousandth
+  to four times theirs, none is refused.
 - **Integrals.** Between the knots they are taken in the outcome; beyond the outermost knot
   towards an infinite end in $u$, with the outcome written as knot $\pm w(e^u-1)$, $w$ the last
   gap between knots, out to $10^{140}$, and the rest from the rate of decay there. A tail that
@@ -343,7 +363,9 @@ not do. Times are on Apple silicon, one thread.
   infinite interval is not scaled and misses such tails. Terms are formed in logarithms. A tail
   that does not fall where it is cut has an infinite integral: that, and the tail test below,
   are the only "infinite"; a missed tolerance is "could not compute", and the two refusals say
-  different things.
+  different things. A piece of the tilted density is held to no less than the rounding of
+  $\tau's(y)$, whose terms cancel in a narrow tilt far from 0: held to $10^{-10}$ where they are
+  near $10^7$, a tilt took minutes.
 - **Covariance.** Computed about the target in the same pass, it cancels when a score's mean
   under the tilt is many standard deviations from the target. When the variance is below a
   thousandth of the second moment about the target it is computed again about the mean.
@@ -399,10 +421,13 @@ not do. Times are on Apple silicon, one thread.
   distance to the end. Sampling inverts the distribution function.
 - **Effective sample size** relative to the baseline, $1/\int p_j^2/p_0$. It is exactly 0 when
   the tail test refuses $2\tau$ in an infinite tail or at a finite end of the support, or when
-  the integrand does not fall where its tail is cut, and only then: such a tilt is still a
-  proper density. The integral is taken in the logarithm of the distance beyond the outer knots
-  and towards a finite end, relative to the largest value met. A result short of its tolerance
-  comes with a warning; an integral of zero, NaN or below 1 is an error.
+  the integrand does not fall where its tail is cut, or when it is below the smallest number:
+  such a tilt is still a proper density. The integral is taken in the logarithm of the distance
+  beyond the outer knots and towards a finite end, relative to the largest value met. An
+  integrand that reaches $e^{800}$ settles that the ESS is 0: for a normal tilted to nearly
+  twice its variance its peak is $10^4$ standard deviations out, and a second pass relative to it
+  saw nothing. A result short of its tolerance comes with a warning; an integral of zero, NaN or
+  below 1 is an error.
 - **Accuracy.** Against exact answers in the far tails (tilts on tanh of Student-$t$ baselines,
   mean tilts of exponentials and gammas), $F$ and the quantiles agree to $10^{-9}$ down to
   $10^{-300}$. Indicators agree with (6.6)–(6.7) to $10^{-9}$. Not handled: outcomes beyond
