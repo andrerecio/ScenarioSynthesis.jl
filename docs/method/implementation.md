@@ -539,8 +539,9 @@ If a positive component in the mixture has a second moment below the smallest no
 of the design's type, or the weighted second moment underflows, ESS is computed on the nodes
 after dividing the mixture masses by their sum. This preserves the ESS of a column scaled by
 $10^{-200}$ even though its second moment can round to zero. An infinite moment still gives
-zero ESS. Both concordance measures check the sum of the weights in at least Float64 and
-allow for rounding the optimiser's weights to Float16 or Float32.
+zero ESS. Both concordance measures check the sum of the weights in at least Float64. In
+Float16 and Float32 they allow half a unit in the last place of 1 for each weight: the optimiser
+rounds each of its own, and `w ./ sum(w)` rounds the sum and every quotient.
 
 **Quadrature in one variable** (`src/evaluation/quadrature.jl`), the default.
 

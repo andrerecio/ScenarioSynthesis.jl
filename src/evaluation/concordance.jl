@@ -11,11 +11,13 @@ function _check_weights(design::EvaluationDesign, α::AbstractVector{<:Real})
     length(α) == K || throw(DimensionMismatch("$(length(α)) weights for $K components"))
     all(a -> isfinite(a) && a >= 0, α) ||
         throw(ArgumentError("weights must be finite and non-negative"))
-    # The optimiser rounds each weight back to the design's precision. Sum in at least
-    # Float64 and allow for that rounding, even for ten equal Float32 weights.
+    # Weights in a low precision miss one by its rounding: the optimiser rounds each of them back
+    # to the design's, and `w ./ sum(w)` rounds the sum and every quotient, half a unit in the last
+    # place of 1 a weight at most. Half a unit for them all refused one in four vectors of ten
+    # Float32 weights normalised that way. Summed in at least Float64.
     T = eltype(α)
     total = sum(promote_type(T, Float64), α)
-    tol = T === Float16 || T === Float32 ? eps(T) / 2 : 1.0e-8
+    tol = T === Float16 || T === Float32 ? K * eps(T) / 2 : 1.0e-8
     isapprox(total, 1; atol = tol) ||
         throw(ArgumentError("weights must sum to one; their sum is $total"))
     return nothing

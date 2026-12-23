@@ -39,6 +39,14 @@ code written for the one before.
   the tilt was refused. The tails of `TDist` are lost further out still, 0 for `TDist(1)` at 1e8. As
   a marginal of a `GaussianCopulaDistribution`, `TDist(1)` was refused by the quadrature in two
   variables, with a normal score that was not finite.
+- **`emr` and `ess` accept weights in a low precision that add to one up to its rounding.** They
+  refused the weights that `synthesis_weights` returns for a design in Float16 or Float32, and
+  weights in those types normalised with `w ./ sum(w)`, one vector in four for ten weights. The
+  tolerance is half a unit in the last place of 1 for each weight.
+- **`ess` of a component whose masses are very small.** Where the square of a mass underflows the
+  ESS was wrong: 0 for masses below about 1e-162 in Float64, `Inf` below 1e-22 in Float32, and in
+  Float16 0.75 for 1 already with a mass of 3e-4. It is now computed from the masses divided by
+  their sum.
 
 ## 0.4.0 — 2026-12-12
 
