@@ -196,6 +196,13 @@ or a logarithm, a plausible-looking small value with `converged = false` and a w
 (`Uniform(0, 1)` against a `Beta(2, 2)` reference gives 0.06, which is really 0). Check
 `converged` of the design before reading a small effective sample size.
 
+For two variables the integral can diverge though that of each variable does not: a component
+with Student-t marginals of 50 degrees of freedom against a reference with 90 and 5, all at
+correlation 0.5. That too gives exactly 0, with `converged = true`. It is decided from the
+correlations and from how fast the tails of the marginals fall, by their tail indices where they
+have them, and also next to a finite end that the supports share (methodology §12.6). The
+misclassification rates and the weights do not depend on it.
+
 The cross moments of a design are stored in its type, so that one beyond the largest number of
 that type is infinite, and the effective sample size then comes out 0: for masses that add to
 one, any below about `1 / floatmax(T)`; and any at all for a mass above `√floatmax(T)`, whose

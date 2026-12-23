@@ -284,6 +284,70 @@ end
     @test !design.converged
 end
 
+@testitem "Joint: integrals that diverge for the two variables together" tags = [:copula, :joint, :evaluation] setup = [JointSetup] begin
+    student(ν) = SkewT(0.0, 1.0, 0.0, ν)
+    pair(a, b, ρ) = GaussianCopulaDistribution([a, b], ρ)
+
+    # ∫ p_j² / p can be infinite though it is finite for each variable, and the grid, which reaches
+    # as far as the marginals need, saw it fall: this design had an ESS of 0.958 and `converged`.
+    silent = @test_logs discretize(pair(student(90.0), student(5.0), 0.5), [pair(student(50.0), student(50.0), 0.5)])
+    @test silent.converged
+    @test ess(silent, 1) == 0
+    @test ess(student(90.0), student(50.0)) > 0 && ess(student(5.0), student(50.0)) > 0
+
+    # With the same marginals in the reference and the component only the copulas count, whatever
+    # the marginals are: in the normal scores these are two normal distributions, with a closed
+    # form that is finite when 2R_j⁻¹ − R_p⁻¹ is positive definite. Tails of every kind, and the
+    # finite end of a gamma and of a log-normal.
+    R(ρ) = [1.0 ρ; ρ 1.0]
+    function copulas(ρj, ρp)
+        M = 2 * inv(R(ρj)) - inv(R(ρp))
+        return isposdef(Symmetric(M)) ? det(R(ρj)) * sqrt(det(M) / det(R(ρp))) : 0.0
+    end
+    for m in (Normal(1, 2), SkewT(0.0, 1.0, 1.5, 12.0), Laplace(), Gamma(3.0, 1.0), LogNormal(0, 0.5),
+              MixtureModel([Normal(0, 1), student(6.0)], [0.7, 0.3]), tilt(student(50.0), 0.5 => 0.4))
+        for (ρj, ρp) in ((0.0, 0.3), (-0.5, 0.0), (0.0, 0.51), (-0.25, 0.4))
+            design = @test_logs discretize(pair(m, m, ρp), [pair(m, m, ρj)])
+            @test design.converged
+            @test ess(design, 1) ≈ copulas(ρj, ρp) rtol = 1e-7
+        end
+    end
+    @test copulas(0.0, 0.3) > 0 && copulas(-0.5, 0.0) > 0 && copulas(0.0, 0.51) == 0 == copulas(-0.25, 0.4)
+
+    # With power tails of index ν and a common correlation the integral is infinite beyond a
+    # correlation that the indices give, of either sign (methodology §12.6).
+    critical(νj, νp) = sqrt(prod(2 .* νj .- νp)) / abs(2 * sqrt(prod(νj)) - sqrt(prod(νp)))
+    for (νj, νp) in (((50.0, 50.0), (90.0, 5.0)), ((30.0, 30.0), (3.0, 50.0)), ((20.0, 20.0), (4.0, 30.0)))
+        for ρ in critical(νj, νp) .* (0.97, 1.03, -0.97, -1.03)
+            design = discretize(pair(student.(νp)..., ρ), [pair(student.(νj)..., ρ)])
+            @test design.converged
+            @test (ess(design, 1) == 0) == (abs(ρ) > critical(νj, νp))
+        end
+    end
+    # A tail that is not a power next to one that is: normal components, one marginal of the
+    # reference a Student-t or a Laplace. The square of its score is of a lower order, and the
+    # threshold is ρ² = 1/2.
+    for heavy in (student(3.0), TDist(3.0), Laplace()), (ρ, finite) in ((0.70, true), (0.72, false))
+        design = discretize(pair(heavy, Normal(), ρ), [pair(Normal(), Normal(), ρ)])
+        @test design.converged
+        @test (ess(design, 1) > 0) == finite
+    end
+
+    # Mixtures: a part of the component is enough, however small, and a part of the reference
+    # that covers it, however small, makes it finite again.
+    apart, together = pair(student(50.0), student(50.0), 0.0), pair(student(50.0), student(50.0), 0.6)
+    @test ess(discretize(together, [MixtureModel([together, apart], [1 - 1e-6, 1e-6])]), 1) == 0
+    @test ess(discretize(MixtureModel([together, apart], [1 - 1e-6, 1e-6]), [apart]), 1) > 0
+
+    # What does not enter the ESS is as before, and a synthesis reads the infinite integral as a
+    # component that no draw of the reference can stand for.
+    reference = pair(student(90.0), student(5.0), 0.5)
+    result = synthesize(reference, pair(student(50.0), student(50.0), 0.5), [location_shift(reference, [0.5, 0.5])]; backstop = false)
+    @test result.design.converged
+    @test result.mode.ess == 0
+    @test 0.45 < emr(silent, 1) < 0.5
+end
+
 @testitem "Joint: misclassification rates far below the masses" tags = [:copula, :joint, :evaluation] setup = [JointSetup] begin
     using QuadGK
 

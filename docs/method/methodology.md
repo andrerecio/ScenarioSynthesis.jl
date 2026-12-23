@@ -1601,7 +1601,28 @@ designs of one variable.
 - **Divergence.** $1+\chi^2(p_j\,\|\,p)=\int p_j^2/p$ cannot decrease when a variable is added
   (data-processing inequality for the $\chi^2$ divergence). If the integral for one marginal is
   infinite, the joint one is, and $C_{jj}$ is set to infinity: an effective sample size of
-  exactly 0, as in one variable.
+  exactly 0, as in one variable. The joint integral can be infinite also when both marginal ones
+  are finite *(own derivation)*. Towards the ends of the supports $\log p=-\tfrac12z'\rho^{-1}z$ in
+  the normal scores of (12.4), but for terms that cancel in $p_j^2/p$ or are of a lower order, and
+  $z_k^2$ grows like $-2\log$ of the tail probability of variable $k$: like $2\nu_k\log|y_k|$ for a
+  tail of index $\nu_k$. With $S=\operatorname{diag}(\sqrt{\nu_1},\sqrt{\nu_2})$ for each density, the
+  integral over tails that are powers in both variables is finite when
+
+$$
+2\,S_j\rho_j^{-1}S_j-S_p\rho_p^{-1}S_p \quad\text{is positive definite}, \tag{12.4a}
+$$
+
+  which for a common correlation $\rho$ and $2\nu_{jk}>\nu_{pk}$ in both variables is
+  $|\rho|\,\big|2\sqrt{\nu_{j1}\nu_{j2}}-\sqrt{\nu_{p1}\nu_{p2}}\big|
+  <\sqrt{(2\nu_{j1}-\nu_{p1})(2\nu_{j2}-\nu_{p2})}$. A component with marginals $t_{50}$ and
+  $t_{50}$ against a reference with $t_{90}$ and $t_5$ has an effective sample size of 0 from
+  $\rho=0.392$ on, and of 0.96 just below. Where two densities have the same marginals, (12.4a) is
+  the condition for two normal distributions, $2\rho_j^{-1}-\rho_p^{-1}$ positive definite, whatever
+  those marginals are. For other tails the entries of $S$ are replaced by the limits of the
+  ratios of the log tail probabilities, side by side and corner by corner of the plane; the
+  same rule holds next to a finite end that the supports share, with $\log$ of the distance to it.
+  For the table of [§13.4](#134-published-results) the left side of the inequality is at most a
+  hundredth of the right one. The masses and the misclassification rates are not concerned.
 - **Cells.** The pieces are chosen for the marginals, and the joint densities can change much
   faster than those. Two normal distributions with correlation $\rho$ and a shift $\delta$
   between them differ along a band about $1/|\Sigma^{-1}\delta|$ wide: 0.040 for

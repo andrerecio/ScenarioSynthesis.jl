@@ -790,8 +790,22 @@ distributions in `montecarlo.jl`, `scenario.jl`, `synthesis.jl`, `plots.jl`.
   nodes a piece: $\int p_j^2/p$ lives beyond where either density has mass, and axes cut at
   quantiles alone get it wrong for a distant component. An axis keeps the pieces that hold a
   share of an integral of the marginals and one more on each side, and takes only the
-  breakpoints within its own range. $C_{jj}$ is infinite when it is for a marginal. The design
-  is refused above $6\times10^7$ entries, with a pointer to `MonteCarlo`.
+  breakpoints within its own range. The design is refused above $6\times10^7$ entries, with a
+  pointer to `MonteCarlo`.
+- **Infinite cross moments** (§12.6). $C_{jj}$ is infinite when it is for a marginal, or when
+  (12.4a) fails, which is decided before the grid is built (`_divergent_together`). For each of
+  the four corners of the plane the growth of the squared normal scores of a component and of
+  the reference is compared (`_tail_rates`): from the tail indices where the types have them,
+  otherwise from the log tail probabilities at two distances, $10^{50}$ and $10^{100}$
+  interquartile ranges out or $10^{-100}$ and $10^{-200}$ from a finite end (nearer where the
+  marginals round), extrapolated linearly in one over the logarithm of the distance. The
+  integral is infinite when $2Q_j\le Q_p$ in some direction, $Q$ being the quadratic forms in
+  the scores; for a reference that is a mixture the inequality must hold for all its parts in
+  the same direction, and the candidates are the axes and the roots of each. No cell is cut for
+  an infinite integral, and the design is not flagged for it. The grid alone gave an ESS of
+  0.958 for 0, with `converged = true`, to $t_{50}$ marginals against $t_{90}$ and $t_5$ at
+  correlation 0.5. As tested: the closed form of two normal copulas for seven kinds of
+  marginals, and the threshold on either side for power, exponential and normal tails.
 - **Cells.** Each cell is compared with its four quarters and cut in four where they disagree
   by more than `rtol` of the total of an integral, eight times at most. At strong correlation
   two densities differ along a band about $1/|\Sigma^{-1}\delta|$ wide, much narrower than the

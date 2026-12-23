@@ -23,6 +23,15 @@ code written for the one before.
   five-hundredth of its variance did not finish: its pieces were integrated to a tolerance below
   the rounding of the density, and each ran to the limit of evaluations. It takes a third of a
   second.
+- **`ess` is 0 for two variables whose integral diverges for the two together.** The grid
+  looked for a divergence in each variable alone. A component with Student-t marginals of 50
+  degrees of freedom against a reference with 90 and 5, at correlation 0.5, had an ESS of 0.958,
+  with `converged = true`; a normal one against a reference with marginals `TDist(3)` and `Normal()`
+  at 0.72 had 0.882. Both are 0. The divergence is now decided from the correlations and the tails
+  of the marginals, whatever they are. A design in which only such an integral failed to converge
+  is no longer flagged, and its cells are no longer cut for it. The EMR and the weights did not
+  depend on it, and the joint table of the second paper is unchanged
+  (`docs/method/methodology.md`, §12.6).
 - **Percentile tilts far in a tail of a mixture, a truncated or a Student-t baseline are
   exact.** The upper tail of a mixture and of a truncated distribution came from a difference of
   numbers near 1: moving the median of an equal mixture of `Normal()` and `Normal(1, 1)` to 9, or
