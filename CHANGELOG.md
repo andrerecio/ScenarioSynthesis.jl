@@ -4,7 +4,13 @@ Changes that matter to someone using the package. Versions follow
 [semantic versioning](https://semver.org); before 1.0 a change of the second number may break
 code written for the one before.
 
-## Unreleased
+## 0.4.1 — 2026-12-23
+
+Corrections: tilts on a mean and a variance that were refused although they exist, effective sample
+sizes of two variables that were finite where their integral diverges, percentile tilts far in a
+tail, weights in a low precision, and errors that did not name what was wrong. No function or
+keyword is renamed or removed. `synthesize` warns in one more case, two components of the same
+name. The tables of the two papers agree with the published ones as they did in 0.4.0.
 
 - **A tilt on a mean and a variance is found on baselines with heavy tails.** On tails heavier than
   a normal's, `tilt(baseline, (identity, abs2) => (m, v + m^2))` and the `Scenario` with these
